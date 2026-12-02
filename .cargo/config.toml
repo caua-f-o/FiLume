@@ -1,0 +1,5 @@
+# Cross-building for Windows with MinGW (e.g. from Linux): the C++ runtime is
+# linked statically by app/build.rs, so stop the `cc` crate (used by cxx) from
+# also linking libstdc++ dynamically. Has no effect on MSVC or Linux builds.
+[env]
+CXXSTDLIB_x86_64_pc_windows_gnu = ""

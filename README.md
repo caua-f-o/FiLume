@@ -9,6 +9,11 @@ tipo de arquivo. Você importa um arquivo, o FiLume descobre o que ele é **pelo
 conteúdo** (e não só pelo nome) e avisa qual aplicativo vai abri-lo. Nada abre
 sem a sua confirmação.
 
+> **Plataforma: Windows 10 e 11 (x64).** O FiLume é um aplicativo para Windows,
+> com interface Fluent, a linguagem visual do próprio Windows. O código
+> continua compilando no Linux para desenvolvimento e testes, mas o produto e
+> as releases são para Windows.
+
 ![Diálogo de confirmação](docs/screenshots/confirmar.png)
 
 ## O que este protótipo faz
@@ -77,32 +82,63 @@ Os nomes e cores ficam num único lugar: o construtor `Engine::Engine()` em
   interface, e exceções C++ voltam como `Result::Err`. O caminho do arquivo
   cruza como UTF-8 e o C++ o converte via `u8string` (correto também no Windows).
 - **Interface Fluent**: [Slint](https://slint.dev) com o estilo `fluent`
-  (definido em `app/build.rs`), que segue o tema claro/escuro do sistema.
+  (definido em `app/build.rs`), que segue o tema claro/escuro do Windows e
+  usa a fonte Segoe UI.
 
-## Compilar e rodar
+## Baixar
 
-Requisitos: Rust (stable), um compilador C++20 (GCC 11+, Clang 14+ ou MSVC 2022).
-No Linux, as bibliotecas de execução `libxkbcommon-x11`, `libfontconfig` e um
-portal XDG (para o seletor de arquivos).
+Cada release no GitHub traz `FiLume-<versão>-windows-x64.zip` com o
+`filume.exe`. É um executável único: descompacte e abra. O ícone e os dados de
+versão já vêm embutidos nele.
 
-```bash
+## Compilar no Windows
+
+Requisitos: [Rust](https://rustup.rs) (stable, alvo MSVC padrão) e o
+Visual Studio 2022 ou as *Build Tools* com a carga "Desenvolvimento para
+desktop com C++".
+
+```powershell
 cargo run --release
 ```
 
-```bash
-cargo run --release -- ~/Imagens/foto.png ~/Documentos/contrato.docx
+```powershell
+cargo run --release -- C:\Users\voce\Pictures\foto.png C:\Users\voce\Documents\contrato.docx
 ```
 
-Testes do lado Rust (inclui a ponte cxx com arquivos reais):
+O executável fica em `target\release\filume.exe`. Os apps do ecossistema são
+procurados como `filume-<id>.exe` na mesma pasta e depois no `PATH`.
 
-```bash
+Testes (incluem a ponte cxx com arquivos reais):
+
+```powershell
 cargo test
 ```
 
 Testes do núcleo C++ isolado:
 
+```powershell
+cmake -S core -B core/build; cmake --build core/build --config Release; ctest --test-dir core/build -C Release
+```
+
+### Release automática
+
+O workflow [`release-windows.yml`](.github/workflows/release-windows.yml)
+compila no `windows-latest`, roda os testes e anexa o `.zip` à release sempre
+que uma release é publicada (ou manualmente, informando a tag).
+
+### Compilar no Linux (desenvolvimento)
+
+Para rodar no Linux é preciso `libxkbcommon-x11`, `libfontconfig` e um portal
+XDG (seletor de arquivos): `cargo run --release`. Também dá para gerar o
+`.exe` a partir do Linux com MinGW (`g++-mingw-w64-x86-64-posix`); a runtime
+C++ é linkada estaticamente, então o `.exe` não depende de DLLs do MinGW:
+
 ```bash
-cmake -S core -B core/build && cmake --build core/build && ctest --test-dir core/build
+rustup target add x86_64-pc-windows-gnu
+```
+
+```bash
+CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc-posix CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++-posix CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc-posix cargo build --release --target x86_64-pc-windows-gnu
 ```
 
 ## Ícone
@@ -118,4 +154,6 @@ gerados a partir dele.
 - Arrastar e soltar arquivos na janela.
 - Salvar as preferências "sempre abrir" em disco e permitir editá-las.
 - Permitir escolher outro app no diálogo ("Abrir com…").
-- Registrar o FiLume como manipulador de arquivos no sistema.
+- Registrar o FiLume no "Abrir com" do Windows (associações de arquivo) e
+  criar um instalador (MSIX ou MSI).
+- Assinar o executável digitalmente, para o SmartScreen não alertar.

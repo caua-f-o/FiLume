@@ -1,6 +1,6 @@
 [package]
 name = "filume-app"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "FiLume — identifica arquivos e encaminha cada um ao aplicativo certo do ecossistema"
 license = "MIT"
@@ -18,3 +18,4 @@ slint = "1.19"
 [build-dependencies]
 cxx-build = "1.0"
 slint-build = "1.19"
+winresource = "0.1"
