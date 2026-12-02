@@ -1,0 +1,20 @@
+[package]
+name = "filume-app"
+version = "0.1.0"
+edition = "2021"
+description = "FiLume — identifica arquivos e encaminha cada um ao aplicativo certo do ecossistema"
+license = "MIT"
+build = "build.rs"
+
+[[bin]]
+name = "filume"
+path = "src/main.rs"
+
+[dependencies]
+cxx = "1.0"
+rfd = "0.18"
+slint = "1.19"
+
+[build-dependencies]
+cxx-build = "1.0"
+slint-build = "1.19"

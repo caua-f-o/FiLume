@@ -1,0 +1,535 @@
+// FiLume — main window (Fluent style, set in build.rs).
+import { Button, CheckBox, ListView, Palette } from "std-widgets.slint";
+
+export struct AppCard {
+    id: string,
+    name: string,
+    tagline: string,
+    accent: color,
+    initial: string,
+}
+
+// tone: 0 = opened, 1 = cancelled, 2 = warning, 3 = blocked
+export struct ImportEntry {
+    file-name: string,
+    type-label: string,
+    status: string,
+    tone: int,
+    accent: color,
+    initial: string,
+}
+
+export struct Pending {
+    file-name: string,
+    type-label: string,
+    size-label: string,
+    method-label: string,
+    app-name: string,
+    accent: color,
+    initial: string,
+    has-app: bool,
+    // severity: 0 = none, 1 = caution, 2 = critical
+    severity: int,
+    warning-title: string,
+    warning-text: string,
+    extension: string,
+    can-remember: bool,
+    position-label: string,
+}
+
+global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> muted: Palette.foreground.transparentize(0.38);
+    out property <color> lume: #F6C343;
+    out property <color> caution: dark ? #FCE100 : #9D5D00;
+    out property <color> caution-bg: dark ? #433519 : #FFF4CE;
+    out property <color> critical: dark ? #FF99A4 : #C42B1C;
+    out property <color> critical-bg: dark ? #442726 : #FDE7E9;
+    out property <color> success: dark ? #6CCB5F : #0F7B0F;
+    out property <color> card: dark ? #2B2B2B : #FFFFFF;
+    out property <color> card-border: dark ? #3A3A3A : #E5E5E5;
+    out property <color> sidebar: dark ? #1F1F1F : #F3F3F3;
+    out property <color> layer: dark ? #272727 : #F9F9F9;
+}
+
+component AppBadge inherits Rectangle {
+    in property <color> accent;
+    in property <string> initial;
+    in property <length> size: 36px;
+    width: size;
+    height: size;
+    border-radius: size / 4;
+    background: accent.transparentize(0.82);
+    border-width: 1px;
+    border-color: accent.transparentize(0.45);
+    Text {
+        text: initial;
+        color: Theme.dark ? accent : accent.darker(0.45);
+        font-weight: 700;
+        font-size: size * 0.42;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.card-border;
+}
+
+component InfoBar inherits Rectangle {
+    in property <int> severity;
+    in property <string> title;
+    in property <string> message;
+    background: severity == 2 ? Theme.critical-bg : Theme.caution-bg;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: (severity == 2 ? Theme.critical : Theme.caution).transparentize(0.6);
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 10px;
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            y: 0;
+            border-radius: 10px;
+            background: severity == 2 ? Theme.critical : Theme.caution;
+            Text {
+                text: "!";
+                color: Theme.dark ? #1c1c1c : #ffffff;
+                font-weight: 800;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: title;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: message;
+                wrap: word-wrap;
+                color: Palette.foreground.transparentize(0.15);
+            }
+        }
+    }
+}
+
+component DetailRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 12px;
+    Text {
+        text: label;
+        color: Theme.muted;
+        width: 120px;
+    }
+    Text {
+        text: value;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "FiLume";
+    icon: @image-url("../../assets/icon/filume-256.png");
+    preferred-width: 1040px;
+    preferred-height: 680px;
+    min-width: 760px;
+    min-height: 540px;
+    background: Palette.background;
+    default-font-size: 14px;
+
+    in property <[AppCard]> apps;
+    in property <[ImportEntry]> history;
+    in property <Pending> pending;
+    in property <bool> show-dialog;
+    in-out property <bool> always-open;
+    in property <string> version: "0.1.0";
+
+    callback import-files();
+    callback confirm();
+    callback cancel();
+    callback clear-history();
+
+    HorizontalLayout {
+        // ── Sidebar: brand + ecosystem ─────────────────────────────────────
+        Rectangle {
+            width: 290px;
+            background: Theme.sidebar;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 18px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Image {
+                        source: @image-url("../../assets/icon/filume-128.png");
+                        width: 48px;
+                        height: 48px;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: "FiLume";
+                            font-size: 24px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "Cada arquivo no seu lume";
+                            font-size: 12px;
+                            color: Theme.muted;
+                        }
+                    }
+                }
+
+                Text {
+                    text: "ECOSSISTEMA";
+                    font-size: 11px;
+                    font-weight: 600;
+                    letter-spacing: 1.2px;
+                    color: Theme.muted;
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    for app in apps: Rectangle {
+                        height: 54px;
+                        border-radius: 6px;
+                        background: hover.has-hover ? Palette.foreground.transparentize(0.94) : transparent;
+                        hover := TouchArea { }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 12px;
+                            alignment: start;
+                            AppBadge {
+                                y: (parent.height - self.height) / 2;
+                                accent: app.accent;
+                                initial: app.initial;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: app.name;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: app.tagline;
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                Text {
+                    text: "Protótipo · v" + version + " · nomes dos apps provisórios";
+                    font-size: 11px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // ── Main area ─────────────────────────────────────────────────────
+        VerticalLayout {
+            padding: 32px;
+            spacing: 20px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: "Importar";
+                font-size: 28px;
+                font-weight: 600;
+            }
+
+            Card {
+                height: 236px;
+                drop-area := Rectangle {
+                    x: 12px;
+                    y: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height - 24px;
+                    border-radius: 6px;
+                    border-width: 1.5px;
+                    border-color: drop-touch.has-hover ? Theme.lume : Theme.card-border.darker(Theme.dark ? -0.4 : 0.1);
+                    background: drop-touch.has-hover ? Theme.lume.transparentize(0.93) : transparent;
+                    animate border-color, background { duration: 150ms; }
+                    drop-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.import-files(); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Image {
+                                source: @image-url("../../assets/icon/filume-128.png");
+                                width: 64px;
+                                height: 64px;
+                            }
+                        }
+                        Text {
+                            text: "Escolha os arquivos para importar";
+                            font-size: 18px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "O FiLume identifica cada arquivo pelo conteúdo e mostra qual aplicativo vai abri-lo antes de continuar.";
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            padding-top: 4px;
+                            Button {
+                                text: "Importar arquivos…";
+                                primary: true;
+                                clicked => { root.import-files(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Atividade recente";
+                    font-size: 18px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if history.length > 0: Button {
+                    text: "Limpar";
+                    clicked => { root.clear-history(); }
+                }
+            }
+
+            Card {
+                vertical-stretch: 1;
+                if history.length == 0: VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: "Nada importado ainda";
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Os arquivos que você importar aparecem aqui.";
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                    }
+                }
+                if history.length > 0: ListView {
+                    x: 4px;
+                    y: 4px;
+                    width: parent.width - 8px;
+                    height: parent.height - 8px;
+                    for entry[i] in history: Rectangle {
+                        height: 60px;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 12px;
+                            AppBadge {
+                                y: (parent.height - self.height) / 2;
+                                accent: entry.accent;
+                                initial: entry.initial;
+                                size: 34px;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: entry.file-name;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: entry.type-label;
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                    overflow: elide;
+                                }
+                            }
+                            Text {
+                                text: entry.status;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                                font-size: 13px;
+                                color: entry.tone == 0 ? Theme.success
+                                    : entry.tone == 1 ? Theme.muted
+                                    : entry.tone == 2 ? Theme.caution
+                                    : Theme.critical;
+                            }
+                        }
+                        if i < history.length - 1: Rectangle {
+                            y: parent.height - 1px;
+                            x: 14px;
+                            width: parent.width - 28px;
+                            height: 1px;
+                            background: Theme.card-border;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Confirmation dialog ("which app will open this file?") ───────────
+    // Always instantiated (toggled with `visible`) so Rust can move keyboard
+    // focus to it for every new file; key presses from its buttons bubble up
+    // to the scope, so Esc/Enter keep working after a click.
+    public function focus-dialog() {
+        dialog-scope.focus();
+    }
+
+    Rectangle {
+        visible: show-dialog;
+        background: #00000070;
+        TouchArea { }  // modal: swallow clicks on the backdrop
+
+        dialog-scope := FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.cancel();
+                    return accept;
+                }
+                if event.text == Key.Return && pending.has-app {
+                    root.confirm();
+                    return accept;
+                }
+                reject
+            }
+
+            Rectangle {
+                width: min(500px, root.width - 48px);
+                height: dialog-layout.preferred-height;
+                border-radius: 8px;
+                background: Theme.layer;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                drop-shadow-blur: 32px;
+                drop-shadow-offset-y: 8px;
+                drop-shadow-color: #00000055;
+                clip: true;
+
+                dialog-layout := VerticalLayout {
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 16px;
+                        HorizontalLayout {
+                            spacing: 14px;
+                            AppBadge {
+                                accent: pending.accent;
+                                initial: pending.initial;
+                                size: 48px;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: pending.has-app ? "Abrir com " + pending.app-name + "?" : "Não é possível abrir";
+                                    font-size: 20px;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                                if pending.position-label != "": Text {
+                                    text: pending.position-label;
+                                    font-size: 12px;
+                                    color: Theme.muted;
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: pending.has-app
+                                ? "“" + pending.file-name + "” será aberto no aplicativo " + pending.app-name + " do ecossistema FiLume."
+                                : "“" + pending.file-name + "” não será aberto.";
+                            wrap: word-wrap;
+                        }
+
+                        Rectangle {
+                            background: Theme.card;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                DetailRow {
+                                    label: "Tipo";
+                                    value: pending.type-label;
+                                }
+                                DetailRow {
+                                    label: "Tamanho";
+                                    value: pending.size-label;
+                                }
+                                DetailRow {
+                                    label: "Identificado por";
+                                    value: pending.method-label;
+                                }
+                            }
+                        }
+
+                        if pending.severity > 0: InfoBar {
+                            severity: pending.severity;
+                            title: pending.warning-title;
+                            message: pending.warning-text;
+                        }
+
+                        if pending.can-remember: CheckBox {
+                            text: "Sempre abrir arquivos ." + pending.extension + " com " + pending.app-name + " sem perguntar";
+                            checked <=> root.always-open;
+                        }
+                    }
+
+                    Rectangle {
+                        background: Theme.sidebar;
+                        HorizontalLayout {
+                            padding: 20px;
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            spacing: 8px;
+                            alignment: end;
+                            if pending.has-app: Button {
+                                text: "Cancelar";
+                                min-width: 120px;
+                                clicked => { root.cancel(); }
+                            }
+                            if pending.has-app: Button {
+                                text: "Abrir";
+                                primary: true;
+                                min-width: 120px;
+                                clicked => { root.confirm(); }
+                            }
+                            if !pending.has-app: Button {
+                                text: "Fechar";
+                                primary: true;
+                                min-width: 120px;
+                                clicked => { root.cancel(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

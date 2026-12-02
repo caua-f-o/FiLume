@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>FiLume</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#33442A"/>
+      <stop offset="1" stop-color="#0E170D"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFD25A" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#F5A623" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#F5A623" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lantern" cx="0.5" cy="0.62" r="0.6">
+      <stop offset="0" stop-color="#FFF6C8"/>
+      <stop offset="0.5" stop-color="#FFD54F"/>
+      <stop offset="1" stop-color="#F29E1F"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+
+  <!-- glow behind the lantern (abdomen) -->
+  <circle cx="196" cy="330" r="190" fill="url(#halo)"/>
+
+  <!-- floating lights, echoing the reference -->
+  <g fill="#FFD25A">
+    <circle cx="404" cy="300" r="9" opacity="0.85"/>
+    <circle cx="436" cy="250" r="5.5" opacity="0.55"/>
+    <circle cx="150" cy="120" r="6.5" opacity="0.6"/>
+  </g>
+
+  <!-- the firefly, drawn head-up and tilted toward the top-right -->
+  <g transform="translate(6 -4) rotate(40 256 256)" fill="none" stroke="#F6C343" stroke-width="15"
+     stroke-linecap="round" stroke-linejoin="round">
+    <!-- hind wings, swept back -->
+    <path d="M236 206 C 186 214, 132 262, 128 318 C 176 300, 214 258, 238 224" stroke-opacity="0.42" stroke-width="11"/>
+    <path d="M276 206 C 326 214, 380 262, 384 318 C 336 300, 298 258, 274 224" stroke-opacity="0.42" stroke-width="11"/>
+    <!-- antennae -->
+    <path d="M246 124 C 240 96, 220 74, 194 64"/>
+    <path d="M266 124 C 272 96, 292 74, 318 64"/>
+    <!-- head -->
+    <circle cx="256" cy="146" r="22"/>
+    <!-- pronotum (shield) -->
+    <path d="M220 172 L 292 172 C 298 192, 290 206, 256 210 C 222 206, 214 192, 220 172 Z"/>
+    <!-- wing cases (elytra) -->
+    <path d="M248 220 C 214 228, 204 270, 214 304"/>
+    <path d="M264 220 C 298 228, 308 270, 298 304"/>
+  </g>
+
+  <!-- lantern: the glowing abdomen -->
+  <g transform="translate(6 -4) rotate(40 256 256)">
+    <path d="M212 312 C 204 362, 224 410, 256 420 C 288 410, 308 362, 300 312 Z" fill="url(#lantern)"/>
+  </g>
+</svg>
