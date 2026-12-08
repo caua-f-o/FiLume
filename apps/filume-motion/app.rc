@@ -1,0 +1,46 @@
+#include <winver.h>
+1 ICON "../../assets/filume_video.ico"
+// ícones dos arquivos de vídeo quando o FiMotion está associado: 2 = genérico
+// ("movie" do Tabler com play); 10.. = um por formato, na ordem de VIDEO_TYPES
+2 ICON "../../assets/filetype_video.ico"
+10 ICON "../../assets/filetype_video_mp4.ico"
+11 ICON "../../assets/filetype_video_m4v.ico"
+12 ICON "../../assets/filetype_video_mkv.ico"
+13 ICON "../../assets/filetype_video_webm.ico"
+14 ICON "../../assets/filetype_video_avi.ico"
+15 ICON "../../assets/filetype_video_mov.ico"
+16 ICON "../../assets/filetype_video_wmv.ico"
+17 ICON "../../assets/filetype_video_flv.ico"
+18 ICON "../../assets/filetype_video_mpg.ico"
+19 ICON "../../assets/filetype_video_mpeg.ico"
+20 ICON "../../assets/filetype_video_3gp.ico"
+21 ICON "../../assets/filetype_video_ts.ico"
+22 ICON "../../assets/filetype_video_m2ts.ico"
+23 ICON "../../assets/filetype_video_mts.ico"
+24 ICON "../../assets/filetype_video_ogv.ico"
+1 24 "app.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041604B0"
+    BEGIN
+      VALUE "CompanyName", "FiLume"
+      VALUE "FileDescription", "FiMotion"
+      VALUE "FileVersion", "0.2.0"
+      VALUE "InternalName", "FiMotion"
+      VALUE "OriginalFilename", "FiMotion.exe"
+      VALUE "ProductName", "FiMotion"
+      VALUE "ProductVersion", "0.2.0"
+      VALUE "LegalCopyright", "Copyright (C) 2026 FiLume"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0416, 1200
+  END
+END

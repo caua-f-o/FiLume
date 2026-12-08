@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Monta o FiLume para Windows x64 (portátil, sem instalador) e gera a versão
+# em módulos para publicar no GitHub (tools/release.py, tools/publish_release.sh).
+#
+# Uso: tools/package.sh <pasta-do-NAPS2-portatil-extraido>
+#   COMPLETO=1  também gera o pacote completo (tudo num .zip, para uso sem internet)
+#   ANTERIOR=<manifesto>  manifesto da versão anterior (padrão: o publicado no GitHub)
+#
+# Estrutura montada em dist/FiLume (cada parte vira um módulo, ver tools/release.py):
+#   FiLume/
+#     FiLume.exe            central do ecossistema
+#     FiPDF.exe             app de PDF
+#     FiMotion.exe           player de vídeo
+#     engines/mpv/          motor de vídeo (libmpv + carregador do Vulkan)
+#     engines/whisper/      reconhecimento de fala (legenda automática do FiMotion)
+#     engines/naps2/        NAPS2 portátil (pdfium, digitalização, OCR, e-mail)
+#     licenses/             licenças de terceiros
+#     LEIA-ME.txt
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+NAPS2_DIR="${1:?informe a pasta do NAPS2 portátil extraído}"
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)
+OUT_ZIP="$ROOT/dist/FiLume-$VERSION-completo-win-x64.zip"
+TARGET=x86_64-pc-windows-gnu
+
+cd "$ROOT"
+cargo build --release --target "$TARGET" -p filume -p filume-pdf -p filume-motion
+
+STAGE="$ROOT/dist/FiLume"
+rm -rf "$STAGE"
+mkdir -p "$STAGE/engines" "$STAGE/licenses"
+cp "target/$TARGET/release/FiLume.exe" "target/$TARGET/release/FiPDF.exe" "target/$TARGET/release/FiMotion.exe" "$STAGE/"
+# motor de vídeo do FiMotion (libmpv da compilação shinchiro; ver licenses/CODIGO-FONTE-GPL-LGPL.txt)
+[ -s "$ROOT/dist-extra/mpv/libmpv-2.dll" ] || bash "$ROOT/tools/fetch_mpv.sh"
+mkdir -p "$STAGE/engines/mpv/vulkan"
+cp "$ROOT/dist-extra/mpv/libmpv-2.dll" "$STAGE/engines/mpv/"
+cp "$ROOT/dist-extra/mpv/vulkan/vulkan-1.dll" "$STAGE/engines/mpv/vulkan/"
+cp "$ROOT/dist-extra/mpv/LICENCA-Vulkan-Loader.txt" "$STAGE/licenses/"
+# reconhecimento de fala (whisper.cpp + ggml, CPU e Vulkan; tools/build_whisper.sh)
+# e o modelo de detecção de fala; os modelos do whisper são baixados pelo app
+[ -s "$ROOT/dist-extra/whisper/windows/whisper.dll" ] || bash "$ROOT/tools/build_whisper.sh" "$ROOT/target/whisper-build" windows
+mkdir -p "$STAGE/engines/whisper"
+cp "$ROOT"/dist-extra/whisper/windows/*.dll "$ROOT/dist-extra/whisper/ggml-silero-v6.2.0.bin" "$STAGE/engines/whisper/"
+cp "$ROOT"/dist-extra/whisper/LICENCA-*.txt "$STAGE/licenses/"
+cp -r "$NAPS2_DIR" "$STAGE/engines/naps2"
+# OCR em português já instalado (tools/fetch_ocr.sh): funciona sem internet
+OCR_ZIP="$ROOT/dist-extra/ocr/por.traineddata.zip"
+[ -f "$OCR_ZIP" ] || bash "$ROOT/tools/fetch_ocr.sh"
+mkdir -p "$STAGE/engines/naps2/Data/components/tesseract4"
+unzip -qo "$OCR_ZIP" -d "$STAGE/engines/naps2/Data/components/tesseract4"
+test -s "$STAGE/engines/naps2/Data/components/tesseract4/best/por.traineddata"
+# decodificador HEIC/HEIF opcional (tools/build_heif.sh)
+if [ -f "$ROOT/dist-extra/heif/libheif.dll" ]; then
+  mkdir -p "$STAGE/engines/heif"
+  cp "$ROOT"/dist-extra/heif/* "$STAGE/engines/heif/"
+  cp "$ROOT"/dist-extra/heif/LICENCA-*.txt "$STAGE/licenses/"
+fi
+# fontes de métricas compatíveis (OFL) usadas pelo editor de texto quando a
+# fonte do PDF não está instalada (Calibri→Carlito, Cambria→Caladea, Arial→Liberation Sans…)
+mkdir -p "$STAGE/fonts"
+cp "$ROOT"/dist-extra/fonts/*.ttf "$STAGE/fonts/"
+cp "$ROOT"/dist-extra/fonts/LICENCA-*.txt "$STAGE/licenses/"
+cp core/third_party/pdfium/LICENSE "$STAGE/licenses/PDFium-LICENSE.txt"
+cp "$NAPS2_DIR/App/license.txt" "$STAGE/licenses/NAPS2-LICENSE.txt" 2>/dev/null || true
+cp tools/licenses/* "$STAGE/licenses/" 2>/dev/null || true
+cp LICENSE "$STAGE/licenses/FiLume-LICENCA-GPL-3.0.txt"
+# bibliotecas do motor de compressão (tools/build_deps.sh)
+cp core/third_party/deps/windows/licenses/* "$STAGE/licenses/" 
+# avisos dos crates Rust e das fontes embutidas no executável
+python3 tools/third_party.py "$STAGE/licenses"
+cp tools/LEIA-ME.txt "$STAGE/LEIA-ME.txt"
+# Finais de linha do Windows nos .txt
+for f in "$STAGE/LEIA-ME.txt" "$STAGE"/licenses/*.txt "$STAGE"/licenses/*.md; do sed -i 's/\r\?$/\r/' "$f"; done
+
+# versão em módulos (pacote inicial pequeno + um .zip por app/motor + manifesto)
+rm -rf "$ROOT/dist/release"
+python3 "$ROOT/tools/release.py" --stage "$STAGE" --version "$VERSION" --out "$ROOT/dist/release" \
+  ${ANTERIOR:+--previous "$ANTERIOR"} ${NOTAS:+--notes "$NOTAS"}
+if [ "${COMPLETO:-0}" = 1 ]; then
+  rm -f "$OUT_ZIP"
+  (cd "$ROOT/dist" && zip -qr -9 "$OUT_ZIP" FiLume)
+  echo "Pacote completo: $OUT_ZIP ($(du -h "$OUT_ZIP" | cut -f1))"
+fi

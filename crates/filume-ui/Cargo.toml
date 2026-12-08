@@ -1,0 +1,16 @@
+[package]
+name = "filume-ui"
+description = "Tema e componentes visuais do ecossistema FiLume (Fluent + Material 3 Expressive)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+filume-core.workspace = true
+# eframe está sem default-features: os backends do wgpu precisam ser ligados aqui,
+# senão o wgpu não tem nenhum backend no Windows (pânico ao iniciar).
+wgpu = { version = "=27.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "gles", "wgsl"] }
+raw-window-handle = "0.6"
+wgpu-types = "=27.0.1"

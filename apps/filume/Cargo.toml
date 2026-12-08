@@ -1,0 +1,21 @@
+[package]
+name = "filume"
+description = "FiLume — central do ecossistema de arquivos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "FiLume"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+rfd.workspace = true
+filume-core.workspace = true
+filume-ui.workspace = true
+
+[build-dependencies]
+embed-resource = "3"

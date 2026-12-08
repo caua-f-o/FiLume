@@ -1,0 +1,30 @@
+#include <winver.h>
+1 ICON "../../assets/filume_pdf.ico"
+// ícone dos arquivos .pdf quando o FiPDF está associado (Tabler file-type-pdf)
+2 ICON "../../assets/filetype_pdf.ico"
+1 24 "app.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041604B0"
+    BEGIN
+      VALUE "CompanyName", "FiLume"
+      VALUE "FileDescription", "FiPDF"
+      VALUE "FileVersion", "0.2.0"
+      VALUE "InternalName", "FiPDF"
+      VALUE "OriginalFilename", "FiPDF.exe"
+      VALUE "ProductName", "FiPDF"
+      VALUE "ProductVersion", "0.2.0"
+      VALUE "LegalCopyright", "Copyright (C) 2026 FiLume"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0416, 1200
+  END
+END

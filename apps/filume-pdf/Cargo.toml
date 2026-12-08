@@ -1,0 +1,22 @@
+[package]
+name = "filume-pdf"
+description = "FiPDF — digitalize, organize e salve PDFs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "FiPDF"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+rfd.workspace = true
+filume-core.workspace = true
+filume-ui.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case", "unicode-gencat"] }
+
+[build-dependencies]
+embed-resource = "3"

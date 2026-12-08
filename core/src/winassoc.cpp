@@ -1,0 +1,146 @@
+// Associação de tipos de arquivo no Windows, só para o usuário atual (HKCU,
+// sem administrador). Registra o app para aparecer em "Abrir com" e em
+// Configurações > Aplicativos padrão. Desde o Windows 10 nenhum programa pode
+// se tornar o padrão sozinho: quem escolhe é o usuário, no Windows.
+#include "common.hpp"
+#include "filume_core.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+
+namespace {
+
+const wchar_t* kClasses = L"Software\\Classes\\";
+
+bool set_str(HKEY root, const std::wstring& path, const wchar_t* name, const std::wstring& value) {
+  HKEY k = nullptr;
+  if (RegCreateKeyExW(root, path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS)
+    return false;
+  LONG r = RegSetValueExW(k, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                          (DWORD)((value.size() + 1) * sizeof(wchar_t)));
+  RegCloseKey(k);
+  return r == ERROR_SUCCESS;
+}
+
+std::wstring get_str(HKEY root, const std::wstring& path, const wchar_t* name) {
+  wchar_t buf[512];
+  DWORD size = sizeof(buf);
+  if (RegGetValueW(root, path.c_str(), name, RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) return L"";
+  return buf;
+}
+
+// Ícone dos arquivos do tipo: o recurso de ícone `id` do executável (o desenho
+// daquele formato), se existir; senão o recurso 2 (ícone genérico do tipo de
+// arquivo); senão, o ícone do próprio aplicativo.
+std::wstring type_icon(const std::wstring& exe, int id) {
+  int use = 0;
+  if (HMODULE m = LoadLibraryExW(exe.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) {
+    auto has = [&](int r) { return r > 0 && FindResourceW(m, MAKEINTRESOURCEW(r), MAKEINTRESOURCEW(14) /* RT_GROUP_ICON */) != nullptr; };
+    use = has(id) ? id : has(2) ? 2 : 0;
+    FreeLibrary(m);
+  }
+  return L"\"" + exe + (use ? L"\",-" + std::to_wstring(use) : std::wstring(L"\",0"));
+}
+
+std::wstring exe_name(const std::wstring& exe) {
+  size_t p = exe.find_last_of(L"\\/");
+  return p == std::wstring::npos ? exe : exe.substr(p + 1);
+}
+
+}  // namespace
+
+extern "C" {
+
+int fl_assoc_register(const char* ext, const char* progid, const char* app_name, const char* exe_path,
+                      const char* type_name, const char* description, int icon_id) {
+  if (!ext || !progid || !app_name || !exe_path) return -1;
+  std::wstring e = fl::widen(ext), id = fl::widen(progid), app = fl::widen(app_name), exe = fl::widen(exe_path);
+  std::wstring type = fl::widen(type_name ? type_name : ""), desc = fl::widen(description ? description : "");
+  std::wstring cls = kClasses;
+  std::wstring cmd = L"\"" + exe + L"\" \"%1\"";
+  std::wstring icon = L"\"" + exe + L"\",0";
+  bool ok = true;
+  // ProgID do tipo
+  ok &= set_str(HKEY_CURRENT_USER, cls + id, nullptr, type);
+  ok &= set_str(HKEY_CURRENT_USER, cls + id, L"FriendlyTypeName", type);
+  ok &= set_str(HKEY_CURRENT_USER, cls + id + L"\\DefaultIcon", nullptr, type_icon(exe, icon_id));
+  ok &= set_str(HKEY_CURRENT_USER, cls + id + L"\\shell\\open\\command", nullptr, cmd);
+  ok &= set_str(HKEY_CURRENT_USER, cls + id + L"\\Application", L"ApplicationName", app);
+  // aparece em "Abrir com" para a extensão
+  ok &= set_str(HKEY_CURRENT_USER, cls + e + L"\\OpenWithProgids", id.c_str(), L"");
+  // entrada do aplicativo (lista "Abrir com > Escolher outro aplicativo")
+  std::wstring appkey = cls + L"Applications\\" + exe_name(exe);
+  ok &= set_str(HKEY_CURRENT_USER, appkey, L"FriendlyAppName", app);
+  ok &= set_str(HKEY_CURRENT_USER, appkey + L"\\DefaultIcon", nullptr, icon);
+  ok &= set_str(HKEY_CURRENT_USER, appkey + L"\\shell\\open\\command", nullptr, cmd);
+  ok &= set_str(HKEY_CURRENT_USER, appkey + L"\\SupportedTypes", e.c_str(), L"");
+  // Capabilities + RegisteredApplications: Configurações > Aplicativos padrão
+  std::wstring caps = L"Software\\FiLume\\" + app + L"\\Capabilities";
+  ok &= set_str(HKEY_CURRENT_USER, caps, L"ApplicationName", app);
+  ok &= set_str(HKEY_CURRENT_USER, caps, L"ApplicationDescription", desc);
+  ok &= set_str(HKEY_CURRENT_USER, caps, L"ApplicationIcon", icon);
+  ok &= set_str(HKEY_CURRENT_USER, caps + L"\\FileAssociations", e.c_str(), id);
+  ok &= set_str(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", app.c_str(), caps);
+  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+  if (!ok) fl::set_error("Não foi possível gravar o registro do Windows");
+  return ok ? 0 : -2;
+}
+
+int fl_assoc_unregister(const char* ext, const char* progid, const char* app_name, const char* exe_path) {
+  if (!ext || !progid || !app_name || !exe_path) return -1;
+  std::wstring e = fl::widen(ext), id = fl::widen(progid), app = fl::widen(app_name), exe = fl::widen(exe_path);
+  std::wstring cls = kClasses;
+  RegDeleteTreeW(HKEY_CURRENT_USER, (cls + id).c_str());
+  RegDeleteKeyValueW(HKEY_CURRENT_USER, (cls + e + L"\\OpenWithProgids").c_str(), id.c_str());
+  RegDeleteTreeW(HKEY_CURRENT_USER, (cls + L"Applications\\" + exe_name(exe)).c_str());
+  RegDeleteTreeW(HKEY_CURRENT_USER, (L"Software\\FiLume\\" + app).c_str());
+  RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", app.c_str());
+  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+  return 0;
+}
+
+int fl_assoc_state(const char* ext, const char* progid, const char* exe_path, int icon_id) {
+  if (!ext || !progid || !exe_path) return 0;
+  std::wstring e = fl::widen(ext), id = fl::widen(progid), exe = fl::widen(exe_path);
+  int state = 0;
+  std::wstring cmd = get_str(HKEY_CURRENT_USER, std::wstring(kClasses) + id + L"\\shell\\open\\command", nullptr);
+  if (!cmd.empty()) {
+    state |= 1;  // registrado
+    if (cmd.find(exe) != std::wstring::npos) state |= 4;  // aponta para este executável
+    // o ícone do tipo gravado é o desta versão (versões antigas gravavam o do app)
+    if (get_str(HKEY_CURRENT_USER, std::wstring(kClasses) + id + L"\\DefaultIcon", nullptr) == type_icon(exe, icon_id)) state |= 8;
+  }
+  // Windows 11 recente grava a escolha em UserChoiceLatest; os anteriores, em UserChoice
+  std::wstring base = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" + e;
+  std::wstring choice = get_str(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest\\ProgId", L"ProgId");
+  if (choice.empty()) choice = get_str(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest", L"ProgId");
+  if (choice.empty()) choice = get_str(HKEY_CURRENT_USER, base + L"\\UserChoice", L"ProgId");
+  if (choice == id || choice == L"Applications\\" + exe_name(exe)) state |= 2;  // é o padrão
+  return state;
+}
+
+int fl_assoc_open_settings(const char* app_name) {
+  std::wstring uri = L"ms-settings:defaultapps";
+  if (app_name && *app_name) uri += L"?registeredAppUser=" + fl::widen(app_name);
+  HINSTANCE r = ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  if ((INT_PTR)r <= 32) r = ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOWNORMAL);
+  return (INT_PTR)r > 32 ? 0 : -1;
+}
+
+}  // extern "C"
+
+#else  // !_WIN32
+
+extern "C" {
+int fl_assoc_register(const char*, const char*, const char*, const char*, const char*, const char*, int) {
+  fl::set_error("Associação de arquivos só está disponível no Windows");
+  return -1;
+}
+int fl_assoc_unregister(const char*, const char*, const char*, const char*) { return -1; }
+int fl_assoc_state(const char*, const char*, const char*, int) { return 0; }
+int fl_assoc_open_settings(const char*) { return -1; }
+}
+
+#endif

@@ -1,0 +1,10 @@
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc-posix"
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+CXX_x86_64_pc_windows_gnu = "x86_64-w64-mingw32-g++-posix"
+CC_x86_64_pc_windows_gnu = "x86_64-w64-mingw32-gcc-posix"
+AR_x86_64_pc_windows_gnu = "x86_64-w64-mingw32-ar"
+WINDRES_x86_64_pc_windows_gnu = "x86_64-w64-mingw32-windres"
+RC_x86_64_pc_windows_gnu = "x86_64-w64-mingw32-windres"

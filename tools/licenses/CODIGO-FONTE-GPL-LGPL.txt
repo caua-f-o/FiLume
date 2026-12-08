@@ -1,0 +1,56 @@
+Código-fonte dos componentes GPL/LGPL distribuídos com o FiLume
+================================================================
+
+0) FiLume, FiPDF e FiMotion 0.2.0 — GNU GPL versão 3, somente (licenses/FiLume-LICENCA-GPL-3.0.txt)
+   código-fonte completo correspondente: no repositório
+   https://github.com/caua-f-o/FiLume (marcação v0.2.0) e no arquivo
+   FiLume-0.2.0-codigo-fonte.zip publicado junto com esta versão em
+   https://github.com/caua-f-o/FiLume/releases (núcleo C++, apps Rust e
+   scripts de compilação, incluindo tools/package.sh e tools/release.py).
+
+O FiLume inclui também, sem modificações, os programas abaixo, distribuídos sob
+licenças copyleft. Eles são programas/bibliotecas separados: o FiLume executa
+o NAPS2 como processo à parte (linha de comando) e carrega a libheif.dll em
+tempo de execução, que pode ser substituída por outra versão compatível.
+
+1) NAPS2 8.6.1 — GNU GPL versão 2 ou posterior (licenses/NAPS2-LICENSE.txt)
+   pasta: engines/naps2
+   código-fonte: https://github.com/cyanfish/naps2
+   revisão exata: 357d0355397d9f28f1fdd8a9d0508e7dcd0697d3
+   inclui o TWAIN DSM (twaindsm.dll, GNU LGPL 2.1):
+   https://github.com/twain/twain-dsm
+
+2) libheif 1.20.2 — GNU LGPL versão 3 (licenses/LICENCA-libheif.txt)
+   libde265 1.0.16 — GNU LGPL versão 3 (licenses/LICENCA-libde265.txt)
+   arquivo: engines/heif/libheif.dll (libde265 compilada junto)
+   código-fonte: https://github.com/strukturag/libheif/tree/v1.20.2
+                 https://github.com/strukturag/libde265/tree/v1.0.16
+   compilação: tools/build_heif.sh no código-fonte do FiLume
+
+3) mpv / libmpv (revisão 55d3feb45c, build de 2026-11-08) — GNU GPL versão 2
+   ou posterior (licenses/mpv-LICENCA.txt)
+   arquivo: engines/mpv/libmpv-2.dll (carregado em tempo de execução pelo
+   FiMotion; pode ser substituído por outro libmpv compatível, API 2.x)
+   compilação usada: mpv-dev-x86_64-20261108-git-55d3feb45c, de
+   https://sourceforge.net/projects/mpv-player-windows/files/libmpv/
+   (scripts de compilação: https://github.com/shinchiro/mpv-winbuild-cmake)
+   código-fonte do mpv: https://github.com/mpv-player/mpv/tree/55d3feb45c
+   a DLL inclui, compilados estaticamente, FFmpeg (GPL), libass, libplacebo,
+   zimg e outras bibliotecas; as versões e os códigos-fonte estão listados
+   nos scripts de compilação acima.
+   engines/mpv/vulkan/vulkan-1.dll: carregador do Vulkan 1.4.328.1 da
+   Khronos/LunarG (Apache 2.0 e MIT, licenses/LICENCA-Vulkan-Loader.txt),
+   https://github.com/KhronosGroup/Vulkan-Loader
+
+(Não é GPL/LGPL, listado aqui para referência) whisper.cpp 1.8.3 + ggml — MIT
+   (licenses/LICENCA-whisper.cpp.txt); arquivos: engines/whisper/*.dll;
+   código-fonte: https://github.com/ggml-org/whisper.cpp/tree/v1.8.3 (cópia
+   reduzida em core/third_party/whisper.cpp do código-fonte do FiLume, com um
+   ajuste para MinGW marcado "FiLume:"); compilação: tools/build_whisper.sh.
+   libwinpthread-1.dll (mingw-w64, MIT/BSD, licenses/LICENCA-winpthreads.txt).
+   ggml-silero-v6.2.0.bin: Silero VAD (MIT, licenses/LICENCA-Silero-VAD.txt).
+
+Oferta por escrito: por no mínimo três anos a partir da distribuição desta
+cópia, qualquer pessoa pode pedir o código-fonte completo correspondente dos
+componentes acima (inclusive do próprio FiLume), em meio físico ou para download, pelo custo da cópia,
+escrevendo para: [CONTATO DO DISTRIBUIDOR]

@@ -1,0 +1,271 @@
+// Registro do ecossistema FiLume, roteamento tipo -> app e integração com o shell.
+#include "common.hpp"
+#include "filume_core.h"
+
+#ifdef _WIN32
+#include <shellapi.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
+
+namespace {
+
+constexpr uint32_t bit(FlKind k) { return 1u << (uint32_t)k; }
+
+struct AppDef {
+  const char* id;
+  const char* name;
+  const char* tagline;
+  const char* exe;
+  uint32_t kinds;
+  uint32_t accent;
+  bool shipped;  // já faz parte deste protótipo
+};
+
+// Ordem importa: o primeiro app que aceita um tipo é o "principal".
+// Os nomes dos apps futuros são provisórios (o autor definirá depois).
+const AppDef kApps[] = {
+    {"filume.pdf", "FiPDF", "Digitalize, organize, edite e salve PDFs", "FiPDF.exe",
+     bit(FL_KIND_PDF) | bit(FL_KIND_IMAGE), 0xF2683C, true},
+    {"filume.image", "FiLume Imagens", "Visualizador e editor de imagens · nome provisório", "FiLume_Image.exe",
+     bit(FL_KIND_IMAGE), 0x41B6E6, false},
+    {"filume.video", "FiMotion", "Assista a vídeos em qualquer formato", "FiMotion.exe", bit(FL_KIND_VIDEO),
+     0xA77BF3, true},
+    {"filume.audio", "FiLume Áudio", "Player de música e áudio · nome provisório", "FiLume_Audio.exe",
+     bit(FL_KIND_AUDIO), 0x4CC38A, false},
+    {"filume.docs", "FiLume Docs", "Documentos, planilhas e apresentações · nome provisório", "FiLume_Docs.exe",
+     bit(FL_KIND_DOCUMENT) | bit(FL_KIND_SPREADSHEET) | bit(FL_KIND_PRESENTATION), 0x4F8EF7, false},
+    {"filume.text", "FiLume Texto", "Editor de texto e código · nome provisório", "FiLume_Text.exe",
+     bit(FL_KIND_TEXT), 0x9FB2A8, false},
+    {"filume.archive", "FiLume Pacotes", "Arquivos compactados · nome provisório", "FiLume_Archive.exe",
+     bit(FL_KIND_ARCHIVE), 0xE3B341, false},
+    {"filume.ebook", "FiLume Leitura", "Livros digitais · nome provisório", "FiLume_Ebook.exe", bit(FL_KIND_EBOOK),
+     0xE46F9C, false},
+};
+constexpr int kAppCount = (int)(sizeof kApps / sizeof kApps[0]);
+
+std::string exe_path_for(const AppDef& a) {
+  std::string exe = a.exe;
+#ifndef _WIN32
+  // Build de desenvolvimento em Linux: sem ".exe".
+  if (exe.size() > 4 && exe.substr(exe.size() - 4) == ".exe") exe = exe.substr(0, exe.size() - 4);
+#endif
+  return fl::join(fl::exe_dir(), exe);
+}
+
+bool is_available(const AppDef& a) { return fl::file_exists(exe_path_for(a)); }
+
+void fill(const AppDef& a, FlAppInfo* out) {
+  std::memset(out, 0, sizeof *out);
+  fl::copy_str(out->id, sizeof out->id, a.id);
+  fl::copy_str(out->name, sizeof out->name, a.name);
+  fl::copy_str(out->tagline, sizeof out->tagline, a.tagline);
+  fl::copy_str(out->exe, sizeof out->exe, a.exe);
+  out->kinds = a.kinds;
+  out->accent = a.accent;
+  out->available = is_available(a) ? 1 : 0;
+  out->planned = a.shipped ? 0 : 1;
+}
+
+const AppDef* find(const char* id) {
+  if (!id) return nullptr;
+  for (const auto& a : kApps)
+    if (std::strcmp(a.id, id) == 0) return &a;
+  return nullptr;
+}
+
+#ifdef _WIN32
+// Regras de citação do CommandLineToArgvW.
+std::wstring quote_arg(const std::wstring& arg) {
+  if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos) return arg;
+  std::wstring out = L"\"";
+  for (size_t i = 0;; ++i) {
+    size_t backslashes = 0;
+    while (i < arg.size() && arg[i] == L'\\') {
+      ++i;
+      ++backslashes;
+    }
+    if (i == arg.size()) {
+      out.append(backslashes * 2, L'\\');
+      break;
+    } else if (arg[i] == L'"') {
+      out.append(backslashes * 2 + 1, L'\\');
+      out.push_back(L'"');
+    } else {
+      out.append(backslashes, L'\\');
+      out.push_back(arg[i]);
+    }
+  }
+  out.push_back(L'"');
+  return out;
+}
+#endif
+
+}  // namespace
+
+namespace fl {
+
+#ifdef _WIN32
+std::wstring build_command_line(const std::string& exe, const std::vector<std::string>& args) {
+  std::wstring cmd = quote_arg(widen(exe));
+  for (const auto& a : args) {
+    cmd += L' ';
+    cmd += quote_arg(widen(a));
+  }
+  return cmd;
+}
+#endif
+
+bool spawn_detached(const std::string& exe, const std::vector<std::string>& args) {
+#ifdef _WIN32
+  std::wstring cmd = build_command_line(exe, args);
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  std::wstring dir = widen(exe_dir());
+  if (!CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
+    set_error("Não foi possível iniciar " + exe + " (erro " + std::to_string(GetLastError()) + ")");
+    return false;
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return true;
+#else
+  std::vector<char*> argv;
+  argv.push_back(const_cast<char*>(exe.c_str()));
+  for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+  argv.push_back(nullptr);
+  pid_t pid;
+  if (posix_spawn(&pid, exe.c_str(), nullptr, nullptr, argv.data(), environ) != 0) {
+    set_error("Não foi possível iniciar " + exe);
+    return false;
+  }
+  return true;
+#endif
+}
+
+}  // namespace fl
+
+extern "C" {
+
+int fl_app_count(void) { return kAppCount; }
+
+int fl_app_get(int index, FlAppInfo* out) {
+  if (index < 0 || index >= kAppCount || !out) return -1;
+  fill(kApps[index], out);
+  return 0;
+}
+
+int fl_app_find(const char* id, FlAppInfo* out) {
+  const AppDef* a = find(id);
+  if (!a || !out) return -1;
+  fill(*a, out);
+  return 0;
+}
+
+int fl_route(const FlFileInfo* info, FlRoute* out) {
+  if (!info || !out) return -1;
+  std::memset(out, 0, sizeof *out);
+  if (info->kind <= FL_KIND_UNKNOWN || info->kind >= FL_KIND_COUNT) {
+    out->use_system = 1;
+    return 0;
+  }
+  uint32_t b = 1u << (uint32_t)info->kind;
+  const AppDef* primary = nullptr;
+  const AppDef* fallback = nullptr;
+  // Principal: o app "dono" do tipo (o primeiro cujo foco é exatamente este tipo
+  // ou, se não houver, o primeiro que aceita).
+  for (const auto& a : kApps) {
+    if (!(a.kinds & b)) continue;
+    bool dedicated = (a.kinds == b) || (std::strcmp(a.id, "filume.docs") == 0);
+    if (std::strcmp(a.id, "filume.pdf") == 0 && info->kind == FL_KIND_PDF) dedicated = true;
+    if (dedicated) {
+      primary = &a;
+      break;
+    }
+  }
+  if (!primary)
+    for (const auto& a : kApps)
+      if (a.kinds & b) {
+        primary = &a;
+        break;
+      }
+  if (primary && !is_available(*primary)) {
+    for (const auto& a : kApps)
+      if ((a.kinds & b) && &a != primary && is_available(a)) {
+        fallback = &a;
+        break;
+      }
+  }
+  if (primary) fl::copy_str(out->primary, sizeof out->primary, primary->id);
+  if (fallback) fl::copy_str(out->fallback, sizeof out->fallback, fallback->id);
+  out->use_system = (primary && is_available(*primary)) || fallback ? 0 : 1;
+  return 0;
+}
+
+int fl_launch_app(const char* app_id, const char* const* paths, int32_t count) {
+  const AppDef* a = find(app_id);
+  if (!a) {
+    fl::set_error(std::string("App desconhecido: ") + (app_id ? app_id : "(nulo)"));
+    return -1;
+  }
+  std::string exe = exe_path_for(*a);
+  if (!fl::file_exists(exe)) {
+    fl::set_error(std::string(a->name) + " ainda não está disponível nesta instalação.");
+    return -2;
+  }
+  std::vector<std::string> args;
+  for (int i = 0; i < count; ++i)
+    if (paths && paths[i]) args.emplace_back(paths[i]);
+  return fl::spawn_detached(exe, args) ? 0 : -3;
+}
+
+int fl_shell_open(const char* path) {
+  if (!path) return -1;
+#ifdef _WIN32
+  auto r = (INT_PTR)ShellExecuteW(nullptr, L"open", fl::widen(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  if (r <= 32) {
+    fl::set_error("Nenhum aplicativo do sistema está associado a este arquivo.");
+    return -2;
+  }
+  return 0;
+#else
+  return fl::spawn_detached("/usr/bin/xdg-open", {path}) ? 0 : -2;
+#endif
+}
+
+int fl_shell_print(const char* path) {
+  if (!path) return -1;
+#ifdef _WIN32
+  auto r = (INT_PTR)ShellExecuteW(nullptr, L"print", fl::widen(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  if (r <= 32) {
+    // Alguns leitores de PDF não registram o verbo "print": abre normalmente.
+    r = (INT_PTR)ShellExecuteW(nullptr, L"open", fl::widen(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (r <= 32) {
+      fl::set_error("Não há aplicativo de impressão de PDF associado no sistema.");
+      return -2;
+    }
+    return 1;  // aberto para impressão manual
+  }
+  return 0;
+#else
+  return fl::spawn_detached("/usr/bin/lp", {path}) ? 0 : -2;
+#endif
+}
+
+int fl_shell_reveal(const char* path) {
+  if (!path) return -1;
+#ifdef _WIN32
+  std::wstring args = L"/select,\"" + fl::widen(path) + L"\"";
+  auto r = (INT_PTR)ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+  return r > 32 ? 0 : -2;
+#else
+  std::string p(path);
+  size_t pos = p.find_last_of('/');
+  return fl::spawn_detached("/usr/bin/xdg-open", {pos == std::string::npos ? "." : p.substr(0, pos)}) ? 0 : -2;
+#endif
+}
+
+}  // extern "C"

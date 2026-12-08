@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["crates/filume-core", "crates/filume-ui", "apps/filume", "apps/filume-pdf", "apps/filume-motion"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+authors = ["FiLume"]
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+eframe = { version = "=0.33.0", default-features = false, features = ["default_fonts", "glow", "wgpu", "accesskit", "x11", "wayland"] }
+egui = "=0.33.0"
+rfd = "0.15"
+filume-core = { path = "crates/filume-core" }
+filume-ui = { path = "crates/filume-ui" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "unwind"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# O comparador faz muito trabalho por página: compila otimizado mesmo em depuração.
+[profile.dev.package.filume-core]
+opt-level = 2

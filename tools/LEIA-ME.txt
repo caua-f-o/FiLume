@@ -1,0 +1,596 @@
+FiLume 0.2.0 (Windows 10/11, 64 bits)
+=====================================
+
+Versão portátil: não há instalador. Extraia a pasta FiLume inteira para onde
+quiser (Documentos, pen drive...) e execute FiLume.exe.
+
+O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiMotion) e os
+motores que eles usam são baixados pela própria central, do GitHub do FiLume
+(github.com/caua-f-o/FiLume), quando você quiser — veja "APPS, COMPONENTES E
+ATUALIZAÇÕES" abaixo.
+
+O QUE TEM AQUI
+--------------
+  FiLume.exe        Central do ecossistema. Importe qualquer arquivo (botão,
+                    Ctrl+O ou arrastar e soltar): o FiLume detecta o tipo pelo
+                    conteúdo e mostra um aviso com o app que vai abri-lo, para
+                    você confirmar ou trocar. Também instala e atualiza os
+                    apps e componentes.
+  modules.json      Lista do que está instalado (usada pelas atualizações).
+                    Não edite.
+
+Instalados pela central (Apps › Componentes):
+  FiPDF.exe         App de PDF no estilo do NAPS2: digitalizar, importar PDFs e
+                    imagens, organizar (girar, mover, reordenar, excluir),
+                    editar imagem (brilho/contraste, recorte, P&B, nitidez...),
+                    endireitar (como no NAPS2), salvar PDF, salvar imagens,
+                    e-mail, imprimir e OCR. Visualização em grade (páginas)
+                    ou lista, com zoom no topo; o último modo usado é
+                    lembrado. Também pode ser aberto diretamente.
+  FiMotion.exe      Player de vídeo do ecossistema (antes chamado FiVideo):
+                    MP4, MKV, WebM, AVI, MOV, WMV e outros, com legendas,
+                    faixas de áudio, capítulos, lista de reprodução, tela
+                    cheia e legenda automática. Veja "FIMOTION" abaixo.
+  engines\mpv\      Motor de vídeo do FiMotion (libmpv, GPLv2+).
+  engines\whisper\  Reconhecimento de fala da legenda automática do FiMotion
+                    (whisper.cpp, MIT). Opcional: o FiMotion oferece baixar
+                    quando você pede a primeira legenda automática. Os
+                    modelos ficam em data\models\whisper.
+  engines\naps2\    NAPS2 portátil (GPLv2). O FiPDF usa a pdfium.dll dele
+                    para ler/gerar PDFs, e o NAPS2.Console.exe para
+                    digitalização, OCR e e-mail.
+  engines\heif\     Fotos HEIC/HEIF do iPhone no FiPDF (libheif, LGPL-3.0).
+  fonts\           Fontes de métricas compatíveis do editor de texto do FiPDF.
+  data\             Criada no primeiro uso: configurações, recentes e
+                    downloads em andamento (modo portátil). Se a pasta não
+                    puder ser gravada, o FiLume usa %APPDATA%\FiLume.
+
+APPS, COMPONENTES E ATUALIZAÇÕES
+--------------------------------
+  * Instalar um app: na central, clique no cartão do app ("Baixar") ou em
+    Apps › Componentes › Instalar. A central mostra o que será baixado
+    (o app e os motores de que ele precisa), o tamanho e o espaço em disco.
+    Ao importar um arquivo de um app que ainda não está instalado, o aviso
+    de abertura oferece "Instalar o FiPDF/FiMotion".
+  * Atualizar: a central procura versões novas ao abrir (uma vez por dia;
+    desligue em Opções › Atualizações) e mostra um selo em Apps e uma faixa
+    "Versão X disponível". Só o que mudou é baixado. Se a própria central
+    for atualizada, aparece "Reiniciar o FiLume".
+  * Remover: Apps › Componentes › Remover (um motor usado por um app
+    instalado só pode ser removido depois do app).
+  * Segurança: os downloads só vêm das versões publicadas no GitHub do
+    FiLume, por HTTPS. Cada pacote tem tamanho e soma SHA-256 conferidos
+    antes de instalar, e cada arquivo é conferido ao descompactar; um
+    download corrompido é recusado sem mexer no que já está instalado.
+  * Downloads interrompidos (cancelar, queda de internet) continuam de onde
+    pararam na próxima vez.
+  * Troca segura: os arquivos novos são preparados numa pasta à parte e só
+    então trocados pelos antigos; se algo falhar no meio, tudo volta como
+    estava. Apps abertos podem ser atualizados — a versão nova vale na
+    próxima vez que forem abertos.
+  * A pasta do FiLume precisa aceitar gravação (não use Arquivos de
+    Programas). Instalações antigas (pacote completo 0.1.0, com FiVideo.exe)
+    são reconhecidas e atualizadas normalmente; o FiVideo.exe é trocado
+    pelo FiMotion.exe e a associação de arquivos de vídeo é migrada.
+  * Sem internet: peça o pacote completo (todos os apps e motores num só
+    .zip) quando houver um publicado.
+
+ATALHOS DO FIPDF
+----------------
+  Ctrl+O importar · Ctrl+S salvar PDF · Ctrl+Shift+S salvar selecionadas
+  Ctrl+P imprimir · Ctrl+Z / Ctrl+Y desfazer / refazer · Ctrl+A selecionar tudo
+  Ctrl+C copiar texto selecionado · Ctrl+D endireitar · Del excluir · Ctrl+↑ / Ctrl+↓ mover páginas · Enter visualizar · Esc voltar
+  Arraste miniaturas para reordenar · clique direito para o menu da página
+  Ctrl+clique / Shift+clique para seleção múltipla
+
+MODO DE LEITURA E TEXTO
+-----------------------
+  * PDFs abertos no FiPDF (pelo FiLume, pelo Windows ou como argumento)
+    aparecem no modo de leitura: páginas em rolagem contínua, zoom no topo
+    (ou Ctrl+roda do mouse) e PgUp/PgDn. O terceiro botão do topo alterna
+    para esse modo; os outros dois são grade e lista.
+  * Se a página tem texto (PDF digital ou já com OCR), arraste para
+    selecionar, duplo clique seleciona a palavra, Ctrl+C copia e Ctrl+A
+    seleciona a página. O clique direito oferece Copiar, Selecionar todo o
+    texto e Copiar texto da página (também no menu das miniaturas).
+  * Por padrão o FiPDF salva PDFs com OCR (pesquisáveis). Só as páginas sem
+    texto passam pelo OCR; as que já têm texto são copiadas sem perdas. O
+    pacote do português já vem incluído (funciona sem internet); outros
+    idiomas são baixados na primeira vez que forem usados. Se o OCR
+    não for possível, o PDF é salvo assim mesmo e o aviso explica o motivo.
+    Desative em Opções > "Reconhecer texto (OCR) ao salvar".
+  * Ao salvar, um diálogo mostra o progresso; no fim, "Abrir" abre o
+    arquivo no app padrão do sistema e "Concluir" fecha o aviso.
+
+FIMOTION (PLAYER DE VÍDEO)
+-------------------------
+  * Abra vídeos pelo botão "Abrir", por Ctrl+O, soltando arquivos (ou uma
+    pasta) na janela, pelo FiLume ou pelo "Abrir com" do Windows. Vários
+    arquivos viram uma lista de reprodução (botão de lista no topo); ao
+    terminar um vídeo, o próximo começa sozinho.
+  * Os controles ficam sobre o vídeo e somem durante a reprodução; mexa o
+    mouse para vê-los. Clique no vídeo para pausar, clique duplo para tela
+    cheia, roda do mouse para o volume, clique direito para o menu.
+  * Barra de tempo: passe o mouse para ver o tempo (e o capítulo) e clique ou
+    arraste para ir até lá. As marcas na barra são os capítulos.
+  * Legendas: as embutidas no vídeo aparecem no botão CC; um .srt com o mesmo
+    nome do vídeo é carregado sozinho; outras legendas (.srt, .ass, .vtt)
+    podem ser soltas sobre o vídeo ou abertas pelo botão CC.
+  * Legenda automática (botão CC > "Gerar legenda automática…", ou clique
+    direito): reconhece a fala e cria uma legenda sincronizada palavra por
+    palavra, tudo no próprio computador (o vídeo não sai da máquina).
+    Escolha o idioma falado (ou "Detectar") e a precisão:
+      Rápida (264 MB) · Precisa, recomendada (874 MB) · Máxima (1,1 GB).
+    O modelo escolhido é baixado uma vez (com verificação de integridade; se
+    a conexão cair, continua de onde parou). A geração corre em segundo plano
+    com progresso e tempo restante, e pode ser cancelada; o vídeo continua
+    tocando. No fim, a legenda é salva ao lado do vídeo como
+    "<nome>.auto.<idioma>.srt" (ou em data\legendas, se a pasta do vídeo não
+    aceitar gravação) e já entra ativada. Em "Mais opções": nomes e termos
+    (melhora a grafia de nomes próprios), usar a placa de vídeo (Vulkan,
+    bem mais rápido quando há placa compatível) e traduzir para o inglês.
+    Só com o processador, a opção Precisa leva mais ou menos o tempo do
+    próprio vídeo num PC de 4 núcleos; a Rápida, cerca de 1/3 disso.
+    Os modelos baixados podem ser apagados em Opções > Legenda automática.
+  * Áudio dublado / original: botão de fones (aparece quando há mais de uma
+    faixa). Velocidade de 0,25× a 3×.
+  * Continuar de onde parou: vídeos com mais de 2 minutos voltam ao ponto em
+    que você parou (pode ser desligado nas Opções; Home volta ao início).
+  * Atalhos (F1 mostra todos): Espaço/K pausar · ←/→ 5 s · J/L 10 s · ,/.
+    quadro a quadro · ↑/↓ volume · M mudo · F/F11 tela cheia · Esc sair da
+    tela cheia · [ ] velocidade · 0-9 ir para 0%-90% · Page Up/Page Down
+    vídeo anterior/próximo · C legenda · A áudio · R repetir · Ctrl+W
+    fechar o vídeo (também pelo botão ■ ao lado do play ou pelo × ao lado do
+    nome do vídeo, no topo).
+  * Opções > Arquivos de vídeo: o FiMotion aparece no "Abrir com" do Windows
+    e pode ser escolhido como app padrão (o Windows pede confirmação).
+    Com o FiMotion como padrão, cada formato aparece no Explorador com seu
+    próprio ícone (película com a sigla: MP4, MKV, AVI...; cada família de
+    formatos tem uma cor). Se a associação vinha de uma versão anterior, o
+    FiMotion grava os ícones novos sozinho ao abrir.
+  * Opções > Decodificação pela placa de vídeo: ligada por padrão; desligue
+    se a imagem aparecer com falhas.
+  * O motor (engines\mpv\libmpv-2.dll) usa o carregador do Vulkan que vem
+    com o driver de vídeo; se o PC não tiver, usa a cópia em
+    engines\mpv\vulkan\.
+  * Ainda não há ferramentas de edição de vídeo: elas vêm nas próximas versões.
+
+FIPDF COMO APP PADRÃO PARA PDF (opcional)
+-----------------------------------------
+  O FiPDF não se registra sozinho no Windows. Se quiser usá-lo para abrir
+  PDFs, abra o FiPDF > Opções > "Arquivos PDF":
+  * "Mostrar em 'Abrir com'": o FiPDF passa a aparecer no clique direito
+    > Abrir com do Explorador e em Configurações > Aplicativos padrão.
+    Nada é alterado fora da sua conta de usuário (sem administrador).
+    Com o FiPDF como padrão, os arquivos .pdf aparecem no Explorador com o
+    ícone de PDF do FiPDF (folha vermelha com "PDF" claro); o ícone do
+    aplicativo continua o mesmo. Se o Explorador ainda mostrar o ícone
+    antigo, ele atualiza depois de reiniciar o Explorador ou o Windows.
+  * "Definir como padrão…": abre as Configurações do Windows na página do
+    FiPDF; escolha FiPDF para ".pdf". O Windows exige que essa escolha
+    seja feita por você, por isso o app não troca o padrão sozinho.
+  * Também dá para fazer pelo Explorador: clique direito num PDF > Abrir
+    com > Escolher outro aplicativo > FiPDF > "Sempre".
+  * Se você mover a pasta FiLume, o FiPDF atualiza o registro ao abrir.
+    Para desfazer, desligue o primeiro botão (antes de apagar a pasta).
+
+IMPRIMIR (FiPDF)
+----------------
+  O FiPDF imprime sozinho, sem abrir outro programa. Clique em Imprimir
+  (ou Ctrl+P): à esquerda fica a prévia de cada folha, à direita os ajustes.
+  * Impressora: "Instaladas" lista as impressoras do Windows (USB, rede,
+    WSD, compartilhadas) e usa o driver delas; o botão de ajustes abre as
+    preferências do próprio driver (bandeja, tipo de papel...). "Na rede
+    (IP)" imprime direto numa impressora Wi-Fi/rede pelo endereço IP, sem
+    instalar driver (IPP / IPP Everywhere / AirPrint / Mopria).
+  * Cópias e agrupar, páginas (todas, selecionadas, atual ou "1-3, 5"),
+    orientação (automática gira as páginas deitadas), cor ou tons de cinza,
+    frente e verso (Sim/Não, quando a impressora suporta). A borda de
+    virada é escolhida sozinha: folha em pé vira pela borda longa, folha
+    deitada pela borda curta, para o verso sair na posição certa.
+  * "Mais opções": papel (A4, Carta, Ofício, A5), ajuste à folha, 1/2/4/6/9
+    páginas por folha, margens e qualidade (150/300/600 dpi).
+  * "Salvar como perfil" guarda tudo isso, incluindo as preferências do
+    driver, para imprimir depois com um clique.
+
+MESCLAR PDFs (FiPDF)
+--------------------
+  Na barra lateral, clique em "Mesclar PDFs": a lista de arquivos abre à
+  direita, já com os PDFs que estão na bandeja.
+  * "Adicionar arquivos" (ou arraste para a janela enquanto o painel está
+    aberto) inclui PDFs e imagens; imagens viram páginas de PDF.
+  * As setas mudam a ordem; a lixeira tira o arquivo da lista. Em
+    "Páginas" dá para escolher só parte de cada arquivo: "1-3, 5", "8-"
+    (da 8 até o fim) ou "5-1" (ordem invertida). Vazio = todas.
+  * PDFs protegidos pedem a senha na própria linha.
+  * Opções: um marcador para cada arquivo (o índice do PDF mostra os
+    nomes), manter os marcadores originais de cada arquivo, manter campos
+    de formulário (campos repetidos são renomeados para não compartilhar o
+    mesmo valor) e página em branco depois de arquivos com número ímpar de
+    páginas (cada documento começa numa folha nova na impressão frente e
+    verso).
+  * As páginas são copiadas como estão, sem virar imagem: texto, links
+    internos, anotações e formulários continuam funcionando. Links que
+    apontam para páginas deixadas de fora são removidos.
+  * "Salvar..." grava o resultado; "Conferir" abre uma cópia numa nova janela.
+
+DIVIDIR PDF (FiPDF)
+-------------------
+  Na barra lateral, clique em "Dividir PDF". O painel da direita traz as
+  mesmas opções do PDFsam Basic (Dividir, Dividir por marcadores e Dividir
+  por tamanho), com as mesmas regras de corte e de nomes.
+  * Origem: o PDF aberto (o arquivo original, se não foi alterado; senão as
+    páginas atuais da bandeja). "Trocar" escolhe outro PDF; também dá para
+    soltar um PDF na janela com o painel aberto.
+  * Após páginas específicas: "3, 8, 12" corta depois dessas páginas.
+  * A cada N páginas: arquivos com N páginas cada (o último pode ter menos).
+  * Página a página, pares ou ímpares: um arquivo por página, ou corte após
+    as páginas pares (1-2, 3-4...) ou ímpares (1, 2-3, 4-5...).
+  * Por marcadores: escolha o nível do índice (1 = capítulos); cada parte
+    começa na página de um marcador. Opcionalmente, só os marcadores cujo
+    título corresponda a uma expressão regular (ex.: .*Capítulo.*).
+  * Por tamanho: arquivos de no máximo N MB/KB (1 KB = 1024 bytes). Cada
+    parte é conferida pelo tamanho real gravado; uma página maior que o
+    limite fica sozinha num arquivo.
+  * A prévia mostra quantos arquivos serão criados e as páginas de cada um.
+  * Nomes: prefixo ou modelo com variáveis — [CURRENTPAGE] (página inicial),
+    [FILENUMBER] (1, 2, 3...), [TOTAL_FILESNUMBER], [BASENAME] (nome
+    original), [BOOKMARK_NAME] e [BOOKMARK_NAME_STRICT] (título do marcador)
+    e [TIMESTAMP]. "###" completa com zeros ([FILENUMBER###] = 001) e "-1"
+    desloca o número. Sem variável de número, o nome ganha a página inicial
+    na frente: "3_relatorio.pdf" (como no PDFsam).
+  * Saída: pasta de destino (sugere a do PDF original) e "Substituir
+    arquivos existentes" (desligado: nada é gravado se algum nome já
+    existir). Em "Opções avançadas": compressão (comprimir, manter como
+    está, descomprimir), versão do PDF, descartar marcadores e manter
+    campos de formulário.
+  * Cada parte leva só os marcadores, links, anotações e campos das suas
+    páginas, além das propriedades do documento (título, autor...). As
+    páginas são copiadas sem virar imagem.
+
+PROTEGER PDF (FiPDF)
+--------------------
+  Na barra lateral, clique em "Proteger PDF". O painel da direita mostra o
+  estado de segurança do documento (sem proteção / protegido, algoritmo e o
+  que está bloqueado).
+  * Senha para abrir: ninguém abre o PDF sem ela. É a proteção real — o
+    conteúdo é criptografado. O dado gera uma senha forte aleatória e a
+    copia para a área de transferência; o medidor mostra a força da senha.
+  * Restringir permissões: com uma senha de permissões (diferente da senha
+    para abrir), escolha o que fica permitido: atalhos "Só ler", "Imprimir"
+    e "Comentar", ou ajuste um a um — impressão (não / baixa / alta
+    resolução), copiar, editar, comentários, preencher formulários, montar
+    páginas e leitores de tela. Atenção: essas restrições dependem de o
+    leitor de PDF respeitá-las.
+  * Avançado: AES-256 (padrão, recomendado), AES-128 ou RC4 128 bits (só
+    para leitores muito antigos; inseguro) e "Criptografar metadados".
+  * PDF já protegido: se tiver restrições, informe a senha de permissões
+    para trocar ou remover a proteção ("Remover proteção" grava uma cópia
+    sem senha). Sem ela, o FiPDF não remove as restrições.
+  * O resultado fica numa pasta temporária: "Salvar..." grava onde você
+    escolher e "Conferir" abre numa nova janela. As senhas não são
+    guardadas em lugar nenhum — se perdê-las, não há como recuperar.
+
+TARJAR (FiPDF)
+--------------
+  Na barra lateral, clique em "Tarjar". O documento abre no modo de leitura
+  e o painel da direita mostra as formas de marcar o que deve sumir:
+  * Área: arraste sobre a página para cobrir uma região (texto, fotos,
+    assinaturas, carimbos...).
+  * Texto: selecione o texto com o mouse; cada linha selecionada vira uma
+    tarja. Duplo clique marca a palavra.
+  * Buscar e tarjar: digite um texto (ou uma expressão regular, opção
+    "Regex") e/ou escolha padrões prontos de dados pessoais — CPF, CNPJ,
+    e-mail, telefone, CEP, datas, valores em R$ e cartão. As ocorrências
+    aparecem em amarelo; "Marcar N ocorrências" transforma todas em tarjas.
+  * Páginas inteiras: informe as páginas (ex.: 2, 5-7).
+  * As tarjas aparecem com contorno vermelho. Passe o mouse e clique no X
+    para remover uma; o resumo no painel permite desfazer, limpar tudo ou
+    ir até cada página.
+  * Aparência: preta, branca com contorno, linhas diagonais, xadrez ou
+    cinza, com texto opcional sobre a tarja ("TARJADO" ou o que você
+    escrever, ex.: SIGILOSO).
+  * O que acontece de verdade: o FiPDF não apenas desenha um retângulo por
+    cima. Os caracteres sob a tarja são apagados do arquivo (o restante da
+    linha fica no mesmo lugar e continua selecionável e pesquisável), os
+    pixels das imagens naquela área são zerados, desenhos totalmente
+    cobertos, anotações e campos de formulário na área são removidos. A
+    estrutura de acessibilidade e o texto alternativo, que repetiriam o
+    conteúdo, também saem. O arquivo é regravado do zero, sem versões
+    anteriores.
+  * Ao terminar, o FiPDF reabre o resultado e confere que nenhum caractere
+    ficou sob as tarjas ("Conferido" em verde; se algo sobrar, um aviso em
+    vermelho mostra quantos).
+  * Limpeza do documento (opcional): ocultar os termos buscados também nos
+    marcadores, metadados e comentários; remover metadados, JavaScript e
+    ações, anexos, todos os comentários, formulários, marcadores e desenhos
+    que apenas tocam a tarja.
+  * Páginas digitalizadas sem OCR não têm texto pesquisável: use Área (os
+    pixels são apagados do mesmo jeito).
+  * PDF com restrições de edição: informe a senha de permissões em
+    Proteger PDF > Desbloquear, ou abra o arquivo com a senha.
+
+COMPARAR PDFs (FiPDF)
+---------------------
+  Na barra lateral, clique em "Comparar". O original começa como o documento
+  aberto; escolha o revisado em "Escolher" (ou solte dois PDFs na janela: o
+  primeiro é o original, o segundo o revisado). "Inverter" troca os dois.
+  Também funciona pela linha de comando:
+      FiPDF.exe --comparar original.pdf revisado.pdf
+  * O que é detectado:
+    - Texto: palavras inseridas (verde), excluídas (vermelho), alteradas
+      (âmbar) e trechos movidos de lugar (azul). Números como 1.250.000,00
+      e datas 04/12/2026 contam como uma palavra só.
+    - Formatação: fonte, tamanho, negrito, itálico e cor do texto (roxo).
+    - Imagens: trocadas, inseridas, removidas, deslocadas ou com outra
+      qualidade de compressão (azul); cores de imagens e de desenhos
+      (laranja); linhas, caixas, tabelas, carimbos e assinaturas (verde-
+      água).
+    - Páginas: inseridas, excluídas, movidas, giradas ou de outro tamanho.
+  * As páginas são alinhadas pelo conteúdo, não pelo número: se o revisado
+    tem uma página a mais no começo, o resto continua comparado com a
+    página certa. Quando o texto só "escorre" para a página seguinte, isso
+    não vira uma enxurrada de falsas diferenças.
+  * Resultado: os dois documentos lado a lado, rolando juntos, com as
+    diferenças destacadas. Passe o mouse num destaque para ver o detalhe;
+    clique para selecioná-lo. No painel: total, filtros por categoria
+    (clique numa categoria para vê-la sozinha; clique de novo para voltar
+    a todas), setas (ou F3 / Shift+F3) para ir de uma diferença à outra e a
+    lista completa. "Só páginas com diferenças" esconde as idênticas;
+    "Destaques" liga e desliga as marcações.
+  * Exportar relatório (ícone ao lado do total): grava uma página HTML com
+    a lista numerada e as páginas marcadas, que abre em qualquer navegador
+    e pode ser impressa ou salva em PDF por ele.
+  * Opções: precisão Rápida (72 dpi), Normal (100 dpi) ou Alta (150 dpi;
+    renderiza todas as páginas, mesmo as de texto idêntico) e sensibilidade
+    Baixa (para digitalizações e recompressões), Normal ou Alta. Dá para
+    desligar texto, formatação ou visual e ignorar maiúsculas.
+  * Desempenho: páginas idênticas são reconhecidas pela estrutura interna,
+    sem renderizar; só as páginas que podem ter mudado são desenhadas e
+    comparadas pixel a pixel, usando todos os núcleos do processador.
+  * PDFs digitalizados (sem texto): só a comparação visual funciona; a
+    sensibilidade Baixa evita apontar ruído do scanner.
+  * PDFs com senha para abrir: o FiPDF pede a senha no cartão do arquivo.
+
+COMPRIMIR PDF (FiPDF)
+---------------------
+  Na barra lateral, clique em "Comprimir": as opções abrem no painel da
+  direita, ao lado do documento.
+  * Níveis: Leve (220 dpi, qualidade máxima, para imprimir), Equilibrada
+    (150 dpi, recomendada), Alta (110 dpi, para e-mail) e Extrema (85 dpi;
+    páginas de texto digitalizadas viram preto e branco). "Personalizado"
+    expande os controles: resolução das imagens, qualidade das fotos, tons
+    de cinza, texto digitalizado em P&B, remover metadados, unir recursos
+    repetidos e remover a marcação de acessibilidade.
+  * O motor olha o tamanho em que cada imagem aparece na página e só reduz
+    o que passa da resolução escolhida (uma foto pequena na página não é
+    estragada). Fotos viram JPEG progressivo otimizado; gráficos e telas
+    ficam sem perdas (paleta + Flate) para não borrar; páginas de texto
+    escaneadas podem virar preto e branco CCITT G4 (o formato de fax: texto
+    nítido em poucos KB). Imagens, fontes e objetos repetidos são guardados
+    uma vez só, e todo o restante é recomprimido no nível máximo.
+  * Texto, links, marcadores e formulários do PDF são mantidos. Se o
+    documento na bandeja for o PDF aberto sem alterações, o arquivo original
+    é comprimido; se houver páginas editadas, giradas ou de vários arquivos,
+    o FiPDF monta o documento antes.
+  * O resultado mostra o tamanho antes e depois. "Salvar..." grava o
+    arquivo comprimido; "Conferir" abre uma cópia numa nova janela para ver
+    a qualidade antes de salvar. O resultado nunca fica maior que o
+    original: se não houver ganho, o arquivo é mantido como estava.
+  * PDFs protegidos por senha: abra com a senha no FiPDF e comprima.
+
+EDITAR (FiPDF): TEXTO, IMAGENS E DESENHOS
+-----------------------------------------
+  Na barra lateral, clique em "Editar". Os parágrafos editáveis
+  ganham um contorno; os que não podem ser editados ficam tracejados (passe
+  o mouse para ver o motivo: texto digitalizado, fonte sem os caracteres
+  necessários etc.).
+  * Clique num parágrafo para editar no próprio lugar: digite, apague,
+    selecione com o mouse ou Shift+setas, Ctrl+C/X/V. Ctrl+B/I/U aplicam
+    negrito, itálico e sublinhado; o painel da direita troca fonte, tamanho,
+    cor, alinhamento e entrelinha da seleção (ou do parágrafo inteiro).
+    Ctrl+Enter (ou clicar fora) aplica; Esc cancela.
+  * O texto é refluído no parágrafo (justificado continua justificado) e,
+    se o parágrafo crescer, o conteúdo abaixo dele na mesma coluna desce.
+    As linhas que você não mexeu ficam exatamente como estavam.
+  * Fontes: o FiPDF usa a fonte do próprio PDF; se faltar um caractere
+    (ex.: "Á" numa fonte recortada), usa a mesma fonte instalada no
+    Windows ou uma equivalente de mesmas medidas (Carlito = Calibri,
+    Caladea = Cambria, Liberation = Arial/Times/Courier, na pasta fonts\).
+  * Desfazer/Refazer, Localizar e Substituir (inclusive "Substituir tudo")
+    ficam no painel. "Salvar PDF editado..." grava um arquivo novo e confere
+    o resultado (o texto novo precisa aparecer na extração e o resto da
+    página não pode ter mudado); se a conferência falhar, nada é gravado.
+  * Tabelas: cada célula é editada à parte. Se o texto não couber, a
+    linha da tabela cresce (as bordas acompanham) e o que vem abaixo desce.
+  * Listas: o marcador ("•", "1.", "a)") fica fora do texto editável e o
+    recuo é mantido. Enter no fim de um item cria um item novo e a
+    numeração dos seguintes é refeita.
+  * Links: passe o mouse para ver o destino. Ao editar, o link acompanha
+    o texto. Selecione um trecho e use Ctrl+K (ou o painel) para criar,
+    trocar ou remover um link: aceita https://..., e-mail, um site
+    (exemplo.com) ou #3 para "ir para a página 3".
+  * Formulários: os campos aparecem realçados; clique para preencher
+    (texto, caixa de seleção, opção e lista). Desfazer funciona.
+  * Árabe, hebraico, chinês e japonês são editados com a ordem e a forma
+    corretas das letras. Se o PDF não tiver o caractere, o FiPDF usa uma
+    fonte do Windows (Segoe UI, Tahoma, Microsoft YaHei, Yu Gothic...).
+    Texto vertical é editado na própria coluna, mas não passa para a
+    coluna seguinte (o FiPDF avisa quando a coluna cresce).
+  * PDFs assinados digitalmente: editar invalida a assinatura (o FiPDF
+    avisa).
+
+  Imagens, fotos e desenhos (gráficos, diagramas, logotipos, formas):
+  * Clique numa imagem ou desenho para selecionar. Arraste para mover;
+    as alças dos cantos e lados mudam o tamanho (fotos mantêm a proporção;
+    Shift inverte) e a alça redonda de cima gira (Shift: de 15 em 15°).
+    Durante o arraste aparece uma prévia no lugar novo.
+  * Painel: largura, altura e posição em cm, giro, girar 90°, espelhar,
+    trazer para a frente / enviar para trás, transparência e borda.
+    Fotos: Normal, Cinza, Sépia, P&B, brilho, contraste, recorte em % e
+    "Trocar imagem...". Formas e desenhos simples: preenchimento,
+    contorno, espessura e tracejado. Gráficos e diagramas com várias
+    partes são movidos, girados e excluídos como um conjunto.
+  * Teclado: Delete exclui, setas empurram 1 pt (Shift: 10 pt), Ctrl+C /
+    Ctrl+V copia e cola (também em outra página), Ctrl+D duplica, Tab
+    passa ao próximo objeto, Esc solta. "Redefinir" volta ao original.
+  * Inserir: Imagem... (JPEG, PNG, WebP, HEIC...), formas (retângulo,
+    arredondado, elipse, triângulo, linha, seta) e Caixa de texto, no
+    centro da parte da página que está na tela.
+  * Disposição do texto (como no Word), no painel do objeto: Quadrado
+    (o texto contorna o objeto), Justo (segue o formato: elipse, objeto
+    girado), Acima e abaixo, Atrás e Frente, com "Distância do texto".
+    Ao mover, redimensionar ou girar o objeto, o texto em volta é refeito.
+    Em PDFs existentes o modo de cada objeto é deduzido pela página.
+  * Caixa de texto: clique seleciona (arraste para mover, alças para
+    tamanho e giro), duplo clique escreve, Esc volta. Mudar a largura
+    refaz a quebra das linhas.
+  * Texto que passa para a página seguinte (painel Editar > Páginas,
+    ligado por padrão): o que não cabe acima do rodapé vai para o topo da
+    página seguinte, em cascata; se preciso, uma página nova é criada com
+    o mesmo cabeçalho e rodapé (também antes de um título como
+    "Capítulo 2", que continua no topo da página). "Página N", "N de M"
+    etc. são renumerados. Desfazer desfaz tudo de uma vez.
+  * Limites: o texto não volta para a página anterior quando diminui
+    (use Desfazer); imagens, desenhos, tabelas e links que teriam de
+    mudar de página não são levados (o FiPDF avisa e não altera nada);
+    o marcador de um item de lista que muda de página vira texto comum;
+    cabeçalho, rodapé, títulos e números de página são deduzidos pela
+    aparência; em documentos longos renumerar leva ~12 ms por página e a
+    conferência ao salvar também demora mais (~17 s em 790 páginas);
+    depois que o número de páginas muda, reabra o arquivo salvo para ver
+    as miniaturas novas; caixas de texto criadas antes desta versão não
+    são móveis; ainda não há "Alinhado com o texto".
+    Também: o texto de dentro de um gráfico deixa de ser editável depois
+    que o gráfico é mexido; brilho/contraste guardam uma cópia da imagem
+    (o arquivo cresce); "Trocar imagem" usa a moldura da imagem antiga
+    (ajuste a altura se a nova tiver outra proporção).
+
+EXTRAIR (FiPDF): COPIAR TEXTO, IMAGENS E DESENHOS PARA OUTROS PROGRAMAS
+-----------------------------------------------------------------------
+  Na barra lateral, clique em "Extrair". O PDF não é alterado.
+  * Selecionar: clique num parágrafo, tabela, imagem ou desenho
+    (Ctrl+clique soma ou retira). Arraste sobre o texto para pegar um
+    trecho; duplo clique pega a palavra. Arraste fora do texto (ou com
+    Shift) para recortar uma área. Ctrl+A seleciona a página; Esc limpa.
+  * Copiar (Ctrl+C): vai tudo de uma vez em vários formatos e cada
+    programa pega o melhor que entende:
+      - texto: Word e Outlook recebem fonte, tamanho, negrito, cor e
+        links (RTF/HTML); o Excel recebe cada célula da tabela numa
+        célula; o Bloco de Notas recebe o texto puro;
+      - imagem: na resolução original, com transparência; colando no
+        Explorador cria o arquivo (o JPEG original, sem recompressão);
+      - desenho (gráfico, logotipo, diagrama): vetorial em EMF (Word,
+        PowerPoint, LibreOffice) e SVG (Inkscape, navegadores), e PNG
+        transparente para programas simples. Se o desenho tiver efeitos
+        sem equivalente vetorial, vai só como imagem e o FiPDF avisa.
+    "Como imagem" copia a seleção como aparece na página (PNG 200 ppp);
+    "Só o texto" copia sem formatação.
+  * Arrastar: arraste o que já está selecionado direto para o Word, o
+    Explorador, o PowerPoint etc. (mesmos formatos do Copiar).
+  * Salvar como... (Ctrl+S): texto em RTF, HTML, Markdown, TXT ou CSV;
+    imagem no original (JPEG/PNG), PNG ou JPEG; desenho em SVG, EMF, PDF
+    ou PNG.
+  * Documento inteiro: "Todas as imagens..." (originais, numa pasta),
+    "Todos os desenhos..." (SVG, EMF, PDF ou PNG), "Todo o texto..." (um
+    documento RTF/HTML/MD/TXT com quebra de página entre as páginas e
+    os gráficos como figuras) e "Todas as tabelas..." (um CSV por
+    tabela, abre no Excel com acentos). "Ignorar repetidas e muito
+    pequenas" pula logotipos repetidos, ícones, fios e fundos.
+  * Reconhecer texto (OCR) em páginas digitalizadas: "Nesta página",
+    "Em todas sem texto" ou "Da seleção" (lê uma imagem ou área e
+    copia). Usa o idioma das Opções. O texto reconhecido vale dentro do
+    Extrair; para gravá-lo no PDF use Salvar PDF com OCR.
+  * PDFs que proíbem cópia: o FiPDF respeita a permissão; abra com a
+    senha de permissões (Proteger PDF) para extrair.
+  * Limites: "Todo o texto" põe o conteúdo em sequência (não reproduz
+    colunas nem fotos lado a lado como na página); nos formatos sem
+    imagens (TXT, MD) os rótulos de gráficos aparecem como linhas
+    soltas; salvar em WebP não existe; JPEG em CMYK é salvo como PNG
+    (muitos programas mostram JPEG CMYK com cores erradas).
+
+PERFIS DE DIGITALIZAÇÃO E IMPRESSÃO
+-----------------------------------
+  Os botões Digitalizar e Imprimir têm uma setinha com os perfis salvos:
+  escolha um e o FiPDF digitaliza ou imprime direto, sem perguntar nada.
+  O perfil com estrela é o padrão (usado no Ctrl+P). "Perfis..." abre a
+  janela de perfis com Adicionar, Editar, Duplicar, Tornar padrão e Excluir.
+  * Perfil de digitalização: nome, driver (WIA, TWAIN ou eSCL), dispositivo
+    ("Escolher..." procura os scanners, ou digite o IP para eSCL), origem
+    do papel, frente e verso, resolução, cores, tamanho do papel e
+    endireitar páginas.
+  * Os perfis ficam em data\perfis.ini (vão junto se você copiar a pasta).
+  * Importante: WIA, TWAIN e eSCL são protocolos de DIGITALIZAÇÃO — nenhum
+    deles imprime. Para impressão o FiPDF usa o equivalente de cada caso:
+    o spooler do Windows (impressoras instaladas, inclusive as WIA/USB) e o
+    IPP pela rede (o "irmão" de impressão do eSCL nas multifuncionais).
+    WIA e TWAIN precisam da pasta engines\naps2; eSCL pelo IP funciona sem.
+
+OBSERVAÇÕES DO PROTÓTIPO
+------------------------
+  * Fotos HEIC/HEIF (iPhone e Android): o FiPDF importa com o
+    decodificador próprio da pasta engines\heif, sem instalar nada. AVIF
+    usa o decodificador do Windows (Extensões AV1 da Microsoft Store).
+  * Os demais apps do ecossistema aparecem como "Em breve" com nomes
+    provisórios. Arquivos desses tipos podem ser abertos com o app padrão
+    do Windows (o aviso de abertura oferece essa opção). Imagens podem ser
+    enviadas ao FiPDF para virar PDF.
+  * OCR: o português já vem instalado (engines\naps2\Data\components).
+    Para outros idiomas, use "Baixar idioma" no diálogo de OCR (requer
+    internet; o pacote é instalado pelo NAPS2).
+  * Desempenho: a cada execução o FiPDF grava os tempos de abertura,
+    digitalização, OCR e impressão em %TEMP%\FiLume-desempenho.log. Se algo
+    estiver lento, envie esse arquivo para análise.
+  * Digitalização sem perfil ("Configurar scanner..."): escolha o driver e o
+    dispositivo; se o scanner de rede não aparecer, digite o IP dele e
+    clique em "Conectar" (eSCL/AirScan, usado pela maioria das
+    multifuncionais Wi-Fi). "Endireitar páginas" corrige folhas tortas.
+  * Opções (engrenagem, em todos os apps): tema, cor, fundo da janela e
+    animações valem para TODOS os apps FiLume e mudam neles na hora, mesmo
+    abertos. Abaixo ficam as opções que só existem naquele app.
+  * A barra de ferramentas do FiPDF usa variações da cor principal do
+    tema (muda junto com a cor escolhida em Opções).
+  * Janela sem barra de título, no estilo Material 3 Expressive. O fundo
+    padrão é sólido; no Windows 11 dá para trocar por Mica, Mica
+    alternativo ou Acrílico em Opções > Fundo da janela. Se o fundo ficar
+    preto ou estranho na sua placa de vídeo, volte para "Sólido" ou inicie
+    com:
+      set FILUME_NO_MICA=1
+  * Cor: a primeira amostra (ícone de computador) é a "Cor do sistema" —
+    segue a cor de destaque do Windows (Configurações > Personalização >
+    Cores) e muda junto, mesmo com o app aberto.
+  * A barra lateral do FiPDF reserva espaço para ferramentas futuras
+    (assinar, marca d'água, numerar páginas...).
+  * Se a janela não abrir em máquinas virtuais sem aceleração gráfica, o
+    FiLume tenta automaticamente o modo OpenGL. Para forçar:
+      set FILUME_RENDERER=glow   (ou wgpu)
+  * Em caso de erro fatal, um relatório é gravado em data\*-crash.log.
+
+LICENÇA DO FILUME
+-----------------
+  O FiLume e o FiPDF são software livre: você pode redistribuí-los e/ou
+  modificá-los sob os termos da GNU General Public License, versão 3
+  (somente a versão 3, GPL-3.0-only), publicada pela Free Software
+  Foundation. Eles são distribuídos na esperança de serem úteis, mas SEM
+  NENHUMA GARANTIA, nem mesmo a garantia implícita de COMERCIABILIDADE ou
+  ADEQUAÇÃO A UM PROPÓSITO ESPECÍFICO. Texto completo em
+  licenses\FiLume-LICENCA-GPL-3.0.txt; onde obter o código-fonte em
+  licenses\CODIGO-FONTE-GPL-LGPL.txt.
+
+LICENÇAS DE TERCEIROS (pasta licenses\)
+---------------------------------------
+  NAPS2 (GPL v2 ou posterior; programa separado, executado à parte) ·
+  PDFium (BSD-3-Clause/Apache-2.0) · Ícones Tabler (MIT)
+  Fonte Inter (SIL OFL 1.1) · fontes padrão do egui (Ubuntu Font Licence,
+  Hack, Noto Emoji OFL) · stb_image (domínio público/MIT)
+  egui/eframe e demais crates Rust (MIT/Apache-2.0 e outras permissivas;
+  lista completa em Rust-crates-LICENCAS.txt)
+  Motor de PDF: qpdf (Apache-2.0) · libjpeg-turbo (IJG/BSD-3-Clause)
+  · zlib (zlib) · HarfBuzz (MIT), embutidos no FiPDF.
+  Fontes do editor (pasta fonts\): Liberation, Carlito e Caladea (SIL OFL
+  1.1). Este software é baseado em parte no
+  trabalho do Independent JPEG Group.
+  libheif e libde265 (LGPL-3.0, em engines\heif): decodificador de fotos
+  HEIC/HEIF; a DLL pode ser trocada por outra compilação compatível.
+  Onde obter o código-fonte dos componentes GPL/LGPL:
+  CODIGO-FONTE-GPL-LGPL.txt

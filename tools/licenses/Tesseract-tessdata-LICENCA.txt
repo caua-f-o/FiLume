@@ -1,0 +1,12 @@
+Pacote de OCR em português (por.traineddata, modelos "best" e "fast")
+=====================================================================
+
+Instalado em engines\naps2\Data\components\tesseract4\. São os modelos de
+linguagem do Tesseract OCR (projeto tessdata_best / tessdata_fast), na versão
+distribuída pelo NAPS2 (naps2-components, tesseract-4.0.0b4).
+
+Licença: Apache License, versão 2.0 — o mesmo texto de qpdf-LICENSE.txt nesta
+pasta (https://www.apache.org/licenses/LICENSE-2.0).
+Copyright: Google Inc. e colaboradores do Tesseract OCR.
+Origem: https://github.com/tesseract-ocr/tessdata_best
+        https://github.com/tesseract-ocr/tessdata_fast

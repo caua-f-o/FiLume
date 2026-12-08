@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Separa o pacote montado por tools/package.sh em módulos e gera os arquivos
+de uma versão para publicar no GitHub (tools/publish_release.sh).
+
+Uso:
+  python3 tools/release.py --stage dist/FiLume --version 0.2.0 --out dist/release \
+      [--previous filume-manifest.json|URL] [--notes "texto"] [--base-url URL]
+
+Saída (em --out):
+  filume-manifest.json          lista de módulos lida pelo FiLume
+  <id>-<versão>-b<build>.zip    um .zip por módulo NOVO ou ALTERADO
+  FiLume-<versão>-win-x64.zip   pacote inicial (só a central): o que o usuário baixa
+  publicar.txt                  os arquivos a enviar para a versão (tag)
+
+Os .zip são determinísticos (mesma data e ordem): um módulo que não mudou
+dá o mesmo SHA-256 e continua apontando para o .zip da versão anterior
+(com o mesmo número de compilação), então ninguém baixa de novo o que não mudou.
+"""
+import argparse, hashlib, io, json, os, re, sys, urllib.request, zipfile, datetime
+
+REPO = "caua-f-o/FiLume"
+FIXED_DATE = (2020, 1, 1, 0, 0, 0)
+
+# id, nome, tipo, descrição, dependências, executável, arquivos obsoletos, regras
+# (regras: prefixos de caminho; "licenses/X" casa o arquivo exato)
+MODULES = [
+    ("filume", "FiLume", "base", "Central do ecossistema: abre arquivos, instala e atualiza os apps.", [], "FiLume.exe", [],
+     ["FiLume.exe", "LEIA-ME.txt", "licenses/"]),
+    ("fipdf", "FiPDF", "app", "Digitalize, organize, edite e salve PDFs.", ["engine-naps2", "engine-heif"], "FiPDF.exe", [],
+     ["FiPDF.exe", "fonts/", "licenses/LICENCA-Carlito", "licenses/LICENCA-Caladea", "licenses/LICENCA-Liberation", "licenses/LICENCA-fontes"]),
+    ("fimotion", "FiMotion", "app", "Assista a vídeos em qualquer formato, com legenda automática.", ["engine-mpv"], "FiMotion.exe", ["FiVideo.exe"],
+     ["FiMotion.exe"]),
+    ("engine-naps2", "Motor de PDF e digitalização", "engine", "NAPS2 e PDFium: abrir e gerar PDFs, digitalizar, OCR (português incluído) e e-mail.", [], "", [],
+     ["engines/naps2/", "licenses/NAPS2-LICENSE.txt", "licenses/PDFium-LICENSE.txt", "licenses/Tesseract-tessdata-LICENCA.txt"]),
+    ("engine-heif", "Suporte a HEIC/HEIF", "engine", "Abre fotos HEIC/HEIF (iPhone e outros).", [], "", [],
+     ["engines/heif/", "licenses/LICENCA-libheif", "licenses/LICENCA-libde265"]),
+    ("engine-mpv", "Motor de vídeo", "engine", "libmpv/FFmpeg: reproduz praticamente qualquer formato de vídeo e áudio.", [], "", [],
+     ["engines/mpv/", "licenses/mpv-LICENCA.txt", "licenses/LICENCA-Vulkan-Loader.txt"]),
+    ("engine-whisper", "Reconhecimento de fala", "engine", "whisper.cpp: legenda automática no FiMotion, feita no próprio computador.", [], "", [],
+     ["engines/whisper/", "licenses/LICENCA-whisper.cpp.txt", "licenses/LICENCA-winpthreads.txt", "licenses/LICENCA-Silero-VAD.txt"]),
+]
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def assign(files):
+    """Arquivo -> módulo (a regra mais específica vence)."""
+    out = {}
+    for f in files:
+        best, blen = None, -1
+        for m in MODULES:
+            for r in m[7]:
+                hit = f == r or (r.endswith("/") and f.startswith(r)) or (r.startswith("licenses/") and not r.endswith("/") and f.startswith(r))
+                if hit and len(r) > blen:
+                    best, blen = m[0], len(r)
+        if best is None:
+            sys.exit(f"erro: arquivo sem módulo: {f} (ajuste MODULES em tools/release.py)")
+        out[f] = best
+    return out
+
+
+def det_zip(path, root, files, prefix=""):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for f in sorted(files):
+            zi = zipfile.ZipInfo(prefix + f, FIXED_DATE)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = 0o644 << 16
+            with open(os.path.join(root, f), "rb") as src:
+                z.writestr(zi, src.read(), compresslevel=9)
+
+
+def load_previous(src):
+    if not src or src == "none":
+        return None
+    try:
+        if re.match(r"https?://", src):
+            req = urllib.request.Request(src, headers={"User-Agent": "FiLume-release"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        with open(src, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:  # primeira versão: não há anterior
+        print(f"aviso: sem manifesto anterior ({e})")
+        return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--stage", required=True)
+    ap.add_argument("--version", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--previous", default=f"https://github.com/{REPO}/releases/latest/download/filume-manifest.json")
+    ap.add_argument("--notes", default="")
+    ap.add_argument("--base-url", default=f"https://github.com/{REPO}/releases/download")
+    a = ap.parse_args()
+    tag = "v" + a.version
+    stage = os.path.abspath(a.stage)
+    os.makedirs(a.out, exist_ok=True)
+    files = []
+    for d, _, fs in os.walk(stage):
+        for f in fs:
+            files.append(os.path.relpath(os.path.join(d, f), stage).replace(os.sep, "/"))
+    files = [f for f in files if f != "modules.json"]
+    owner = assign(files)
+    prev = load_previous(a.previous)
+    prev_mods = {m["id"]: m for m in (prev or {}).get("modules", [])}
+    publish = []
+    manifest = {"format": 1, "version": a.version, "published": datetime.date.today().isoformat(), "notes": a.notes, "modules": []}
+    base_files = []
+    for (mid, name, kind, desc, req, exe, obsolete, _rules) in MODULES:
+        mf = sorted(f for f, o in owner.items() if o == mid)
+        if not mf:
+            print(f"aviso: módulo {mid} sem arquivos (não publicado)")
+            continue
+        if exe and exe not in mf:
+            sys.exit(f"erro: {mid} sem o executável {exe}")
+        tmp = os.path.join(a.out, f".{mid}.zip")
+        det_zip(tmp, stage, mf)
+        h, size = sha256(tmp), os.path.getsize(tmp)
+        inst = sum(os.path.getsize(os.path.join(stage, f)) for f in mf)
+        version = a.version if kind != "engine" else (prev_mods.get(mid, {}).get("version") or a.version)
+        p = prev_mods.get(mid)
+        if p and p.get("sha256") == h:
+            os.remove(tmp)
+            url, build, version = p["url"], p["build"], p["version"]
+            print(f"{mid:15s} sem mudanças (build {build})")
+        else:
+            build = (p["build"] + 1) if p else 1
+            if kind == "engine":
+                version = f"{a.version}"
+            asset = f"{mid}-{a.version}-b{build}.zip"
+            os.replace(tmp, os.path.join(a.out, asset))
+            url = f"{a.base_url.rstrip('/')}/{tag}/{asset}"
+            publish.append(asset)
+            print(f"{mid:15s} build {build}  {size/1e6:7.1f} MB  ({len(mf)} arquivos)")
+        manifest["modules"].append({
+            "id": mid, "name": name, "kind": kind, "description": desc, "version": version, "build": build,
+            "url": url, "size": size, "sha256": h, "installed_size": inst, "requires": req, "obsolete": obsolete, "exe": exe,
+        })
+        if mid == "filume":
+            base_files = mf
+            base_entry = manifest["modules"][-1]
+    with open(os.path.join(a.out, "filume-manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, ensure_ascii=False, indent=1)
+    publish.append("filume-manifest.json")
+    # pacote inicial: pasta FiLume/ com a central e o registro do que está instalado
+    starter = f"FiLume-{a.version}-win-x64.zip"
+    state = {"modules": {"filume": {"version": base_entry["version"], "build": base_entry["build"], "files": base_files}}}
+    sp = os.path.join(a.out, starter)
+    det_zip(sp, stage, base_files, prefix="FiLume/")
+    with zipfile.ZipFile(sp, "a", zipfile.ZIP_DEFLATED) as z:
+        zi = zipfile.ZipInfo("FiLume/modules.json", FIXED_DATE)
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        zi.external_attr = 0o644 << 16
+        z.writestr(zi, json.dumps(state, ensure_ascii=False, indent=1))
+    publish.append(starter)
+    with open(os.path.join(a.out, "publicar.txt"), "w") as f:
+        f.write(tag + "\n" + "\n".join(publish) + "\n")
+    print(f"pacote inicial: {starter} ({os.path.getsize(sp)/1e6:.1f} MB)")
+    print(f"a publicar em {tag}: {len(publish)} arquivos (lista em {a.out}/publicar.txt)")
+
+
+if __name__ == "__main__":
+    main()

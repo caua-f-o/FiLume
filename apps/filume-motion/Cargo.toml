@@ -1,0 +1,21 @@
+[package]
+name = "filume-motion"
+description = "FiMotion — player de vídeo do ecossistema FiLume"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "FiMotion"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+rfd.workspace = true
+filume-core.workspace = true
+filume-ui.workspace = true
+
+[build-dependencies]
+embed-resource = "3"
