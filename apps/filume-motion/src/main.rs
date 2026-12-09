@@ -8,6 +8,7 @@
 
 mod autosub;
 mod split;
+mod compress;
 
 use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use filume_core::video::{self as vid, format_time, Chapter, Player, State, Track, TrackKind};
@@ -63,6 +64,46 @@ fn assoc_specs() -> Vec<core::assoc::Spec<'static>> {
             icon: VIDEO_ICON_BASE + i as i32,
         })
         .collect()
+}
+
+/// Situação da associação somando todos os formatos de vídeo.
+#[derive(Clone, Default)]
+struct AssocSummary {
+    registered: bool,
+    defaults: usize,
+    total: usize,
+    /// Formatos cujo padrão veio do "Abrir com > Procurar" (ícone do app).
+    open_with: Vec<&'static str>,
+}
+
+fn assoc_summary() -> AssocSummary {
+    let specs = assoc_specs();
+    let mut a = AssocSummary { total: specs.len(), ..Default::default() };
+    for (i, s) in specs.iter().enumerate() {
+        let st = core::assoc::state(s);
+        if i == 0 {
+            a.registered = st.registered;
+        }
+        if st.is_default {
+            a.defaults += 1;
+        }
+        if st.via_open_with {
+            a.open_with.push(s.ext);
+        }
+    }
+    a
+}
+
+/// Miniaturas no Explorador: true = quadro do vídeo; false = ícone do formato.
+fn thumbs_frame() -> bool {
+    core::settings::get("video.thumbs").as_deref() == Some("frame")
+}
+
+fn apply_thumbnails() {
+    let frame = thumbs_frame();
+    for s in assoc_specs() {
+        core::assoc::thumbnails(&s, frame);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -177,11 +218,12 @@ struct VideoApp {
     sub_pos: i32,
     toasts: Toasts,
     title_shown: String,
-    assoc: Option<(f64, core::assoc::State)>,
+    assoc: Option<(f64, AssocSummary)>,
     recents: Vec<core::Recent>,
     autosub: autosub::AutoSub,
     /// Painel "Dividir vídeo" (aberto).
     split: Option<split::SplitPanel>,
+    compress: Option<compress::CompressPanel>,
 }
 
 impl VideoApp {
@@ -213,6 +255,8 @@ impl VideoApp {
                     let _ = core::assoc::register(&s);
                 }
             }
+            // sem isto o Explorador mostra um quadro do vídeo no lugar do ícone
+            apply_thumbnails();
         }
         let engine = vid::engine();
         let mut toasts = Toasts::default();
@@ -280,6 +324,7 @@ impl VideoApp {
             recents: Vec::new(),
             autosub: autosub::AutoSub::default(),
             split: None,
+            compress: None,
         };
         app.refresh_recents();
         if !args.is_empty() {
@@ -759,6 +804,13 @@ impl VideoApp {
                     self.toggle_split(&ctx);
                 }
             }
+            if self.loaded() || self.compress.is_some() {
+                let col = if self.compress.is_some() { Some(p.primary) } else { None };
+                if widgets::icon_button_sized(ui, icons::ARCHIVE, "Comprimir vídeo", 36.0, col).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.toggle_compress(&ctx);
+                }
+            }
             ui.add_space(4.0);
             if widgets::button_small(ui, BtnKind::Tonal, Some(icons::FOLDER_OPEN), "Abrir").clicked() {
                 self.pick_files(true);
@@ -1229,24 +1281,49 @@ impl VideoApp {
         }
     }
 
+    /// Fecha o painel de ferramenta aberto (Dividir/Comprimir). false se ele
+    /// estiver trabalhando e não puder fechar agora.
+    fn close_tool_panels(&mut self) -> bool {
+        if self.split.as_ref().is_some_and(|s| s.busy()) {
+            self.toasts.info("A divisão continua em andamento.");
+            return false;
+        }
+        if self.compress.as_ref().is_some_and(|s| s.busy()) {
+            self.toasts.info("A compressão continua em andamento.");
+            return false;
+        }
+        self.split = None;
+        self.compress = None;
+        true
+    }
+
     fn toggle_playlist(&mut self) {
-        if !self.playlist_open && self.split.is_some() {
-            if self.split.as_ref().is_some_and(|s| s.busy()) {
-                self.toasts.info("A divisão continua em andamento.");
-                return;
-            }
-            self.split = None;
+        if !self.playlist_open && (self.split.is_some() || self.compress.is_some()) && !self.close_tool_panels() {
+            return;
         }
         self.playlist_open = !self.playlist_open;
     }
 
+    fn toggle_compress(&mut self, ctx: &egui::Context) {
+        if self.compress.is_some() {
+            self.close_tool_panels();
+            return;
+        }
+        if !self.close_tool_panels() {
+            return;
+        }
+        let mut cp = compress::CompressPanel::new();
+        cp.set_source(ctx, self.current.and_then(|i| self.playlist.get(i)).cloned());
+        self.compress = Some(cp);
+        self.playlist_open = false;
+    }
+
     fn toggle_split(&mut self, ctx: &egui::Context) {
-        if let Some(sp) = &self.split {
-            if sp.busy() {
-                self.toasts.info("A divisão continua em andamento.");
-                return;
-            }
-            self.split = None;
+        if self.split.is_some() {
+            self.close_tool_panels();
+            return;
+        }
+        if !self.close_tool_panels() {
             return;
         }
         let mut sp = split::SplitPanel::new();
@@ -1265,6 +1342,9 @@ impl VideoApp {
         }
         let t = split::us(self.st.pos);
         if self.split.is_none() {
+            if !self.close_tool_panels() {
+                return;
+            }
             let mut sp = split::SplitPanel::new();
             sp.set_source(ctx, self.current.and_then(|i| self.playlist.get(i)).cloned());
             self.split = Some(sp);
@@ -1306,6 +1386,20 @@ impl VideoApp {
         }
     }
 
+    fn compress_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(cp) = &mut self.compress else { return };
+        let acts = cp.ui(ui);
+        for a in acts {
+            match a {
+                compress::Act::Close => {
+                    let ctx = ui.ctx().clone();
+                    self.toggle_compress(&ctx);
+                }
+                compress::Act::OpenVideo(path) => self.open(vec![path], true),
+            }
+        }
+    }
+
     fn context_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(220.0);
         let playing = !self.st.paused && !self.st.eof;
@@ -1326,6 +1420,10 @@ impl VideoApp {
             if widgets::menu_item(ui, icons::SCISSORS, "Dividir vídeo…").clicked() && self.split.is_none() {
                 let ctx = ui.ctx().clone();
                 self.toggle_split(&ctx);
+            }
+            if widgets::menu_item(ui, icons::ARCHIVE, "Comprimir vídeo…").clicked() && self.compress.is_none() {
+                let ctx = ui.ctx().clone();
+                self.toggle_compress(&ctx);
             }
         }
         ui.separator();
@@ -1516,13 +1614,14 @@ impl VideoApp {
         let mut hw_changed = false;
         let mut assoc_action: Option<bool> = None;
         let mut open_settings = false;
+        let mut thumbs_changed = false;
         let st = if core::assoc::supported() {
             let now = ctx.input(|i| i.time);
-            match self.assoc {
-                Some((t, st)) if now - t < 2.0 => Some(st),
+            match &self.assoc {
+                Some((t, st)) if now - *t < 2.0 => Some(st.clone()),
                 _ => {
-                    let st = core::assoc::state(&assoc_specs()[0]);
-                    self.assoc = Some((now, st));
+                    let st = assoc_summary();
+                    self.assoc = Some((now, st.clone()));
                     Some(st)
                 }
             }
@@ -1555,14 +1654,42 @@ impl VideoApp {
                             assoc_action = Some(on);
                         }
                     });
-                    let sub = if st.is_default { "O FiMotion é o app padrão para MP4" } else { "O Windows pede que você confirme nas Configurações" };
-                    filume_ui::options::option_row(ui, "App padrão para vídeos", sub, |ui| {
-                        if st.is_default {
+                    let all = st.defaults == st.total;
+                    let sub = if all {
+                        "O FiMotion abre todos os formatos de vídeo".to_string()
+                    } else if st.defaults == 0 {
+                        "O Windows pede que você confirme nas Configurações".to_string()
+                    } else {
+                        format!("Padrão para {} de {} formatos. Escolha o FiMotion para os outros nas Configurações", st.defaults, st.total)
+                    };
+                    filume_ui::options::option_row(ui, "App padrão para vídeos", &sub, |ui| {
+                        if all && st.open_with.is_empty() {
                             ui.label(RichText::new(format!("{}  Padrão", icons::CHECK)).font(font(13.0)).color(p.success));
                         } else if widgets::button(ui, BtnKind::Tonal, Some(icons::EXTERNAL_LINK), "Definir como padrão…").clicked() {
                             open_settings = true;
                         }
                     });
+                    if !st.open_with.is_empty() {
+                        let list = st.open_with.iter().map(|e| e.trim_start_matches('.').to_uppercase()).collect::<Vec<_>>().join(", ");
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {list} foi escolhido pelo \"Abrir com > Procurar\", e por isso esses arquivos mostram o ícone do FiMotion em vez do ícone do formato. Clique em \"Definir como padrão…\" e escolha o FiMotion de novo nas Configurações.",
+                                icons::INFO
+                            ))
+                            .font(font(12.0))
+                            .color(p.warning),
+                        );
+                    }
+                    if st.registered {
+                        let mut frame = thumbs_frame();
+                        filume_ui::options::option_row(ui, "No Explorador, os vídeos mostram", "Ícone do formato (MP4, MKV...) ou uma miniatura com um quadro do vídeo", |ui| {
+                            if widgets::segmented(ui, &mut frame, &[(false, "Ícone"), (true, "Quadro")]) {
+                                let _ = core::settings::set("video.thumbs", if frame { "frame" } else { "icon" });
+                                apply_thumbnails();
+                                thumbs_changed = true;
+                            }
+                        });
+                    }
                 }
             }
             ui.add_space(10.0);
@@ -1584,6 +1711,9 @@ impl VideoApp {
                 let _ = pl.set("hwdec", if hw { "auto-copy-safe" } else { "no" });
             }
         }
+        if thumbs_changed {
+            self.toasts.info("Pronto. O Explorador pode levar alguns instantes para trocar o que já estava na tela.");
+        }
         if let Some(on) = assoc_action {
             let mut err = None;
             for s in assoc_specs() {
@@ -1593,6 +1723,9 @@ impl VideoApp {
                 }
             }
             let _ = core::settings::set_bool("video.assoc", on);
+            if on {
+                apply_thumbnails();
+            }
             if let Some(e) = err {
                 self.toasts.error(format!("Não foi possível alterar o registro: {e}"));
             }
@@ -1603,6 +1736,7 @@ impl VideoApp {
                 let _ = core::assoc::register(&s);
             }
             let _ = core::settings::set_bool("video.assoc", true);
+            apply_thumbnails();
             match core::assoc::open_settings(APP_TITLE) {
                 Ok(()) => self.toasts.info("Escolha FiMotion para os tipos de vídeo e volte aqui."),
                 Err(e) => self.toasts.error(format!("Não foi possível abrir as Configurações: {e}")),
@@ -1742,6 +1876,12 @@ impl eframe::App for VideoApp {
                 sp.set_source(ctx, cur);
             }
         }
+        if self.compress.is_some() {
+            let cur = self.current.and_then(|i| self.playlist.get(i)).cloned();
+            if let Some(cp) = &mut self.compress {
+                cp.set_source(ctx, cur);
+            }
+        }
         // a tela cheia pode ter saído pelo sistema (Win+seta, por exemplo)
         let sys_fs = ctx.input(|i| i.viewport().fullscreen).unwrap_or(self.fullscreen);
         if sys_fs != self.fullscreen && !ctx.input(|i| i.viewport().focused.is_none()) {
@@ -1769,6 +1909,13 @@ impl eframe::App for VideoApp {
                     .show_separator_line(false)
                     .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 12 }))
                     .show(ctx, |ui| self.split_panel(ui));
+            } else if self.compress.is_some() {
+                egui::SidePanel::right("compress")
+                    .exact_width(compress::PANEL_W)
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 12 }))
+                    .show(ctx, |ui| self.compress_panel(ui));
             } else if self.playlist_open {
                 egui::SidePanel::right("playlist")
                     .exact_width(PLAYLIST_W)
@@ -1802,6 +1949,9 @@ impl eframe::App for VideoApp {
         self.autosub.dialog(ctx);
         if let Some(sp) = &mut self.split {
             sp.installer(ctx);
+        }
+        if let Some(cp) = &mut self.compress {
+            cp.installer(ctx);
         }
         if let Some(r) = self.autosub.poll() {
             self.autosub_finished(r);

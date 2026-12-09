@@ -16,6 +16,7 @@ pub mod clip;
 pub mod video;
 pub mod speech;
 pub mod vsplit;
+pub mod vcompress;
 pub mod modules;
 
 use std::ffi::{CStr, CString};
@@ -1018,6 +1019,11 @@ pub mod assoc {
         pub current_exe: bool,
         /// O ícone dos arquivos gravado é o desta versão do executável.
         pub current_icon: bool,
+        /// Padrão escolhido pelo "Abrir com > Procurar": o Explorador mostra o
+        /// ícone do app em vez do ícone do formato.
+        pub via_open_with: bool,
+        /// A miniatura do Explorador está trocada pelo ícone do formato.
+        pub no_thumbnail: bool,
     }
 
     pub fn supported() -> bool {
@@ -1058,7 +1064,21 @@ pub mod assoc {
         let Ok(exe) = exe() else { return State::default() };
         let (e, id, x) = (to_c(s.ext), to_c(s.progid), to_c(&exe));
         let v = unsafe { ffi::fl_assoc_state(e.as_ptr(), id.as_ptr(), x.as_ptr(), s.icon) };
-        State { registered: v & 1 != 0, is_default: v & 2 != 0, current_exe: v & 4 != 0, current_icon: v & 8 != 0 }
+        State {
+            registered: v & 1 != 0,
+            is_default: v & 2 != 0,
+            current_exe: v & 4 != 0,
+            current_icon: v & 8 != 0,
+            via_open_with: v & 16 != 0,
+            no_thumbnail: v & 32 != 0,
+        }
+    }
+
+    /// Miniaturas no Explorador: `show_frame` = quadro do vídeo (padrão do
+    /// Windows); falso = ícone do formato. Devolve true se mudou algo.
+    pub fn thumbnails(s: &Spec, show_frame: bool) -> bool {
+        let (e, id) = (to_c(s.ext), to_c(s.progid));
+        unsafe { ffi::fl_assoc_thumbnails(e.as_ptr(), id.as_ptr(), show_frame as i32) == 1 }
     }
 
     /// Abre a página de aplicativos padrão do Windows (onde o usuário escolhe).

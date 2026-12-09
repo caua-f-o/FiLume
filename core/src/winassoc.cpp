@@ -44,6 +44,29 @@ std::wstring type_icon(const std::wstring& exe, int id) {
   return L"\"" + exe + (use ? L"\",-" + std::to_wstring(use) : std::wstring(L"\",0"));
 }
 
+// Miniaturas: o Explorador procura o gerador de miniaturas primeiro no ProgID
+// escolhido e na extensão, depois em SystemFileAssociations (onde o Windows
+// registra o de vídeo). Apontar os dois primeiros para um CLSID que não existe
+// faz o Explorador desistir da miniatura e mostrar o ícone do formato.
+const wchar_t* kThumbKeys[] = {
+    L"\\ShellEx\\{e357fccd-a995-4576-b01f-234630154e96}",  // IThumbnailProvider
+    L"\\ShellEx\\{BB2E617C-0920-11d1-9A0B-00C04FC2D6C1}",  // IExtractImage (antigo)
+};
+const wchar_t* kNoThumb = L"{F11C0FF0-0000-4000-8000-46694C756D65}";  // marca do FiLume
+
+// true se mudou algo
+bool set_no_thumb(const std::wstring& key, bool on) {
+  std::wstring cur = get_str(HKEY_CURRENT_USER, key, nullptr);
+  if (on) {
+    if (cur == kNoThumb) return false;
+    if (!cur.empty()) return false;  // outro programa pôs um gerador próprio: respeita
+    return set_str(HKEY_CURRENT_USER, key, nullptr, kNoThumb);
+  }
+  if (cur != kNoThumb) return false;
+  RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str());
+  return true;
+}
+
 std::wstring exe_name(const std::wstring& exe) {
   size_t p = exe.find_last_of(L"\\/");
   return p == std::wstring::npos ? exe : exe.substr(p + 1);
@@ -94,6 +117,7 @@ int fl_assoc_unregister(const char* ext, const char* progid, const char* app_nam
   std::wstring cls = kClasses;
   RegDeleteTreeW(HKEY_CURRENT_USER, (cls + id).c_str());
   RegDeleteKeyValueW(HKEY_CURRENT_USER, (cls + e + L"\\OpenWithProgids").c_str(), id.c_str());
+  for (const wchar_t* k : kThumbKeys) set_no_thumb(cls + e + k, false);
   RegDeleteTreeW(HKEY_CURRENT_USER, (cls + L"Applications\\" + exe_name(exe)).c_str());
   RegDeleteTreeW(HKEY_CURRENT_USER, (L"Software\\FiLume\\" + app).c_str());
   RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", app.c_str());
@@ -117,8 +141,27 @@ int fl_assoc_state(const char* ext, const char* progid, const char* exe_path, in
   std::wstring choice = get_str(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest\\ProgId", L"ProgId");
   if (choice.empty()) choice = get_str(HKEY_CURRENT_USER, base + L"\\UserChoiceLatest", L"ProgId");
   if (choice.empty()) choice = get_str(HKEY_CURRENT_USER, base + L"\\UserChoice", L"ProgId");
-  if (choice == id || choice == L"Applications\\" + exe_name(exe)) state |= 2;  // é o padrão
+  if (choice == id) state |= 2;  // é o padrão
+  // escolhido pelo "Abrir com > Procurar" (ou versão antiga): é o padrão, mas o
+  // Explorador mostra o ícone do app em vez do ícone do formato
+  if (!choice.empty() && _wcsicmp(choice.c_str(), (L"Applications\\" + exe_name(exe)).c_str()) == 0) state |= 2 | 16;
+  // miniaturas trocadas pelo ícone do formato
+  if (get_str(HKEY_CURRENT_USER, std::wstring(kClasses) + e + kThumbKeys[0], nullptr) == kNoThumb) state |= 32;
   return state;
+}
+
+int fl_assoc_thumbnails(const char* ext, const char* progid, int show_frame) {
+  if (!ext || !progid) return -1;
+  std::wstring e = fl::widen(ext), id = fl::widen(progid), cls = kClasses;
+  bool changed = false;
+  for (const wchar_t* k : kThumbKeys) {
+    // no ProgID só quando ele existe (registrado); na extensão, sempre que pedido
+    if (!get_str(HKEY_CURRENT_USER, cls + id + L"\\shell\\open\\command", nullptr).empty() || show_frame)
+      changed |= set_no_thumb(cls + id + k, !show_frame);
+    changed |= set_no_thumb(cls + e + k, !show_frame);
+  }
+  if (changed) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+  return changed ? 1 : 0;
 }
 
 int fl_assoc_open_settings(const char* app_name) {
@@ -141,6 +184,7 @@ int fl_assoc_register(const char*, const char*, const char*, const char*, const 
 int fl_assoc_unregister(const char*, const char*, const char*, const char*) { return -1; }
 int fl_assoc_state(const char*, const char*, const char*, int) { return 0; }
 int fl_assoc_open_settings(const char*) { return -1; }
+int fl_assoc_thumbnails(const char*, const char*, int) { return 0; }
 }
 
 #endif

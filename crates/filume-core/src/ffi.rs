@@ -320,6 +320,7 @@ extern "C" {
     pub fn fl_assoc_unregister(ext: *const c_char, progid: *const c_char, app_name: *const c_char, exe_path: *const c_char) -> i32;
     pub fn fl_assoc_state(ext: *const c_char, progid: *const c_char, exe_path: *const c_char, icon_id: i32) -> i32;
     pub fn fl_assoc_open_settings(app_name: *const c_char) -> i32;
+    pub fn fl_assoc_thumbnails(ext: *const c_char, progid: *const c_char, show_frame: i32) -> i32;
 
     pub fn fl_image_compose(w: i32, h: i32, n: i32, imgs: *const *const FlImage, rects: *const i32, gray: i32) -> *mut FlImage;
     pub fn fl_printers_list() -> *mut c_char;
@@ -832,5 +833,50 @@ extern "C" {
         progress: Option<FlVSplitProgress>,
         done: Option<FlVSplitDone>,
         user: *mut std::ffi::c_void,
+    ) -> i32;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FlVCompressOptions {
+    pub codec: i32,
+    pub mode: i32,
+    pub crf: i32,
+    pub target_bytes: i64,
+    pub max_height: i32,
+    pub max_fps: i32,
+    pub speed: i32,
+    pub audio_kbps: i32,
+    pub overwrite: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FlVCompressResult {
+    pub bytes: i64,
+    pub in_bytes: i64,
+    pub width: i32,
+    pub height: i32,
+    pub audio_copied: i32,
+    pub audio_encoded: i32,
+}
+
+extern "C" {
+    pub fn fl_vcompress_engine() -> i32;
+    pub fn fl_vcompress_ext(path: *const c_char, out: *mut c_char, cap: i32) -> i32;
+    pub fn fl_vcompress_estimate(
+        path: *const c_char,
+        opts: *const FlVCompressOptions,
+        bytes: *mut i64,
+        progress: Option<FlVSplitProgress>,
+        user: *mut std::ffi::c_void,
+    ) -> i32;
+    pub fn fl_vcompress_run(
+        input: *const c_char,
+        out: *const c_char,
+        opts: *const FlVCompressOptions,
+        progress: Option<FlVSplitProgress>,
+        user: *mut std::ffi::c_void,
+        res: *mut FlVCompressResult,
     ) -> i32;
 }

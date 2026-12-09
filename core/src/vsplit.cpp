@@ -46,15 +46,7 @@
 #include "common.hpp"
 #include "filume_core.h"
 
-extern "C" {
-#include <libavcodec/avcodec.h>
-#include <libavformat/avformat.h>
-#include <libavutil/avutil.h>
-#include <libavutil/imgutils.h>
-#include <libavutil/opt.h>
-#include <libavutil/pixdesc.h>
-#include <libswscale/swscale.h>
-}
+#include "ffapi.hpp"
 
 #ifndef _WIN32
 #include <dlfcn.h>
@@ -65,186 +57,7 @@ extern "C" {
 
 namespace {
 
-// ------------------------------------------------------------ carregamento
-#define FL_LAVU(X)            \
-  X(avutil_version)           \
-  X(av_frame_alloc)           \
-  X(av_frame_free)            \
-  X(av_frame_unref)           \
-  X(av_frame_get_buffer)      \
-  X(av_frame_copy_props)      \
-  X(av_rescale_q)             \
-  X(av_rescale_q_rnd)         \
-  X(av_dict_set)              \
-  X(av_dict_copy)             \
-  X(av_dict_get)              \
-  X(av_dict_free)             \
-  X(av_opt_set)               \
-  X(av_strerror)              \
-  X(av_malloc)                \
-  X(av_mallocz)               \
-  X(av_free)                  \
-  X(av_realloc_array)         \
-  X(av_log_set_level)         \
-  X(av_pix_fmt_desc_get)
-#define FL_LAVC(X)                    \
-  X(avcodec_version)                  \
-  X(avcodec_find_decoder)             \
-  X(avcodec_find_encoder_by_name)     \
-  X(avcodec_alloc_context3)           \
-  X(avcodec_free_context)             \
-  X(avcodec_parameters_to_context)    \
-  X(avcodec_parameters_from_context)  \
-  X(avcodec_parameters_copy)          \
-  X(avcodec_open2)                    \
-  X(avcodec_send_packet)              \
-  X(avcodec_receive_frame)            \
-  X(avcodec_send_frame)               \
-  X(avcodec_receive_packet)           \
-  X(avcodec_descriptor_get)           \
-  X(av_packet_alloc)                  \
-  X(av_packet_free)                   \
-  X(av_packet_unref)                  \
-  X(av_packet_ref)                    \
-  X(av_packet_clone)                  \
-  X(av_packet_rescale_ts)             \
-  X(av_new_packet)                    \
-  X(av_packet_copy_props)
-#define FL_LAVF(X)                       \
-  X(avformat_version)                    \
-  X(avformat_open_input)                 \
-  X(avformat_find_stream_info)           \
-  X(avformat_close_input)                \
-  X(av_read_frame)                       \
-  X(av_seek_frame)                       \
-  X(av_find_best_stream)                 \
-  X(avformat_alloc_output_context2)      \
-  X(avformat_new_stream)                 \
-  X(avformat_write_header)               \
-  X(av_interleaved_write_frame)          \
-  X(av_write_trailer)                    \
-  X(avformat_free_context)               \
-  X(avio_open)                           \
-  X(avio_closep)                         \
-  X(avformat_query_codec)                \
-  X(av_guess_format)                     \
-  X(av_codec_get_id)                     \
-  X(avformat_index_get_entries_count)    \
-  X(avformat_index_get_entry)
-#define FL_SWS(X)       \
-  X(sws_getContext)     \
-  X(sws_scale_frame)    \
-  X(sws_freeContext)
-
-struct Api {
-#define X(name) decltype(&::name) name = nullptr;
-  FL_LAVU(X) FL_LAVC(X) FL_LAVF(X) FL_SWS(X)
-#undef X
-} F;
-
-std::mutex g_load;
-bool g_ready = false;
-std::string g_dir;
-std::string g_why;
-
-void* open_lib(const std::string& path) {
-#ifdef _WIN32
-  return (void*)LoadLibraryExW(fl::widen(path).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-#else
-  return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-#endif
-}
-
-void* sym(void* lib, const char* name) {
-#ifdef _WIN32
-  return (void*)GetProcAddress((HMODULE)lib, name);
-#else
-  return dlsym(lib, name);
-#endif
-}
-
-std::string lib_name(const char* base, int major) {
-#ifdef _WIN32
-  return std::string(base) + "-" + std::to_string(major) + ".dll";
-#else
-  return "lib" + std::string(base) + ".so." + std::to_string(major);
-#endif
-}
-
-bool load() {
-  std::lock_guard<std::mutex> lk(g_load);
-  if (g_ready) return true;
-  std::vector<std::string> dirs;
-  if (const char* env = std::getenv("FILUME_FFMPEG")) dirs.emplace_back(env);
-#ifdef _WIN32
-  dirs.push_back(fl::join(fl::exe_dir(), "engines\\ffmpeg"));
-#else
-  dirs.push_back(fl::join(fl::exe_dir(), "engines/ffmpeg"));
-#endif
-  g_why = "o motor de edição de vídeo (FFmpeg) não está instalado";
-  struct L {
-    const char* base;
-    int major;
-  };
-  const L libs[] = {{"avutil", LIBAVUTIL_VERSION_MAJOR},
-                    {"swscale", LIBSWSCALE_VERSION_MAJOR},
-                    {"avcodec", LIBAVCODEC_VERSION_MAJOR},
-                    {"avformat", LIBAVFORMAT_VERSION_MAJOR}};
-  for (const auto& d : dirs) {
-    if (!fl::file_exists(fl::join(d, lib_name("avformat", LIBAVFORMAT_VERSION_MAJOR)))) continue;
-    void* h[4] = {};
-    bool ok = true;
-    for (int i = 0; i < 4 && ok; i++) {
-      std::string p = fl::join(d, lib_name(libs[i].base, libs[i].major));
-      h[i] = open_lib(p);
-      if (!h[i]) {
-#ifdef _WIN32
-        g_why = "não foi possível carregar " + p + " (erro " + std::to_string(GetLastError()) + ")";
-#else
-        g_why = "não foi possível carregar " + p + ": " + dlerror();
-#endif
-        ok = false;
-      }
-    }
-    if (!ok) continue;
-#define X(name)                                                       \
-  if (!(F.name = reinterpret_cast<decltype(F.name)>(sym(h[0], #name)))) ok = false;
-    FL_LAVU(X)
-#undef X
-#define X(name)                                                       \
-  if (!(F.name = reinterpret_cast<decltype(F.name)>(sym(h[1], #name)))) ok = false;
-    FL_SWS(X)
-#undef X
-#define X(name)                                                       \
-  if (!(F.name = reinterpret_cast<decltype(F.name)>(sym(h[2], #name)))) ok = false;
-    FL_LAVC(X)
-#undef X
-#define X(name)                                                       \
-  if (!(F.name = reinterpret_cast<decltype(F.name)>(sym(h[3], #name)))) ok = false;
-    FL_LAVF(X)
-#undef X
-    if (!ok) {
-      g_why = "as bibliotecas em " + d + " não são da versão esperada do FFmpeg";
-      continue;
-    }
-    if ((F.avformat_version() >> 16) != LIBAVFORMAT_VERSION_MAJOR || (F.avcodec_version() >> 16) != LIBAVCODEC_VERSION_MAJOR ||
-        (F.avutil_version() >> 16) != LIBAVUTIL_VERSION_MAJOR) {
-      g_why = "a versão do FFmpeg em " + d + " não é compatível";
-      continue;
-    }
-    F.av_log_set_level(AV_LOG_ERROR);
-    g_dir = d;
-    g_ready = true;
-    return true;
-  }
-  return false;
-}
-
-std::string av_err(int e) {
-  char b[256] = {};
-  F.av_strerror(e, b, sizeof b);
-  return b;
-}
+using namespace flff;
 
 const AVRational US = {1, 1000000};
 constexpr int64_t END = INT64_MAX;
@@ -1486,19 +1299,19 @@ extern "C" {
 int fl_vsplit_engine(char** where) {
   if (where) *where = nullptr;
   if (!load()) {
-    fl::set_error(g_why);
+    fl::set_error(why());
     return -1;
   }
   if (!F.avcodec_find_encoder_by_name("libx264")) {
     fl::set_error("o motor de vídeo não tem o codificador H.264");
     return -1;
   }
-  if (where) *where = fl::dup_cstr(g_dir);
+  if (where) *where = fl::dup_cstr(dir());
   return 0;
 }
 
 int fl_vsplit_probe(const char* path, FlVSplitInfo* info) {
-  if (!load()) return fl::set_error(g_why), -1;
+  if (!load()) return fl::set_error(why()), -1;
   *info = FlVSplitInfo{};
   Input in;
   std::string err;
@@ -1544,7 +1357,7 @@ int fl_vsplit_probe(const char* path, FlVSplitInfo* info) {
 }
 
 char* fl_vsplit_chapters(const char* path) {
-  if (!load()) return fl::set_error(g_why), nullptr;
+  if (!load()) return fl::set_error(why()), nullptr;
   Input in;
   std::string err;
   if (!in.open(path, err, false)) return fl::set_error(err), nullptr;
@@ -1563,7 +1376,7 @@ char* fl_vsplit_chapters(const char* path) {
 }
 
 int fl_vsplit_snap(const char* path, const int64_t* times, int32_t n, int64_t* out) {
-  if (!load()) return fl::set_error(g_why), -1;
+  if (!load()) return fl::set_error(why()), -1;
   Input in;
   std::string err;
   if (!in.open(path, err)) return fl::set_error(err), -1;
@@ -1604,7 +1417,7 @@ int fl_vsplit_snap(const char* path, const int64_t* times, int32_t n, int64_t* o
 
 int fl_vsplit_frame_at(const char* path, int64_t t, int64_t* out) {
   *out = t;
-  if (!load()) return fl::set_error(g_why), -1;
+  if (!load()) return fl::set_error(why()), -1;
   Input in;
   std::string err;
   if (!in.open(path, err)) return fl::set_error(err), -1;
@@ -1651,7 +1464,7 @@ int fl_vsplit_frame_at(const char* path, int64_t t, int64_t* out) {
 int fl_vsplit_profile(const char* path, int64_t** pairs, int32_t* count, FlVSplitProgress progress, void* user) {
   *pairs = nullptr;
   *count = 0;
-  if (!load()) return fl::set_error(g_why), -1;
+  if (!load()) return fl::set_error(why()), -1;
   Input in;
   std::string err;
   if (!in.open(path, err)) return fl::set_error(err), -1;
@@ -1697,7 +1510,7 @@ int fl_vsplit_profile(const char* path, int64_t** pairs, int32_t* count, FlVSpli
 
 int fl_vsplit_run(const char* in, const char* out_dir, const FlVSplitPart* parts, int32_t n, const FlVSplitOptions* o,
                   FlVSplitProgress progress, FlVSplitDone done, void* user) {
-  if (!load()) return fl::set_error(g_why), -1;
+  if (!load()) return fl::set_error(why()), -1;
   if (n <= 0) return fl::set_error("nenhuma parte"), -1;
   std::string dir = out_dir;
   if (!fl::is_directory(dir) && !fl::make_dirs(dir)) return fl::set_error("não foi possível criar a pasta " + dir), -1;

@@ -7,7 +7,7 @@
 #   linux: a mesma versão para os testes do núcleo neste sistema
 #          (bibliotecas em <pasta>/linux/out/lib; use FILUME_FFMPEG=<essa pasta>)
 # Resultado em dist-extra/ffmpeg:
-#   bin/*.dll        avformat, avcodec, avutil, swscale (o package.sh copia para engines\ffmpeg)
+#   bin/*.dll        avformat, avcodec, avutil, swscale, swresample (o package.sh copia para engines\ffmpeg)
 #   include/         cabeçalhos usados para compilar o núcleo (core/src/vsplit.cpp)
 #   LICENCA-*.txt
 set -euo pipefail
@@ -45,8 +45,8 @@ if [ "$TARGET" = linux ]; then
   rm -rf ff && cp -r "$SRC/ffmpeg-$FFMPEG" ff && cd ff && rm -f build-ok && (make distclean >/dev/null 2>&1 || true)
   PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" PKG_CONFIG_PATH="" ./configure --prefix="$WORK/linux/out" \
     --enable-shared --disable-static --enable-gpl --disable-programs --disable-doc --disable-avdevice --disable-avfilter \
-    --disable-swresample --disable-postproc --disable-network --disable-protocols --enable-protocol=file \
-    --disable-encoders --enable-libx264 --enable-libx265 --enable-encoder=libx264,libx265 --disable-hwaccels \
+    --disable-postproc --disable-network --disable-protocols --enable-protocol=file \
+    --disable-encoders --enable-libx264 --enable-libx265 --enable-encoder=libx264,libx265,aac --disable-hwaccels \
     --disable-devices --disable-vaapi --disable-vdpau --disable-xlib --disable-libxcb --disable-debug \
     --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib" --extra-libs="-lstdc++ -lpthread -ldl"
   make -j"$J" && make install
@@ -109,9 +109,9 @@ if [ ! -f build-ok ]; then
   PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" PKG_CONFIG_PATH="" ./configure \
     --prefix="$WORK/ffmpeg-out" --target-os=mingw32 --arch=x86_64 --cross-prefix=$HOST- --pkg-config=pkg-config \
     --enable-shared --disable-static --enable-gpl \
-    --disable-programs --disable-doc --disable-avdevice --disable-avfilter --disable-swresample --disable-postproc \
+    --disable-programs --disable-doc --disable-avdevice --disable-avfilter --disable-postproc \
     --disable-network --disable-protocols --enable-protocol=file \
-    --disable-encoders --enable-libx264 --enable-libx265 --enable-encoder=libx264,libx265 \
+    --disable-encoders --enable-libx264 --enable-libx265 --enable-encoder=libx264,libx265,aac \
     --disable-hwaccels --disable-devices --disable-debug --enable-w32threads \
     --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib -static-libgcc -static-libstdc++" \
     --extra-libs="-static -lstdc++ -l:libwinpthread.a"
@@ -124,7 +124,7 @@ cd "$WORK"
 OUT="$ROOT/dist-extra/ffmpeg"
 rm -rf "$OUT"
 mkdir -p "$OUT/bin"
-for l in avformat avcodec avutil swscale; do cp "$WORK"/ffmpeg-out/bin/$l-*.dll "$OUT/bin/"; done
+for l in avformat avcodec avutil swscale swresample; do cp "$WORK"/ffmpeg-out/bin/$l-*.dll "$OUT/bin/"; done
 $HOST-strip "$OUT"/bin/*.dll
 cp -r "$WORK/ffmpeg-out/include" "$OUT/include"
 cp "ffmpeg-$FFMPEG/COPYING.GPLv2" "$OUT/LICENCA-FFmpeg.txt"

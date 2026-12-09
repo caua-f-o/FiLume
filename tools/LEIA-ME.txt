@@ -36,9 +36,12 @@ Instalados pela central (Apps › Componentes):
                     (whisper.cpp, MIT). Opcional: o FiMotion oferece baixar
                     quando você pede a primeira legenda automática. Os
                     modelos ficam em data\models\whisper.
-  engines\ffmpeg\   Motor de edição de vídeo do "Dividir" do FiMotion
-                    (FFmpeg com x264/x265, GPLv2+). Opcional: o FiMotion
-                    oferece baixar quando você abre o Dividir pela 1ª vez.
+  engines\ffmpeg\   Motor de edição de vídeo do "Dividir" e do "Comprimir"
+                    do FiMotion (FFmpeg com x264/x265 e AAC, GPLv2+).
+                    Opcional: o FiMotion oferece baixar quando você abre uma
+                    dessas ferramentas pela 1ª vez. O Comprimir precisa da
+                    versão nova do motor (com o codificador AAC); se a sua
+                    for anterior, ele oferece atualizar.
   engines\naps2\    NAPS2 portátil (GPLv2). O FiPDF usa a pdfium.dll dele
                     para ler/gerar PDFs, e o NAPS2.Console.exe para
                     digitalização, OCR e e-mail.
@@ -161,18 +164,43 @@ FIMOTION (PLAYER DE VÍDEO)
         mais próximo (pode deslocar alguns segundos).
     No modo por tamanho, uma parte que passe do limite é refeita com o corte
     um pouco antes, então nenhum arquivo fica acima do tamanho pedido.
+  * Comprimir vídeo (ícone de caixa no topo, ou clique direito): grava uma
+    cópia menor do vídeo aberto, em H.264 (toca em qualquer lugar) ou H.265
+    (cerca de 40% menor na mesma qualidade), em MP4 (MKV se o vídeo tiver
+    legendas que o MP4 não guarda). Objetivo:
+      Por qualidade (recomendado): Alta, Equilibrada, Compacta ou Mínima.
+        O painel estima o tamanho final antes de começar (codifica alguns
+        trechos curtos; a estimativa costuma errar menos de 10%).
+      Por tamanho final: informe o limite em MB (atalhos 10/25/50/100 MB ou
+        "Metade"); o vídeo é analisado em duas passagens e sai um pouco
+        abaixo do limite.
+    Também dá para reduzir a resolução (1080p/720p/480p, contando o lado
+    menor, então vídeos em pé também funcionam) e, em "Mais opções", os
+    quadros por segundo (30/24), o áudio (manter, AAC 128/96 kbps ou mudo)
+    e a velocidade. Rotação, capítulos, legendas e metadados são mantidos
+    (em H.265, também os 10 bits e as informações de HDR). O arquivo sai ao lado do original como "<nome>
+    (comprimido).mp4" (ou escolha outro em "Alterar"); o original nunca é
+    alterado. Se, por qualidade, o resultado ficar maior que o original
+    (vídeo já muito comprimido), ele é descartado e o painel avisa.
   * Opções > Arquivos de vídeo: o FiMotion aparece no "Abrir com" do Windows
     e pode ser escolhido como app padrão (o Windows pede confirmação).
     Com o FiMotion como padrão, cada formato aparece no Explorador com seu
     próprio ícone (película com a sigla: MP4, MKV, AVI...; cada família de
     formatos tem uma cor). Se a associação vinha de uma versão anterior, o
     FiMotion grava os ícones novos sozinho ao abrir.
+    "No Explorador, os vídeos mostram": Ícone (padrão) ou Quadro. Por
+    padrão o Windows mostra um quadro do vídeo no lugar do ícone nos modos
+    de exibição maiores; com "Ícone", cada formato mostra o ícone do
+    FiMotion. Se um formato foi escolhido pelo "Abrir com > Escolher outro
+    aplicativo > Procurar", o Windows mostra o ícone do aplicativo para ele;
+    as Opções avisam quais são, e basta escolher o FiMotion de novo em
+    "Definir como padrão…". O Explorador pode levar um tempo (ou um
+    reinício) para trocar os ícones que já estavam na tela.
   * Opções > Decodificação pela placa de vídeo: ligada por padrão; desligue
     se a imagem aparecer com falhas.
   * O motor (engines\mpv\libmpv-2.dll) usa o carregador do Vulkan que vem
     com o driver de vídeo; se o PC não tiver, usa a cópia em
     engines\mpv\vulkan\.
-  * Ainda não há ferramentas de edição de vídeo: elas vêm nas próximas versões.
 
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------
@@ -612,6 +640,7 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   libheif e libde265 (LGPL-3.0, em engines\heif): decodificador de fotos
   HEIC/HEIF; a DLL pode ser trocada por outra compilação compatível.
   FFmpeg 7.1.1 (LGPL/GPL, compilado com --enable-gpl), x264 e x265 (GPL v2
-  ou posterior), em engines\ffmpeg: motor do Dividir do FiMotion.
+  ou posterior), em engines\ffmpeg: motor do Dividir e do Comprimir do
+  FiMotion (inclui o codificador AAC e a libswresample do FFmpeg).
   Onde obter o código-fonte dos componentes GPL/LGPL:
   CODIGO-FONTE-GPL-LGPL.txt

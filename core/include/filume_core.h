@@ -612,8 +612,13 @@ int fl_assoc_register(const char* ext, const char* progid, const char* app_name,
                       const char* type_name, const char* description, int icon_id);
 int fl_assoc_unregister(const char* ext, const char* progid, const char* app_name, const char* exe_path);
 /* bit0 registrado · bit1 é o app padrão · bit2 o registro aponta para exe_path
- * · bit3 o ícone do tipo gravado é o atual */
+ * · bit3 o ícone do tipo gravado é o atual · bit4 o padrão foi escolhido pelo
+ * "Abrir com > Procurar" (Applications\exe: o Explorador mostra o ícone do app)
+ * · bit5 a miniatura está trocada pelo ícone do formato */
 int fl_assoc_state(const char* ext, const char* progid, const char* exe_path, int icon_id);
+/* Miniaturas no Explorador para `ext` (e o ProgID do app): show_frame = 0 troca
+ * a miniatura do quadro pelo ícone do formato; 1 desfaz. Devolve 1 se mudou. */
+int fl_assoc_thumbnails(const char* ext, const char* progid, int show_frame);
 /* Abre Configurações > Aplicativos padrão (na página do app, se suportado). */
 int fl_assoc_open_settings(const char* app_name);
 
@@ -837,6 +842,41 @@ int fl_vsplit_profile(const char* path, int64_t** pairs, int32_t* count, FlVSpli
 /* 0 ok · 1 cancelado · -2 arquivo já existe · < 0 erro (fl_last_error). Bloqueia. */
 int fl_vsplit_run(const char* in, const char* out_dir, const FlVSplitPart* parts, int32_t n, const FlVSplitOptions* opts,
                   FlVSplitProgress progress, FlVSplitDone done, void* user);
+
+/* ------------------------------------------------------------------
+ * Comprimir vídeo (FiMotion): recodifica em H.264 ou H.265 (x264/x265),
+ * por qualidade (CRF) ou para um tamanho (2 passagens), com redução de
+ * resolução e de quadros por segundo opcionais. Mesmo motor do Dividir.
+ * ------------------------------------------------------------------ */
+typedef struct FlVCompressOptions {
+  int32_t codec;        /* 0 H.264 · 1 H.265 */
+  int32_t mode;         /* 0 qualidade (crf) · 1 tamanho final (target_bytes, 2 passagens) */
+  int32_t crf;          /* modo 0: 0..51 (menor = melhor) */
+  int64_t target_bytes; /* modo 1 */
+  int32_t max_height;   /* 0 = mantém; limite do lado menor (720 = "720p", deitado ou em pé) */
+  int32_t max_fps;      /* 0 = mantém; ex.: 30 (quadros a mais são descartados) */
+  int32_t speed;        /* 0 rápida · 1 normal · 2 lenta (arquivo um pouco menor) */
+  int32_t audio_kbps;   /* 0 manter (copia se couber; senão AAC) · > 0 AAC (estéreo) · < 0 sem áudio */
+  int32_t overwrite;
+} FlVCompressOptions;
+
+typedef struct FlVCompressResult {
+  int64_t bytes, in_bytes;
+  int32_t width, height;   /* do vídeo gravado */
+  int32_t audio_copied;    /* faixas de áudio copiadas sem recodificar */
+  int32_t audio_encoded;
+} FlVCompressResult;
+
+/* 0 se o motor tem o que o Comprimir precisa (x264, x265, AAC). */
+int fl_vcompress_engine(void);
+/* Extensão recomendada para a saída ("mp4" ou "mkv", quando há legendas que o MP4 não guarda). */
+int fl_vcompress_ext(const char* path, char* out, int32_t cap);
+/* Tamanho estimado (bytes), codificando trechos curtos do vídeo. Progresso: part = 0. */
+int fl_vcompress_estimate(const char* path, const FlVCompressOptions* opts, int64_t* bytes, FlVSplitProgress progress,
+                          void* user);
+/* 0 ok · 1 cancelado · -2 arquivo já existe · < 0 erro. Bloqueia. Progresso: part = passagem (0 ou 1). */
+int fl_vcompress_run(const char* in, const char* out, const FlVCompressOptions* opts, FlVSplitProgress progress, void* user,
+                     FlVCompressResult* res);
 
 #ifdef __cplusplus
 }
