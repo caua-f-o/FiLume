@@ -7,6 +7,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod autosub;
+mod split;
 
 use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use filume_core::video::{self as vid, format_time, Chapter, Player, State, Track, TrackKind};
@@ -179,6 +180,8 @@ struct VideoApp {
     assoc: Option<(f64, core::assoc::State)>,
     recents: Vec<core::Recent>,
     autosub: autosub::AutoSub,
+    /// Painel "Dividir vídeo" (aberto).
+    split: Option<split::SplitPanel>,
 }
 
 impl VideoApp {
@@ -276,6 +279,7 @@ impl VideoApp {
             assoc: None,
             recents: Vec::new(),
             autosub: autosub::AutoSub::default(),
+            split: None,
         };
         app.refresh_recents();
         if !args.is_empty() {
@@ -712,6 +716,7 @@ impl VideoApp {
                     self.set_repeat(r);
                 }
                 Key::F1 | Key::Questionmark => self.keys_open = true,
+                Key::X => self.mark_cut(ctx),
                 Key::Num0 | Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 | Key::Num7 | Key::Num8 | Key::Num9 => {
                     let d = key.name().parse::<f64>().unwrap_or(0.0);
                     if self.st.duration > 0.0 {
@@ -745,7 +750,14 @@ impl VideoApp {
             let n = self.playlist.len();
             let tip = if n == 0 { "Lista de reprodução".to_string() } else { format!("Lista de reprodução ({n})") };
             if widgets::icon_button_sized(ui, icons::PLAYLIST, &tip, 36.0, pl_col).clicked() {
-                self.playlist_open = !self.playlist_open;
+                self.toggle_playlist();
+            }
+            if self.loaded() || self.split.is_some() {
+                let col = if self.split.is_some() { Some(p.primary) } else { None };
+                if widgets::icon_button_sized(ui, icons::SCISSORS, "Dividir vídeo", 36.0, col).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.toggle_split(&ctx);
+                }
             }
             ui.add_space(4.0);
             if widgets::button_small(ui, BtnKind::Tonal, Some(icons::FOLDER_OPEN), "Abrir").clicked() {
@@ -1154,6 +1166,15 @@ impl VideoApp {
                 painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), Vec2::new(2.0, th + 2.0)), CornerRadius::ZERO, Color32::from_black_alpha(150));
             }
         }
+        // cortes do "Dividir"
+        if let Some(sp) = &mut self.split {
+            let col = theme::mix(p.tertiary, Color32::WHITE, 0.25);
+            for t in sp.cut_times() {
+                let x = x_of(t);
+                painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), Vec2::new(3.0, th + 10.0)), CornerRadius::same(1), col);
+                painter.circle_filled(Pos2::new(x, cy - th / 2.0 - 6.0), 3.0, col);
+            }
+        }
         let knob = 5.0 + 3.0 * hover;
         painter.circle_filled(Pos2::new(x_of(pos), cy), knob, accent);
 
@@ -1208,6 +1229,83 @@ impl VideoApp {
         }
     }
 
+    fn toggle_playlist(&mut self) {
+        if !self.playlist_open && self.split.is_some() {
+            if self.split.as_ref().is_some_and(|s| s.busy()) {
+                self.toasts.info("A divisão continua em andamento.");
+                return;
+            }
+            self.split = None;
+        }
+        self.playlist_open = !self.playlist_open;
+    }
+
+    fn toggle_split(&mut self, ctx: &egui::Context) {
+        if let Some(sp) = &self.split {
+            if sp.busy() {
+                self.toasts.info("A divisão continua em andamento.");
+                return;
+            }
+            self.split = None;
+            return;
+        }
+        let mut sp = split::SplitPanel::new();
+        sp.set_source(ctx, self.current.and_then(|i| self.playlist.get(i)).cloned());
+        self.split = Some(sp);
+        self.playlist_open = false;
+    }
+
+    /// Tecla X: marca um corte no quadro atual (abre o Dividir, se preciso).
+    fn mark_cut(&mut self, ctx: &egui::Context) {
+        if !self.loaded() {
+            return;
+        }
+        if let Some(p) = &self.player {
+            let _ = p.set_pause(true);
+        }
+        let t = split::us(self.st.pos);
+        if self.split.is_none() {
+            let mut sp = split::SplitPanel::new();
+            sp.set_source(ctx, self.current.and_then(|i| self.playlist.get(i)).cloned());
+            self.split = Some(sp);
+            self.playlist_open = false;
+        }
+        if let Some(sp) = &mut self.split {
+            sp.mark(ctx, t);
+        }
+        self.osd("Corte marcado");
+    }
+
+    fn split_panel(&mut self, ui: &mut egui::Ui) {
+        let pos = self.st.pos;
+        let Some(sp) = &mut self.split else { return };
+        let acts = sp.ui(ui, pos);
+        for a in acts {
+            match a {
+                split::Act::Close => {
+                    let ctx = ui.ctx().clone();
+                    self.toggle_split(&ctx);
+                }
+                split::Act::Seek(t) => {
+                    if let Some(p) = &self.player {
+                        let _ = p.set_pause(true);
+                    }
+                    self.seek_to(t);
+                }
+                split::Act::FrameStep(fwd) => {
+                    if let Some(p) = &self.player {
+                        let _ = p.frame_step(fwd);
+                    }
+                }
+                split::Act::Pause => {
+                    if let Some(p) = &self.player {
+                        let _ = p.set_pause(true);
+                    }
+                }
+            }
+        }
+    }
+
     fn context_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(220.0);
         let playing = !self.st.paused && !self.st.eof;
@@ -1225,6 +1323,10 @@ impl VideoApp {
         }
         if self.loaded() {
             self.autosub_menu_item(ui);
+            if widgets::menu_item(ui, icons::SCISSORS, "Dividir vídeo…").clicked() && self.split.is_none() {
+                let ctx = ui.ctx().clone();
+                self.toggle_split(&ctx);
+            }
         }
         ui.separator();
         let fs = if self.fullscreen { "Sair da tela cheia" } else { "Tela cheia" };
@@ -1386,6 +1488,7 @@ impl VideoApp {
                     ("R", "Repetir: desligado, lista, este vídeo"),
                     ("Ctrl + O", "Abrir vídeo"),
                     ("Ctrl + W", "Fechar o vídeo (volta à tela inicial)"),
+                    ("X", "Dividir: marcar um corte no quadro atual"),
                 ];
                 egui::Grid::new("keys-grid").num_columns(2).spacing([18.0, 8.0]).show(ui, |ui| {
                     for (k, d) in rows {
@@ -1633,6 +1736,12 @@ impl eframe::App for VideoApp {
         let p = theme::palette(ctx);
         self.poll(ctx);
         self.upload_frame(ctx);
+        if self.split.is_some() {
+            let cur = self.current.and_then(|i| self.playlist.get(i)).cloned();
+            if let Some(sp) = &mut self.split {
+                sp.set_source(ctx, cur);
+            }
+        }
         // a tela cheia pode ter saído pelo sistema (Win+seta, por exemplo)
         let sys_fs = ctx.input(|i| i.viewport().fullscreen).unwrap_or(self.fullscreen);
         if sys_fs != self.fullscreen && !ctx.input(|i| i.viewport().focused.is_none()) {
@@ -1653,7 +1762,14 @@ impl eframe::App for VideoApp {
         } else {
             let clear = egui::Frame::new().fill(Color32::TRANSPARENT);
             egui::TopBottomPanel::top("caption").exact_height(CAPTION_H).show_separator_line(false).frame(clear).show(ctx, |ui| self.caption(ui));
-            if self.playlist_open {
+            if self.split.is_some() {
+                egui::SidePanel::right("split")
+                    .exact_width(split::PANEL_W)
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 12 }))
+                    .show(ctx, |ui| self.split_panel(ui));
+            } else if self.playlist_open {
                 egui::SidePanel::right("playlist")
                     .exact_width(PLAYLIST_W)
                     .resizable(false)
@@ -1684,6 +1800,9 @@ impl eframe::App for VideoApp {
         self.options(ctx);
         self.keys_dialog(ctx);
         self.autosub.dialog(ctx);
+        if let Some(sp) = &mut self.split {
+            sp.installer(ctx);
+        }
         if let Some(r) = self.autosub.poll() {
             self.autosub_finished(r);
         }

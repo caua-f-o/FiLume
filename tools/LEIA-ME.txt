@@ -36,6 +36,9 @@ Instalados pela central (Apps › Componentes):
                     (whisper.cpp, MIT). Opcional: o FiMotion oferece baixar
                     quando você pede a primeira legenda automática. Os
                     modelos ficam em data\models\whisper.
+  engines\ffmpeg\   Motor de edição de vídeo do "Dividir" do FiMotion
+                    (FFmpeg com x264/x265, GPLv2+). Opcional: o FiMotion
+                    oferece baixar quando você abre o Dividir pela 1ª vez.
   engines\naps2\    NAPS2 portátil (GPLv2). O FiPDF usa a pdfium.dll dele
                     para ler/gerar PDFs, e o NAPS2.Console.exe para
                     digitalização, OCR e e-mail.
@@ -139,9 +142,25 @@ FIMOTION (PLAYER DE VÍDEO)
   * Atalhos (F1 mostra todos): Espaço/K pausar · ←/→ 5 s · J/L 10 s · ,/.
     quadro a quadro · ↑/↓ volume · M mudo · F/F11 tela cheia · Esc sair da
     tela cheia · [ ] velocidade · 0-9 ir para 0%-90% · Page Up/Page Down
-    vídeo anterior/próximo · C legenda · A áudio · R repetir · Ctrl+W
-    fechar o vídeo (também pelo botão ■ ao lado do play ou pelo × ao lado do
-    nome do vídeo, no topo).
+    vídeo anterior/próximo · C legenda · A áudio · R repetir · X marcar um
+    corte (Dividir) · Ctrl+W fechar o vídeo (também pelo botão ■ ao lado do
+    play ou pelo × ao lado do nome do vídeo, no topo).
+  * Dividir vídeo (tesoura no topo, ou clique direito): corta o vídeo em
+    vários arquivos, como o Dividir do FiPDF. Formas de dividir: nos pontos
+    marcados (tecla X no quadro atual, ou digitando os tempos), a cada N
+    segundos/minutos, em N partes iguais, por tamanho máximo (MB) ou por
+    capítulo. Os nomes seguem um modelo ([BASENAME] - parte [FILENUMBER]…).
+    Precisão:
+      Exato (recomendado): cada parte começa exatamente no quadro escolhido.
+        Só os poucos quadros entre o corte e o quadro-chave vizinho são
+        recodificados, em alta qualidade; o resto é copiado sem perda, por
+        isso é rápido mesmo em vídeos longos (1 hora em 5 partes: ~6 s num PC
+        de teste). Formatos sem cópia parcial (VP9, MPEG-4 antigo…) são
+        recodificados por inteiro em H.264, o que é bem mais lento.
+      Rápido, sem recodificar: só copia; os cortes vão para o quadro-chave
+        mais próximo (pode deslocar alguns segundos).
+    No modo por tamanho, uma parte que passe do limite é refeita com o corte
+    um pouco antes, então nenhum arquivo fica acima do tamanho pedido.
   * Opções > Arquivos de vídeo: o FiMotion aparece no "Abrir com" do Windows
     e pode ser escolhido como app padrão (o Windows pede confirmação).
     Com o FiMotion como padrão, cada formato aparece no Explorador com seu
@@ -592,5 +611,7 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   trabalho do Independent JPEG Group.
   libheif e libde265 (LGPL-3.0, em engines\heif): decodificador de fotos
   HEIC/HEIF; a DLL pode ser trocada por outra compilação compatível.
+  FFmpeg 7.1.1 (LGPL/GPL, compilado com --enable-gpl), x264 e x265 (GPL v2
+  ou posterior), em engines\ffmpeg: motor do Dividir do FiMotion.
   Onde obter o código-fonte dos componentes GPL/LGPL:
   CODIGO-FONTE-GPL-LGPL.txt

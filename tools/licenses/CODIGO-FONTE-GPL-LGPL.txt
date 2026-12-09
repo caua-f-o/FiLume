@@ -42,6 +42,20 @@ tempo de execução, que pode ser substituída por outra versão compatível.
    Khronos/LunarG (Apache 2.0 e MIT, licenses/LICENCA-Vulkan-Loader.txt),
    https://github.com/KhronosGroup/Vulkan-Loader
 
+4) FFmpeg 7.1.1 — GNU GPL versão 2 ou posterior, por ser compilado com
+   --enable-gpl (licenses/LICENCA-FFmpeg.txt)
+   x264 (ramo "stable") — GNU GPL versão 2 ou posterior (licenses/LICENCA-x264.txt)
+   x265 4.1 (8 e 10 bits) — GNU GPL versão 2 ou posterior (licenses/LICENCA-x265.txt)
+   arquivos: engines/ffmpeg/avcodec-61.dll, avformat-61.dll, avutil-59.dll,
+   swscale-8.dll (x264 e x265 compilados dentro da avcodec; carregadas em
+   tempo de execução pelo núcleo do FiLume e substituíveis por outra
+   compilação compatível do FFmpeg 7.1)
+   código-fonte: https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+                 https://code.videolan.org/videolan/x264/-/tree/stable
+                 https://download.videolan.org/videolan/x265/x265_4.1.tar.gz
+   compilação: tools/build_ffmpeg.sh no código-fonte do FiLume (sem modificações
+   no código do FFmpeg, x264 ou x265)
+
 (Não é GPL/LGPL, listado aqui para referência) whisper.cpp 1.8.3 + ggml — MIT
    (licenses/LICENCA-whisper.cpp.txt); arquivos: engines/whisper/*.dll;
    código-fonte: https://github.com/ggml-org/whisper.cpp/tree/v1.8.3 (cópia

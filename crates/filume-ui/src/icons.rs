@@ -371,3 +371,11 @@ pub const MOVIE_OFF: &str = "\u{f164}";
 pub const ASPECT_RATIO: &str = "\u{ed30}";
 /// ti-camera
 pub const CAMERA: &str = "\u{ea54}";
+/// ti-flag-plus
+pub const FLAG_PLUS: &str = "\u{fb97}";
+/// ti-clock
+pub const CLOCK: &str = "\u{ea70}";
+/// ti-target
+pub const TARGET: &str = "\u{eb35}";
+/// ti-bolt
+pub const BOLT: &str = "\u{ea38}";

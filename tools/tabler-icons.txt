@@ -183,3 +183,7 @@ HEADPHONES headphones
 MOVIE_OFF movie-off
 ASPECT_RATIO aspect-ratio
 CAMERA camera
+FLAG_PLUS flag-plus
+CLOCK clock
+TARGET target
+BOLT bolt

@@ -15,6 +15,7 @@ pub mod extract;
 pub mod clip;
 pub mod video;
 pub mod speech;
+pub mod vsplit;
 pub mod modules;
 
 use std::ffi::{CStr, CString};

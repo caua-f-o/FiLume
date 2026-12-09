@@ -23,6 +23,7 @@
 #     FiMotion.exe           player de vídeo
 #     engines/mpv/          motor de vídeo (libmpv + carregador do Vulkan)
 #     engines/whisper/      reconhecimento de fala (legenda automática do FiMotion)
+#     engines/ffmpeg/       motor de edição de vídeo (Dividir do FiMotion)
 #     engines/naps2/        NAPS2 portátil (pdfium, digitalização, OCR, e-mail)
 #     licenses/             licenças de terceiros
 #     LEIA-ME.txt
@@ -59,6 +60,11 @@ cp "$ROOT/dist-extra/mpv/LICENCA-Vulkan-Loader.txt" "$STAGE/licenses/"
 mkdir -p "$STAGE/engines/whisper"
 cp "$ROOT"/dist-extra/whisper/windows/*.dll "$ROOT/dist-extra/whisper/ggml-silero-v6.2.0.bin" "$STAGE/engines/whisper/"
 cp "$ROOT"/dist-extra/whisper/LICENCA-*.txt "$STAGE/licenses/"
+# motor de edição de vídeo (FFmpeg 7.1 + x264 + x265; tools/build_ffmpeg.sh), usado por Dividir no FiMotion
+[ -s "$ROOT/dist-extra/ffmpeg/bin/avcodec-61.dll" ] || bash "$ROOT/tools/build_ffmpeg.sh" "$ROOT/target/ffmpeg-build" windows
+mkdir -p "$STAGE/engines/ffmpeg"
+cp "$ROOT"/dist-extra/ffmpeg/bin/*.dll "$STAGE/engines/ffmpeg/"
+cp "$ROOT"/dist-extra/ffmpeg/LICENCA-*.txt "$STAGE/licenses/"
 cp -r "$NAPS2_DIR" "$STAGE/engines/naps2"
 # OCR em português já instalado (tools/fetch_ocr.sh): funciona sem internet
 OCR_ZIP="$ROOT/dist-extra/ocr/por.traineddata.zip"

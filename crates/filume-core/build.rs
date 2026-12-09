@@ -13,7 +13,7 @@ fn main() {
         "faltam as bibliotecas do motor de compressão: rode tools/build_deps.sh <pasta>"
     );
 
-    let sources = ["common", "filetype", "registry", "storage", "image", "pdf", "naps2", "deskew", "escl", "winchrome", "winassoc", "print", "compress", "merge", "split", "protect", "redact", "compare", "edit", "edit_fonts", "extract", "clipboard", "video", "speech", "download"];
+    let sources = ["common", "filetype", "registry", "storage", "image", "pdf", "naps2", "deskew", "escl", "winchrome", "winassoc", "print", "compress", "merge", "split", "protect", "redact", "compare", "edit", "edit_fonts", "extract", "clipboard", "video", "speech", "download", "vsplit"];
     let mut build = cc::Build::new();
     build
         .cpp(true)
@@ -26,6 +26,8 @@ fn main() {
         // só os cabeçalhos: o whisper.cpp é carregado em tempo de execução (tools/build_whisper.sh)
         .include(root.join("third_party/whisper.cpp/include"))
         .include(root.join("third_party/whisper.cpp/ggml/include"))
+        // só os cabeçalhos: o FFmpeg é carregado em tempo de execução (tools/build_ffmpeg.sh)
+        .include(root.join("third_party/ffmpeg/include"))
         .include(deps.join("include"))
         .warnings(false)
         .opt_level(2);

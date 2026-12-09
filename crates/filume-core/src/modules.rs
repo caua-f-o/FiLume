@@ -221,6 +221,7 @@ pub fn known(id: &str) -> (String, Kind) {
         "engine-heif" => ("Suporte a HEIC/HEIF", Kind::Engine),
         "engine-mpv" => ("Motor de vídeo", Kind::Engine),
         "engine-whisper" => ("Reconhecimento de fala", Kind::Engine),
+        "engine-ffmpeg" => ("Motor de edição de vídeo", Kind::Engine),
         _ => (id, if id.starts_with("engine-") { Kind::Engine } else { Kind::App }),
     };
     (n.to_string(), k)

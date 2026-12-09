@@ -3,6 +3,7 @@
 pub mod chrome;
 pub mod modules_ui;
 pub mod options;
+pub mod panel;
 pub mod theme;
 pub mod widgets;
 

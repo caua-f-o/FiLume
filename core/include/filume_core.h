@@ -776,6 +776,68 @@ typedef int32_t (*FlDownloadProgress)(void* user, uint64_t done, uint64_t total)
 char* fl_sha256_file(const char* path);
 int fl_download(const char* url, const char* dest, const char* sha256, FlDownloadProgress progress, void* user);
 
+
+/* ------------------------------------------------------------ dividir vídeo
+ * FFmpeg (engines/ffmpeg, com x264/x265) carregado só quando usado.
+ * Tempos em microssegundos contados do início do arquivo (o tempo do player).
+ * Corte exato: só os quadros nas bordas de cada corte são recodificados (até
+ * um GOP de cada lado); o resto é copiado sem perda. */
+enum {
+  FL_VSPLIT_AUDIO = 0, /* sem vídeo: corta áudio/legendas (precisão de um pacote de áudio) */
+  FL_VSPLIT_SMART = 1, /* H.264/HEVC: recodifica só as bordas */
+  FL_VSPLIT_INTRA = 2, /* todos os quadros são chave: cópia exata */
+  FL_VSPLIT_FULL = 3   /* outros codecs: a parte é recodificada inteira (H.264) */
+};
+typedef struct FlVSplitInfo {
+  int64_t duration_us;
+  int64_t bytes;
+  int32_t has_video, width, height;
+  double fps;
+  int32_t method;        /* FL_VSPLIT_* (corte exato) */
+  int32_t reorder;       /* tem quadros B */
+  double key_interval;   /* segundos entre quadros-chave (do início do vídeo); 0 = desconhecido */
+  char vcodec[32];
+  char container[48];
+  char ext_exact[8];     /* extensão das partes no corte exato */
+  char ext_fast[8];      /* … no corte nos quadros-chave */
+  int32_t audio_tracks, subtitle_tracks, chapters;
+} FlVSplitInfo;
+
+typedef struct FlVSplitPart {
+  int64_t start_us, end_us; /* end_us < 0: até o fim */
+  const char* name;         /* nome do arquivo (UTF-8, com extensão) */
+} FlVSplitPart;
+
+typedef struct FlVSplitOptions {
+  int32_t keyframes; /* 1: só cópia, cortes já nos quadros-chave (fl_vsplit_snap) */
+  int32_t overwrite;
+} FlVSplitOptions;
+
+typedef struct FlVSplitResult {
+  int64_t bytes;
+  int32_t frames_copied, frames_encoded;
+} FlVSplitResult;
+
+/* Retorne 0 para cancelar. fraction: do trabalho todo. */
+typedef int32_t (*FlVSplitProgress)(void* user, int32_t part, double fraction);
+typedef void (*FlVSplitDone)(void* user, int32_t part, const FlVSplitResult* r);
+
+/* 0 se o motor está disponível (*where = pasta, fl_free). */
+int fl_vsplit_engine(char** where);
+int fl_vsplit_probe(const char* path, FlVSplitInfo* info);
+/* "início\tfim\ttítulo\n" por capítulo (µs); fl_free. */
+char* fl_vsplit_chapters(const char* path);
+/* Quadro-chave mais próximo de cada tempo. */
+int fl_vsplit_snap(const char* path, const int64_t* times, int32_t n, int64_t* out);
+/* Início (µs) do quadro exibido no instante t: o de maior tempo <= t. */
+int fl_vsplit_frame_at(const char* path, int64_t t_us, int64_t* out_us);
+/* Pares (tempo µs, posição em bytes) nos quadros-chave + (duração, tamanho) no fim; fl_free.
+ * Usa o índice do contêiner quando há; senão lê o arquivo (progresso, 0 = cancelar). */
+int fl_vsplit_profile(const char* path, int64_t** pairs, int32_t* count, FlVSplitProgress progress, void* user);
+/* 0 ok · 1 cancelado · -2 arquivo já existe · < 0 erro (fl_last_error). Bloqueia. */
+int fl_vsplit_run(const char* in, const char* out_dir, const FlVSplitPart* parts, int32_t n, const FlVSplitOptions* opts,
+                  FlVSplitProgress progress, FlVSplitDone done, void* user);
+
 #ifdef __cplusplus
 }
 #endif

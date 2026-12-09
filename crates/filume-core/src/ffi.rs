@@ -763,3 +763,74 @@ extern "C" {
         user: *mut std::ffi::c_void,
     ) -> i32;
 }
+
+// ------------------------------------------------------------ dividir vídeo
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FlVSplitInfo {
+    pub duration_us: i64,
+    pub bytes: i64,
+    pub has_video: i32,
+    pub width: i32,
+    pub height: i32,
+    pub fps: f64,
+    pub method: i32,
+    pub reorder: i32,
+    pub key_interval: f64,
+    pub vcodec: [c_char; 32],
+    pub container: [c_char; 48],
+    pub ext_exact: [c_char; 8],
+    pub ext_fast: [c_char; 8],
+    pub audio_tracks: i32,
+    pub subtitle_tracks: i32,
+    pub chapters: i32,
+}
+
+#[repr(C)]
+pub struct FlVSplitPart {
+    pub start_us: i64,
+    pub end_us: i64,
+    pub name: *const c_char,
+}
+
+#[repr(C)]
+pub struct FlVSplitOptions {
+    pub keyframes: i32,
+    pub overwrite: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FlVSplitResult {
+    pub bytes: i64,
+    pub frames_copied: i32,
+    pub frames_encoded: i32,
+}
+
+pub type FlVSplitProgress = extern "C" fn(user: *mut std::ffi::c_void, part: i32, fraction: f64) -> i32;
+pub type FlVSplitDone = extern "C" fn(user: *mut std::ffi::c_void, part: i32, r: *const FlVSplitResult);
+
+extern "C" {
+    pub fn fl_vsplit_engine(where_: *mut *mut c_char) -> i32;
+    pub fn fl_vsplit_probe(path: *const c_char, info: *mut FlVSplitInfo) -> i32;
+    pub fn fl_vsplit_chapters(path: *const c_char) -> *mut c_char;
+    pub fn fl_vsplit_snap(path: *const c_char, times: *const i64, n: i32, out: *mut i64) -> i32;
+    pub fn fl_vsplit_frame_at(path: *const c_char, t_us: i64, out_us: *mut i64) -> i32;
+    pub fn fl_vsplit_profile(
+        path: *const c_char,
+        pairs: *mut *mut i64,
+        count: *mut i32,
+        progress: Option<FlVSplitProgress>,
+        user: *mut std::ffi::c_void,
+    ) -> i32;
+    pub fn fl_vsplit_run(
+        input: *const c_char,
+        out_dir: *const c_char,
+        parts: *const FlVSplitPart,
+        n: i32,
+        opts: *const FlVSplitOptions,
+        progress: Option<FlVSplitProgress>,
+        done: Option<FlVSplitDone>,
+        user: *mut std::ffi::c_void,
+    ) -> i32;
+}

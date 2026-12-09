@@ -43,6 +43,8 @@ MODULES = [
      ["engines/mpv/", "licenses/mpv-LICENCA.txt", "licenses/LICENCA-Vulkan-Loader.txt"]),
     ("engine-whisper", "Reconhecimento de fala", "engine", "whisper.cpp: legenda automática no FiMotion, feita no próprio computador.", [], "", [],
      ["engines/whisper/", "licenses/LICENCA-whisper.cpp.txt", "licenses/LICENCA-winpthreads.txt", "licenses/LICENCA-Silero-VAD.txt"]),
+    ("engine-ffmpeg", "Motor de edição de vídeo", "engine", "FFmpeg com x264/x265: dividir vídeos com corte exato no FiMotion.", [], "", [],
+     ["engines/ffmpeg/", "licenses/LICENCA-FFmpeg", "licenses/LICENCA-x264", "licenses/LICENCA-x265"]),
 ]
 
 
