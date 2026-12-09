@@ -240,7 +240,10 @@ std::string extension_of(const std::string& path) {
 
 extern "C" {
 
-const char* fl_version(void) { return "0.1.0-prototype"; }
+#ifndef FL_VERSION
+#define FL_VERSION "dev"
+#endif
+const char* fl_version(void) { return FL_VERSION; }
 const char* fl_last_error(void) { return fl::g_last_error.c_str(); }
 void fl_free(void* p) { std::free(p); }
 char* fl_exe_dir(void) { return fl::dup_cstr(fl::exe_dir()); }

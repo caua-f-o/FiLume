@@ -31,11 +31,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "FiLume"
       VALUE "FileDescription", "FiMotion"
-      VALUE "FileVersion", "0.2.0"
+      VALUE "FileVersion", "1.0.0"
       VALUE "InternalName", "FiMotion"
       VALUE "OriginalFilename", "FiMotion.exe"
       VALUE "ProductName", "FiMotion"
-      VALUE "ProductVersion", "0.2.0"
+      VALUE "ProductVersion", "1.0.0"
       VALUE "LegalCopyright", "Copyright (C) 2026 FiLume"
     END
   END

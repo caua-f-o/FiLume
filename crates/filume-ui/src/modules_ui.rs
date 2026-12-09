@@ -136,7 +136,11 @@ impl Catalog {
             (Some(m), Some(t)) => {
                 let s = t.elapsed().as_secs();
                 let when = if s < 60 { "agora".to_string() } else if s < 3600 { format!("há {} min", s / 60) } else { format!("há {} h", s / 3600) };
-                format!("Versão publicada mais recente: {} · verificado {when}", m.version)
+                if modules::is_dev() {
+                    format!("Versão de desenvolvimento · mais recente: {} · origem: {} · verificado {when}", modules::version_label(&m.version), modules::source_label())
+                } else {
+                    format!("Versão publicada mais recente: {} · verificado {when}", modules::version_label(&m.version))
+                }
             }
             _ => "Ainda não verificado.".into(),
         }

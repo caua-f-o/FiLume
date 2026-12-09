@@ -24,7 +24,7 @@ for x in m["modules"]:
     if not ok: sys.exit(1)
 EOF
 mkdir "$W/inst"
-curl -fsSL "https://github.com/$REPO/releases/latest/download/FiLume-$(python3 -c "import json;print(json.load(open('$W/m.json'))['version'])")-win-x64.zip" -o "$W/starter.zip"
+curl -fsSL "https://github.com/$REPO/releases/latest/download/FiLume-$(python3 -c "import json;print(json.load(open('$W/m.json'))['version'].lstrip('vV'))")-win-x64.zip" -o "$W/starter.zip"
 (cd "$W/inst" && unzip -q "$W/starter.zip")
 env -u FILUME_UPDATE_BASE FILUME_E2E=1 FILUME_E2E_STAGE="$PWD/dist/FiLume" FILUME_INSTALL_DIR="$W/inst/FiLume" \
   cargo test -q -p filume-core --lib modules::tests::e2e -- --nocapture 2>&1 | grep -vE '^$|^running|filtered out'

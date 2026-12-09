@@ -37,28 +37,70 @@ const OLD_SUFFIX: &str = ".filume-old";
 const STAGING: &str = ".filume-staging";
 const LOCK: &str = ".filume-install.lock";
 
-/// Endereço base dos downloads (`FILUME_UPDATE_BASE` troca, para testes).
-fn base() -> String {
-    std::env::var("FILUME_UPDATE_BASE")
+/// De onde vêm as versões.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// Versões publicadas no GitHub (pacotes oficiais).
+    GitHub,
+    /// Servidor de testes (`FILUME_UPDATE_BASE=http://...`).
+    Http(String),
+    /// Pasta local com o manifesto e os .zip (versões de desenvolvimento:
+    /// `FiLume-modulos` ao lado da pasta do FiLume).
+    Folder(PathBuf),
+}
+
+/// Origem gravada na compilação (`FILUME_UPDATE_SOURCE`, usada pelo
+/// tools/package.sh nas versões de desenvolvimento); vazia = GitHub.
+const BUILD_SOURCE: Option<&str> = option_env!("FILUME_UPDATE_SOURCE");
+
+/// Origem atual: `FILUME_UPDATE_BASE` (testes) > a da compilação > GitHub.
+pub fn source() -> Source {
+    let s = std::env::var("FILUME_UPDATE_BASE")
         .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.trim_end_matches('/').to_string())
-        .unwrap_or_else(|| format!("https://github.com/{REPO}/releases"))
+        .or_else(|| BUILD_SOURCE.map(str::to_string))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    match s {
+        None => Source::GitHub,
+        Some(s) if s.starts_with("http://") || s.starts_with("https://") => Source::Http(s.trim_end_matches('/').to_string()),
+        Some(s) => {
+            let p = PathBuf::from(&s);
+            Source::Folder(if p.is_absolute() { p } else { install_dir().join(p) })
+        }
+    }
+}
+
+/// Versão de desenvolvimento (não baixa do GitHub).
+pub fn is_dev() -> bool {
+    source() != Source::GitHub
+}
+
+/// Texto para mostrar de onde vêm as versões.
+pub fn source_label() -> String {
+    match source() {
+        Source::GitHub => format!("github.com/{REPO}"),
+        Source::Http(u) => u,
+        Source::Folder(p) => p.display().to_string(),
+    }
 }
 
 /// Manifesto da versão mais recente.
 pub fn manifest_url() -> String {
-    if std::env::var_os("FILUME_UPDATE_BASE").is_some() {
-        format!("{}/{MANIFEST_FILE}", base())
-    } else {
-        format!("{}/latest/download/{MANIFEST_FILE}", base())
+    match source() {
+        Source::GitHub => format!("https://github.com/{REPO}/releases/latest/download/{MANIFEST_FILE}"),
+        Source::Http(b) => format!("{b}/{MANIFEST_FILE}"),
+        Source::Folder(d) => d.join(MANIFEST_FILE).display().to_string(),
     }
 }
 
-/// Os .zip só podem vir do repositório oficial (ou da base de teste).
+/// Os .zip só podem vir do repositório oficial (ou da origem de testes).
 fn allowed_url(url: &str) -> bool {
-    let b = if std::env::var_os("FILUME_UPDATE_BASE").is_some() { base() } else { format!("{}/download/", base()) };
-    url.starts_with(&b) && !url.contains("..") && !url.contains('\\')
+    match source() {
+        Source::GitHub => url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && !url.contains("..") && !url.contains('\\'),
+        Source::Http(b) => url.starts_with(&format!("{b}/")) && !url.contains("..") && !url.contains('\\'),
+        // na pasta: só um nome de arquivo, sem caminhos
+        Source::Folder(_) => !url.is_empty() && !url.contains(['/', '\\', ':']) && url != "." && url != "..",
+    }
 }
 
 // ------------------------------------------------------------------ tipos
@@ -289,6 +331,11 @@ fn save_installed(s: &Installed) -> Result<()> {
 
 /// Baixa a lista de módulos da versão mais recente publicada.
 pub fn fetch_manifest() -> Result<Manifest> {
+    if let Source::Folder(d) = source() {
+        let p = d.join(MANIFEST_FILE);
+        let text = std::fs::read_to_string(&p).map_err(|_| format!("Nenhuma versão de desenvolvimento encontrada em {}.", d.display()))?;
+        return Manifest::parse(&text);
+    }
     let dir = downloads_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Não foi possível criar {}: {e}", dir.display()))?;
     let dest = dir.join(MANIFEST_FILE);
@@ -427,6 +474,9 @@ fn download(m: &Module, mut progress: impl FnMut(u64, u64) -> bool) -> Result<Op
         }
         let _ = std::fs::remove_file(&dest);
     }
+    if let Source::Folder(src) = source() {
+        return copy_local(m, &src.join(&m.url), &dest, &mut progress);
+    }
     let size = m.size;
     let mut f: &mut dyn FnMut(u64, u64) -> bool = &mut |d, t| progress(d, if t == 0 { size } else { t });
     let user = &mut f as *mut &mut dyn FnMut(u64, u64) -> bool as *mut c_void;
@@ -443,6 +493,52 @@ fn download(m: &Module, mut progress: impl FnMut(u64, u64) -> bool) -> Result<Op
         return Err(format!("O download de {} veio com tamanho errado ({got} de {} bytes). Tente de novo.", m.name, m.size));
     }
     Ok(Some(dest))
+}
+
+/// "Download" de uma versão de desenvolvimento: cópia da pasta local, com
+/// progresso, cancelamento e a mesma conferência (tamanho e SHA-256).
+fn copy_local(m: &Module, src: &Path, dest: &Path, progress: &mut impl FnMut(u64, u64) -> bool) -> Result<Option<PathBuf>> {
+    use std::io::{Read, Write};
+    let mut part = dest.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let mut r = std::fs::File::open(src).map_err(|e| format!("{} não encontrado em {}: {e}", m.name, src.display()))?;
+    let mut w = std::fs::File::create(&part).map_err(|e| format!("Não foi possível gravar {}: {e}", part.display()))?;
+    let mut buf = vec![0u8; 1 << 20];
+    let mut done = 0u64;
+    loop {
+        let n = r.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        w.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        done += n as u64;
+        if !progress(done, m.size) {
+            drop(w);
+            let _ = std::fs::remove_file(&part);
+            return Ok(None);
+        }
+    }
+    drop(w);
+    let ok = done == m.size && crate::sha256_file(&part).map_or(false, |h| h.eq_ignore_ascii_case(&m.sha256));
+    if !ok {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("Falha ao baixar {}: o arquivo está corrompido (soma de verificação diferente)", m.name));
+    }
+    std::fs::rename(&part, dest).map_err(|e| e.to_string())?;
+    Ok(Some(dest.to_path_buf()))
+}
+
+/// Rótulo de versão a partir da versão do Cargo: "1.0.0" → "V1.0", "1.2.3" → "V1.2.3".
+pub fn version_label(v: &str) -> String {
+    let v = v.trim().trim_start_matches(['v', 'V']);
+    let v = v.strip_suffix(".0").filter(|r| r.matches('.').count() == 1).unwrap_or(v);
+    format!("V{v}")
+}
+
+/// Versão deste FiLume, no formato das versões publicadas ("V1.0").
+pub fn app_version() -> String {
+    version_label(env!("CARGO_PKG_VERSION"))
 }
 
 /// Caminho seguro dentro da pasta (sem "..", sem caminho absoluto).
@@ -801,6 +897,14 @@ mod tests {
         assert!(safe_rel(Path::new("/etc/x")).is_none());
     }
 
+    #[test]
+    fn labels() {
+        assert_eq!(version_label("1.0.0"), "V1.0");
+        assert_eq!(version_label("1.1.0"), "V1.1");
+        assert_eq!(version_label("1.2.3"), "V1.2.3");
+        assert_eq!(version_label("V1.0"), "V1.0");
+    }
+
     /// Verifica arquivo a arquivo (SHA-256) contra a pasta montada.
     fn verify(root: &Path, stage: &Path, inst: &Installed) -> usize {
         let mut n = 0;
@@ -857,7 +961,9 @@ mod tests {
                 })
                 .unwrap();
                 eprintln!("instalado em {:.1}s: {:?} (retomou de {} MB)", t.elapsed().as_secs_f64(), r.installed, first.unwrap_or(0) / 1_000_000);
-                assert!(first.unwrap_or(0) >= 15_000_000, "retomou o download");
+                if matches!(source(), Source::Http(_)) {
+                    assert!(first.unwrap_or(0) >= 15_000_000, "retomou o download");
+                }
                 assert!(!r.cancelled && r.installed.len() == 6);
                 let inst = installed();
                 eprintln!("{} arquivos conferidos", verify(&root, &stage, &inst));

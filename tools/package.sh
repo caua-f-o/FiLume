@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
 # Monta o FiLume para Windows x64 (portátil, sem instalador) e gera a versão
-# em módulos para publicar no GitHub (tools/release.py, tools/publish_release.sh).
+# em módulos (tools/release.py).
 #
 # Uso: tools/package.sh <pasta-do-NAPS2-portatil-extraido>
-#   COMPLETO=1  também gera o pacote completo (tudo num .zip, para uso sem internet)
-#   ANTERIOR=<manifesto>  manifesto da versão anterior (padrão: o publicado no GitHub)
+#
+# Padrão: versão de DESENVOLVIMENTO. Os programas procuram atualizações e
+# módulos na pasta FiLume-modulos ao lado da pasta FiLume (não no GitHub), e a
+# versão do Cargo.toml não muda. Saída em dist/dev:
+#   FiLume-modulos/            manifesto + módulos (acumula os builds)
+#   FiLume-dev-win-x64.zip     FiLume/ (só a central) + FiLume-modulos/
+#
+# PUBLICAR=1: versão para o GitHub (tag V<versão>, ex.: V1.0). Saída em
+# dist/release (lista em publicar.txt; ver tools/publish_release.sh).
+#   ANTERIOR=<manifesto>  manifesto anterior (padrão: o publicado no GitHub)
+#   NOTAS="texto"         notas da versão (padrão: as do manifesto anterior, se for a mesma versão)
+#   COMPLETO=1            também gera o pacote completo (tudo num .zip, para uso sem internet)
 #
 # Estrutura montada em dist/FiLume (cada parte vira um módulo, ver tools/release.py):
 #   FiLume/
@@ -20,10 +30,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NAPS2_DIR="${1:?informe a pasta do NAPS2 portátil extraído}"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)
-OUT_ZIP="$ROOT/dist/FiLume-$VERSION-completo-win-x64.zip"
+LABEL=$(echo "$VERSION" | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/')   # 1.0.0 -> 1.0 (tag V1.0)
+OUT_ZIP="$ROOT/dist/FiLume-$LABEL-completo-win-x64.zip"
 TARGET=x86_64-pc-windows-gnu
 
+PUBLICAR="${PUBLICAR:-0}"
 cd "$ROOT"
+if [ "$PUBLICAR" = 1 ]; then
+  unset FILUME_UPDATE_SOURCE
+else
+  export FILUME_UPDATE_SOURCE=../FiLume-modulos
+fi
 cargo build --release --target "$TARGET" -p filume -p filume-pdf -p filume-motion
 
 STAGE="$ROOT/dist/FiLume"
@@ -73,9 +90,23 @@ cp tools/LEIA-ME.txt "$STAGE/LEIA-ME.txt"
 for f in "$STAGE/LEIA-ME.txt" "$STAGE"/licenses/*.txt "$STAGE"/licenses/*.md; do sed -i 's/\r\?$/\r/' "$f"; done
 
 # versão em módulos (pacote inicial pequeno + um .zip por app/motor + manifesto)
+if [ "$PUBLICAR" != 1 ]; then
+  DEV="$ROOT/dist/dev"
+  mkdir -p "$DEV/FiLume-modulos"
+  rm -f "$DEV"/FiLume-*-win-x64.zip
+  python3 "$ROOT/tools/release.py" --dev --stage "$STAGE" --version "$VERSION" --out "$DEV/FiLume-modulos" \
+    ${NOTAS:+--notes "$NOTAS"}
+  STARTER=$(ls "$DEV"/FiLume-*-win-x64.zip)
+  BUNDLE="$DEV/FiLume-dev-win-x64.zip"
+  cp "$STARTER" "$BUNDLE" && rm -f "$STARTER"
+  (cd "$DEV" && zip -qr -0 "$BUNDLE" FiLume-modulos)
+  echo "Desenvolvimento: $BUNDLE ($(du -h "$BUNDLE" | cut -f1))"
+  exit 0
+fi
 rm -rf "$ROOT/dist/release"
 python3 "$ROOT/tools/release.py" --stage "$STAGE" --version "$VERSION" --out "$ROOT/dist/release" \
   ${ANTERIOR:+--previous "$ANTERIOR"} ${NOTAS:+--notes "$NOTAS"}
+bash "$ROOT/tools/source_zip.sh"
 if [ "${COMPLETO:-0}" = 1 ]; then
   rm -f "$OUT_ZIP"
   (cd "$ROOT/dist" && zip -qr -9 "$OUT_ZIP" FiLume)

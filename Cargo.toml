@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/filume-core", "crates/filume-ui", "apps/filume", "apps/filume-pdf", "apps/filume-motion"]
 
 [workspace.package]
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
 authors = ["FiLume"]
 license = "GPL-3.0-only"

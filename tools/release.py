@@ -3,13 +3,18 @@
 de uma versão para publicar no GitHub (tools/publish_release.sh).
 
 Uso:
-  python3 tools/release.py --stage dist/FiLume --version 0.2.0 --out dist/release \
-      [--previous filume-manifest.json|URL] [--notes "texto"] [--base-url URL]
+  python3 tools/release.py --stage dist/FiLume --version 1.0.0 --out dist/release \
+      [--previous filume-manifest.json|URL] [--notes "texto"] [--base-url URL] [--dev]
+
+A versão do Cargo vira o rótulo: 1.0.0 -> V1.0 (tag e versão no manifesto),
+1.0 nos nomes dos arquivos.  Com --dev, --out é a pasta local de módulos de
+desenvolvimento (FiLume-modulos): ela acumula os builds, o manifesto aponta
+para os arquivos pelo nome e o manifesto anterior é o da própria pasta.
 
 Saída (em --out):
   filume-manifest.json          lista de módulos lida pelo FiLume
-  <id>-<versão>-b<build>.zip    um .zip por módulo NOVO ou ALTERADO
-  FiLume-<versão>-win-x64.zip   pacote inicial (só a central): o que o usuário baixa
+  <id>-<rótulo>-b<build>.zip    um .zip por módulo NOVO ou ALTERADO
+  FiLume-<rótulo>-win-x64.zip   pacote inicial (só a central): o que o usuário baixa
   publicar.txt                  os arquivos a enviar para a versão (tag)
 
 Os .zip são determinísticos (mesma data e ordem): um módulo que não mudou
@@ -90,18 +95,32 @@ def load_previous(src):
         return None
 
 
+def version_label(v):
+    """Versão do Cargo -> rótulo: "1.0.0" -> "1.0", "1.2.3" -> "1.2.3"."""
+    parts = v.lstrip("vV").split(".")
+    while len(parts) > 2 and parts[-1] == "0":
+        parts.pop()
+    return ".".join(parts)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", required=True)
     ap.add_argument("--version", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--previous", default=f"https://github.com/{REPO}/releases/latest/download/filume-manifest.json")
-    ap.add_argument("--notes", default="")
+    ap.add_argument("--previous", default=None)
+    ap.add_argument("--notes", default=None)
     ap.add_argument("--base-url", default=f"https://github.com/{REPO}/releases/download")
+    ap.add_argument("--dev", action="store_true",
+                    help="versão de desenvolvimento: pasta local que acumula os módulos (URLs = nomes dos arquivos)")
     a = ap.parse_args()
-    tag = "v" + a.version
+    label = version_label(a.version)
+    tag = "V" + label
     stage = os.path.abspath(a.stage)
     os.makedirs(a.out, exist_ok=True)
+    manifest_path = os.path.join(a.out, "filume-manifest.json")
+    if a.previous is None:
+        a.previous = manifest_path if a.dev else f"https://github.com/{REPO}/releases/latest/download/filume-manifest.json"
     files = []
     for d, _, fs in os.walk(stage):
         for f in fs:
@@ -110,8 +129,11 @@ def main():
     owner = assign(files)
     prev = load_previous(a.previous)
     prev_mods = {m["id"]: m for m in (prev or {}).get("modules", [])}
+    notes = a.notes
+    if notes is None:
+        notes = prev.get("notes", "") if prev and prev.get("version") == tag else ""
     publish = []
-    manifest = {"format": 1, "version": a.version, "published": datetime.date.today().isoformat(), "notes": a.notes, "modules": []}
+    manifest = {"format": 1, "version": tag, "published": datetime.date.today().isoformat(), "notes": notes, "modules": []}
     base_files = []
     for (mid, name, kind, desc, req, exe, obsolete, _rules) in MODULES:
         mf = sorted(f for f, o in owner.items() if o == mid)
@@ -124,7 +146,6 @@ def main():
         det_zip(tmp, stage, mf)
         h, size = sha256(tmp), os.path.getsize(tmp)
         inst = sum(os.path.getsize(os.path.join(stage, f)) for f in mf)
-        version = a.version if kind != "engine" else (prev_mods.get(mid, {}).get("version") or a.version)
         p = prev_mods.get(mid)
         if p and p.get("sha256") == h:
             os.remove(tmp)
@@ -132,11 +153,10 @@ def main():
             print(f"{mid:15s} sem mudanças (build {build})")
         else:
             build = (p["build"] + 1) if p else 1
-            if kind == "engine":
-                version = f"{a.version}"
-            asset = f"{mid}-{a.version}-b{build}.zip"
+            version = tag
+            asset = f"{mid}-{label}-b{build}.zip"
             os.replace(tmp, os.path.join(a.out, asset))
-            url = f"{a.base_url.rstrip('/')}/{tag}/{asset}"
+            url = asset if a.dev else f"{a.base_url.rstrip('/')}/{tag}/{asset}"
             publish.append(asset)
             print(f"{mid:15s} build {build}  {size/1e6:7.1f} MB  ({len(mf)} arquivos)")
         manifest["modules"].append({
@@ -146,23 +166,32 @@ def main():
         if mid == "filume":
             base_files = mf
             base_entry = manifest["modules"][-1]
-    with open(os.path.join(a.out, "filume-manifest.json"), "w", encoding="utf-8") as f:
+    with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=1)
     publish.append("filume-manifest.json")
+    if a.dev:
+        # a pasta local só guarda o que o manifesto usa
+        keep = {m["url"] for m in manifest["modules"]} | {"filume-manifest.json"}
+        for f in os.listdir(a.out):
+            if f.endswith(".zip") and f not in keep:
+                os.remove(os.path.join(a.out, f))
     # pacote inicial: pasta FiLume/ com a central e o registro do que está instalado
-    starter = f"FiLume-{a.version}-win-x64.zip"
+    starter = f"FiLume-{label}-win-x64.zip"
     state = {"modules": {"filume": {"version": base_entry["version"], "build": base_entry["build"], "files": base_files}}}
-    sp = os.path.join(a.out, starter)
+    sp = os.path.join(os.path.dirname(os.path.abspath(a.out)) if a.dev else a.out, starter)
     det_zip(sp, stage, base_files, prefix="FiLume/")
     with zipfile.ZipFile(sp, "a", zipfile.ZIP_DEFLATED) as z:
         zi = zipfile.ZipInfo("FiLume/modules.json", FIXED_DATE)
         zi.compress_type = zipfile.ZIP_DEFLATED
         zi.external_attr = 0o644 << 16
         z.writestr(zi, json.dumps(state, ensure_ascii=False, indent=1))
+    print(f"pacote inicial: {sp} ({os.path.getsize(sp)/1e6:.1f} MB)")
+    if a.dev:
+        print(f"desenvolvimento: módulos em {a.out}")
+        return
     publish.append(starter)
     with open(os.path.join(a.out, "publicar.txt"), "w") as f:
         f.write(tag + "\n" + "\n".join(publish) + "\n")
-    print(f"pacote inicial: {starter} ({os.path.getsize(sp)/1e6:.1f} MB)")
     print(f"a publicar em {tag}: {len(publish)} arquivos (lista em {a.out}/publicar.txt)")
 
 

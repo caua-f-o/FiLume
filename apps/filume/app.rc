@@ -13,11 +13,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "FiLume"
       VALUE "FileDescription", "FiLume"
-      VALUE "FileVersion", "0.2.0"
+      VALUE "FileVersion", "1.0.0"
       VALUE "InternalName", "FiLume"
       VALUE "OriginalFilename", "FiLume.exe"
       VALUE "ProductName", "FiLume"
-      VALUE "ProductVersion", "0.2.0"
+      VALUE "ProductVersion", "1.0.0"
       VALUE "LegalCopyright", "Copyright (C) 2026 FiLume"
     END
   END

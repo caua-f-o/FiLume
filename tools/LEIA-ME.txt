@@ -1,5 +1,5 @@
-FiLume 0.2.0 (Windows 10/11, 64 bits)
-=====================================
+FiLume V1.0 (Windows 10/11, 64 bits)
+======================================
 
 Versão portátil: não há instalador. Extraia a pasta FiLume inteira para onde
 quiser (Documentos, pen drive...) e execute FiLume.exe.

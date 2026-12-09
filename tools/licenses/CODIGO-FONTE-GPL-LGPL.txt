@@ -1,10 +1,10 @@
 Código-fonte dos componentes GPL/LGPL distribuídos com o FiLume
 ================================================================
 
-0) FiLume, FiPDF e FiMotion 0.2.0 — GNU GPL versão 3, somente (licenses/FiLume-LICENCA-GPL-3.0.txt)
+0) FiLume, FiPDF e FiMotion V1.0 — GNU GPL versão 3, somente (licenses/FiLume-LICENCA-GPL-3.0.txt)
    código-fonte completo correspondente: no repositório
-   https://github.com/caua-f-o/FiLume (marcação v0.2.0) e no arquivo
-   FiLume-0.2.0-codigo-fonte.zip publicado junto com esta versão em
+   https://github.com/caua-f-o/FiLume (marcação V1.0) e no arquivo
+   FiLume-1.0-codigo-fonte.zip publicado junto com esta versão em
    https://github.com/caua-f-o/FiLume/releases (núcleo C++, apps Rust e
    scripts de compilação, incluindo tools/package.sh e tools/release.py).
 

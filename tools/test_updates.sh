@@ -45,40 +45,53 @@ stage() { # stage <n>: cópia da pasta montada com FiMotion.exe no lugar de FiVi
   cp -a "$SRC" "$W/stage$1"; rm -f "$W/stage$1/modules.json"
   [ -f "$W/stage$1/FiVideo.exe" ] && mv "$W/stage$1/FiVideo.exe" "$W/stage$1/FiMotion.exe"; true
 }
-release() { # release <stage> <versão> <anterior>
-  python3 tools/release.py --stage "$W/$1" --version "$2" --out "$W/srv/v$2" --previous "$3" --base-url "$BASE" | grep -E 'build|inicial'
-  cp "$W/srv/v$2/filume-manifest.json" "$W/srv/"
+release() { # release <stage> <versão (rótulo)> <anterior>
+  python3 tools/release.py --stage "$W/$1" --version "$2" --out "$W/srv/V$2" --previous "$3" --base-url "$BASE" | grep -E 'build|inicial'
+  cp "$W/srv/V$2/filume-manifest.json" "$W/srv/"
 }
 e2e() { # e2e <fase> <stage> <pasta instalada> [env extra...]
   local f=$1 s=$2 d=$3; shift 3
-  env "$@" FILUME_E2E=$f FILUME_E2E_STAGE="$W/$s" FILUME_INSTALL_DIR="$d" FILUME_UPDATE_BASE="$BASE" \
+  env FILUME_UPDATE_BASE="$BASE" FILUME_E2E=$f FILUME_E2E_STAGE="$W/$s" FILUME_INSTALL_DIR="$d" "$@" \
     cargo test -q -p filume-core --lib modules::tests::e2e -- --nocapture 2>&1 | grep -vE '^$|^running|filtered out'
 }
 
-echo "== 0.2.0: pacote inicial + instalar tudo (cancelando no meio)"
-stage 1; release stage1 0.2.0 none
-mkdir "$W/inst"; (cd "$W/inst" && unzip -q "$W/srv/v0.2.0/FiLume-0.2.0-win-x64.zip")
+echo "== 1.0: pacote inicial + instalar tudo (cancelando no meio)"
+stage 1; release stage1 1.0 none
+mkdir "$W/inst"; (cd "$W/inst" && unzip -q "$W/srv/V1.0/FiLume-1.0-win-x64.zip")
 e2e 1 stage1 "$W/inst/FiLume"
 
-echo "== 0.2.1: FiMotion mudou e um arquivo do motor de PDF saiu"
-stage 2; printf v021 >>"$W/stage2/FiMotion.exe"
+echo "== 1.0.1: FiMotion mudou e um arquivo do motor de PDF saiu"
+stage 2; printf v101 >>"$W/stage2/FiMotion.exe"
 GONE=$(cd "$W/stage2" && find engines/naps2 -name '*.txt' | sort | head -1); rm "$W/stage2/$GONE"
-release stage2 0.2.1 "$W/srv/filume-manifest.json"
+release stage2 1.0.1 "$W/srv/filume-manifest.json"
 e2e 2 stage2 "$W/inst/FiLume" FILUME_E2E_EXPECT=fimotion,engine-naps2 FILUME_E2E_GONE="$GONE"
 
-echo "== 0.2.2: download corrompido"
-stage 3; printf v022 >>"$W/stage3/FiMotion.exe"; rm "$W/stage3/$GONE"
-release stage3 0.2.2 "$W/srv/filume-manifest.json"
-python3 - "$W/srv/v0.2.2" <<'EOF'
+echo "== 1.0.2: download corrompido"
+stage 3; printf v102 >>"$W/stage3/FiMotion.exe"; rm "$W/stage3/$GONE"
+release stage3 1.0.2 "$W/srv/filume-manifest.json"
+python3 - "$W/srv/V1.0.2" <<'EOF'
 import sys, glob
 p = glob.glob(sys.argv[1] + '/fimotion-*.zip')[0]; b = bytearray(open(p, 'rb').read()); b[len(b) // 2] ^= 0xFF; open(p, 'wb').write(b)
 EOF
 e2e 3 stage2 "$W/inst/FiLume"
 
-echo "== pacote completo antigo (sem modules.json, com FiVideo.exe) → 0.2.2"
-release stage3 0.2.2 "$W/srv/v0.2.1/filume-manifest.json" >/dev/null   # zips determinísticos: refaz o original
+echo "== pacote completo antigo (sem modules.json, com FiVideo.exe) → 1.0.2"
+release stage3 1.0.2 "$W/srv/V1.0.1/filume-manifest.json" >/dev/null   # zips determinísticos: refaz o original
 cp -a "$SRC" "$W/legacy"; rm -f "$W/legacy/modules.json"
 [ -f "$W/legacy/FiMotion.exe" ] && mv "$W/legacy/FiMotion.exe" "$W/legacy/FiVideo.exe"
 e2e 2 stage3 "$W/legacy" FILUME_E2E_EXPECT=filume,engine-naps2,engine-heif,fipdf,engine-mpv,fimotion,engine-whisper FILUME_E2E_GONE="FiVideo.exe,$GONE"
 diff <(cd "$W/stage3" && find . -type f | sort) <(cd "$W/legacy" && find . -type f ! -name modules.json | sort)
+echo "== desenvolvimento: módulos numa pasta local (FiLume-modulos ao lado de FiLume)"
+mkdir -p "$W/dev/FiLume-modulos"
+python3 tools/release.py --dev --stage "$W/stage1" --version 1.0.0 --out "$W/dev/FiLume-modulos" | grep -E 'build|inicial'
+python3 tools/release.py --dev --stage "$W/stage2" --version 1.0.0 --out "$W/dev/FiLume-modulos" | grep -E 'build'
+[ "$(ls "$W/dev/FiLume-modulos" | grep -c '\.zip$')" = 7 ]   # os builds antigos saem da pasta
+python3 - "$W/dev/FiLume-modulos/filume-manifest.json" <<'EOF'
+import json, sys
+m = json.load(open(sys.argv[1])); b = {x["id"]: x["build"] for x in m["modules"]}
+assert m["version"] == "V1.0" and b["fimotion"] == 2 and b["engine-naps2"] == 2 and b["fipdf"] == 1, b
+assert all("/" not in x["url"] for x in m["modules"]), "URLs locais são só nomes de arquivo"
+EOF
+(cd "$W/dev" && unzip -q FiLume-1.0-win-x64.zip)
+e2e 1 stage2 "$W/dev/FiLume" FILUME_UPDATE_BASE=../FiLume-modulos
 echo "OK: todos os cenários passaram"

@@ -1936,7 +1936,7 @@ impl PdfApp {
                         }
                         ui.vertical(|ui| {
                             ui.label(RichText::new("FiPDF").font(font(26.0)));
-                            ui.label(widgets::muted(ui, &format!("Versão {} · protótipo", core::version())));
+                            ui.label(widgets::muted(ui, &format!("FiPDF {}", core::modules::app_version())));
                             ui.label(widgets::muted(ui, "Parte do ecossistema FiLume (file + lume)"));
                         });
                     });

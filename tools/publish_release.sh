@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publica no GitHub a versão montada por tools/package.sh (dist/release):
-# cria a versão v<versão> como rascunho, envia os arquivos listados em
+# cria a versão V<versão> (ex.: V1.0) como rascunho, envia os arquivos listados em
 # publicar.txt (+ código-fonte), confere cada um baixando de volta e só então
 # publica como "mais recente" — é dela que o FiLume lê filume-manifest.json.
 #
@@ -15,7 +15,7 @@ REL="$ROOT/dist/release"
 LIST="$REL/publicar.txt"
 [ -f "$LIST" ] || { echo "rode tools/package.sh antes"; exit 1; }
 TAG=$(head -1 "$LIST")
-VERSION=${TAG#v}
+VERSION=${TAG#V}
 NOTES=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['notes'])" "$REL/filume-manifest.json")
 [ -f "$REL/FiLume-$VERSION-codigo-fonte.zip" ] || bash "$ROOT/tools/source_zip.sh"
 mapfile -t FILES < <(tail -n +2 "$LIST" | sed '/^$/d')
@@ -29,7 +29,7 @@ BODY="$NOTES
 Baixe **FiLume-$VERSION-win-x64.zip**, extraia e abra o FiLume.exe. Os apps (FiPDF, FiMotion) e os motores são instalados pela própria central (Apps › Componentes).
 
 Código-fonte (GPL-3.0): FiLume-$VERSION-codigo-fonte.zip"
-ID=$(gh api "repos/$REPO/releases" -f tag_name="$TAG" -f name="FiLume $VERSION" -f body="$BODY" -F draft=true --jq .id)
+ID=$(gh api "repos/$REPO/releases" -f tag_name="$TAG" -f name="FiLume $TAG" -f body="$BODY" -F draft=true --jq .id)
 echo "rascunho $TAG criado (id $ID)"
 
 for f in "${FILES[@]}"; do

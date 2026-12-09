@@ -155,7 +155,7 @@ impl Hub {
         let mods = self.catalog.updates();
         let v = self.catalog.manifest.as_ref().map(|m| m.version.clone()).unwrap_or_default();
         let notes = self.catalog.manifest.as_ref().map(|m| m.notes.clone()).unwrap_or_default();
-        self.installer.request(format!("Atualizar para a versão {v}"), notes, mods);
+        self.installer.request(format!("Atualizar para o FiLume {}", modules::version_label(&v)), notes, mods);
     }
 
     fn uninstall(&mut self, id: &str) {
@@ -246,7 +246,7 @@ impl Hub {
                         } else {
                             let v = self.catalog.manifest.as_ref().map(|m| m.version.clone()).unwrap_or_default();
                             let size: u64 = ups.iter().map(|m| m.size).sum();
-                            ui.label(RichText::new(format!("Versão {v} disponível")).strong());
+                            ui.label(RichText::new(format!("FiLume {} disponível", modules::version_label(&v))).strong());
                             let names: Vec<&str> = ups.iter().map(|m| m.name.as_str()).collect();
                             ui.label(widgets::muted(ui, &format!("{} · {}", names.join(", "), modules::human_size(size))));
                         }
@@ -340,7 +340,7 @@ impl Hub {
                             });
                             let mut meta = Vec::new();
                             if let Some(i) = &inst {
-                                meta.push(format!("versão {}", i.version));
+                                meta.push(modules::version_label(&i.version));
                             }
                             if let Some(m) = &publ {
                                 if inst.as_ref().map_or(true, |i| m.build > i.build) {
@@ -760,10 +760,10 @@ impl Hub {
         let engines = &self.engines;
         let mut check_now = false;
         let status = self.catalog.status_text();
-        let installed_version = self.catalog.installed.get("filume").map(|m| m.version.clone()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+        let installed_version = self.catalog.installed.get("filume").map(|m| m.version.clone()).unwrap_or_else(modules::app_version);
         filume_ui::options::show(ctx, &mut open, "FiLume (central)", |ui| {
             ui.label(RichText::new("Atualizações").font(font(15.0)));
-            ui.label(widgets::muted(ui, &format!("FiLume {installed_version}. {status}")));
+            ui.label(widgets::muted(ui, &format!("FiLume {}. {status}", modules::version_label(&installed_version))));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let mut auto = modules_ui::auto_enabled();
@@ -813,7 +813,7 @@ impl Hub {
                 Some(path) => ok(ui, true, "NAPS2", path.display().to_string()),
                 None => ok(ui, false, "NAPS2", "não encontrado — digitalização USB e OCR indisponíveis".into()),
             }
-            ok(ui, true, "Núcleo C++", format!("versão {}", core::version()));
+            ok(ui, true, "Núcleo C++", modules::version_label(&core::version()));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let data = core::data_dir();

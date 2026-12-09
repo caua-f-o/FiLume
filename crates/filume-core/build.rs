@@ -18,6 +18,7 @@ fn main() {
     build
         .cpp(true)
         .std("c++17")
+        .define("FL_VERSION", format!("\"{}\"", std::env::var("CARGO_PKG_VERSION").unwrap()).as_str())
         .include(root.join("include"))
         .include(root.join("third_party/stb"))
         .include(root.join("third_party/pdfium"))
