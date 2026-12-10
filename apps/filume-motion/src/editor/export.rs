@@ -4,7 +4,7 @@
 use super::{fmt_len, Editor};
 use egui::{Align, Color32, Layout, RichText};
 use filume_core::vedit::project::{fps_fraction, Project};
-use filume_core::vedit::render::{export, out_size, ExportOptions};
+use filume_core::vedit::render::{estimate, export, out_size, ExportOptions};
 use filume_core::{self as core};
 use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{icons, panel, theme, theme::font, theme::font_semibold};
@@ -14,7 +14,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Instant;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Format {
     Mp4,
     Mp4Hevc,
@@ -32,7 +32,7 @@ impl Format {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Quality {
     Small,
     Balanced,
@@ -52,8 +52,23 @@ enum Outcome {
     Failed(String),
 }
 
+/// Opções que mudam o tamanho do arquivo.
+type EstKey = (u32, u32, Format, Quality);
+
+/// Cálculo do tamanho estimado em andamento.
+struct EstJob {
+    key: EstKey,
+    rx: Receiver<Result<Option<u64>, String>>,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
+}
+
 pub struct Export {
     dialog: bool,
+    est: Option<EstJob>,
+    est_done: Option<(EstKey, Result<u64, String>)>,
+    /// Última mudança de opções (espera um pouco antes de calcular).
+    est_changed: Option<(EstKey, Instant)>,
     res: u32,
     fps: u32,
     format: Format,
@@ -65,7 +80,7 @@ pub struct Export {
 impl Default for Export {
     fn default() -> Self {
         let res = core::settings::get("motion.editor.export.res").and_then(|s| s.parse().ok()).unwrap_or(1080);
-        Export { dialog: false, res, fps: 0, format: Format::Mp4, quality: Quality::Balanced, job: None, outcome: None }
+        Export { dialog: false, est: None, est_done: None, est_changed: None, res, fps: 0, format: Format::Mp4, quality: Quality::Balanced, job: None, outcome: None }
     }
 }
 
@@ -86,6 +101,34 @@ impl Export {
         }
         self.dialog = true;
         self.outcome = None;
+        // o projeto pode ter mudado desde a última estimativa
+        self.est_done = None;
+        self.est_changed = None;
+        self.stop_estimate();
+    }
+
+    fn stop_estimate(&mut self) {
+        if let Some(j) = self.est.take() {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn key(&self) -> EstKey {
+        (self.res, self.fps, self.format, self.quality)
+    }
+
+    /// Opções de exportação para as escolhas atuais.
+    fn options(&self, path: PathBuf) -> ExportOptions {
+        ExportOptions {
+            path,
+            short_side: self.res,
+            fps: if self.fps == 0 { None } else { Some(fps_fraction(self.fps as f64)) },
+            hevc: self.format == Format::Mp4Hevc,
+            crf: self.crf(),
+            speed: if self.quality == Quality::High { 2 } else { 1 },
+            audio_kbps: if self.quality == Quality::Small { 128 } else { 192 },
+            audio_only: self.format == Format::M4a,
+        }
     }
 
     pub fn cancel(&mut self) {
@@ -139,7 +182,89 @@ impl Editor {
         }
     }
 
+    /// Mantém a estimativa de tamanho em dia com as opções do diálogo.
+    fn drive_estimate(&mut self, ctx: &egui::Context) {
+        let e = &mut self.export;
+        let key = e.key();
+        if let Some(j) = &e.est {
+            if let Ok(r) = j.rx.try_recv() {
+                let j = e.est.take().unwrap();
+                match r {
+                    Ok(Some(b)) => e.est_done = Some((j.key, Ok(b))),
+                    Ok(None) => {}
+                    Err(err) => e.est_done = Some((j.key, Err(err))),
+                }
+            } else if j.key != key {
+                e.stop_estimate();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            }
+        }
+        if e.est.is_some() || e.est_done.as_ref().is_some_and(|(k, _)| *k == key) || self.project.is_empty() {
+            return;
+        }
+        // espera as escolhas pararem de mudar
+        match e.est_changed {
+            Some((k, at)) if k == key => {
+                if at.elapsed().as_millis() < 450 {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                    return;
+                }
+            }
+            _ => {
+                e.est_changed = Some((key, Instant::now()));
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                return;
+            }
+        }
+        let opts = e.options(PathBuf::from(format!("estimativa.{}", e.format.ext())));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU32::new(0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let project = self.project.clone();
+        let (c2, p2) = (cancel.clone(), progress.clone());
+        std::thread::spawn(move || {
+            let r = estimate(&project, &opts, |f| {
+                p2.store((f.clamp(0.0, 1.0) * 1e6) as u32, Ordering::Relaxed);
+                !c2.load(Ordering::Relaxed)
+            });
+            let _ = tx.send(r);
+        });
+        e.est = Some(EstJob { key, rx, cancel, progress });
+    }
+
+    fn estimate_line(&self, ui: &mut egui::Ui, p: &theme::Palette) {
+        let e = &self.export;
+        let key = e.key();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(icons::FILE).font(font(16.0)).color(p.primary));
+            match (&e.est, &e.est_done) {
+                (_, Some((k, Ok(b)))) if *k == key => {
+                    ui.label(RichText::new(format!("Tamanho estimado: cerca de {}", fmt_size(*b))).font(font_semibold(13.5)).color(p.text));
+                }
+                (_, Some((k, Err(err)))) if *k == key => {
+                    ui.label(RichText::new(format!("Não deu para estimar o tamanho ({err})")).font(font(12.5)).color(p.text_muted));
+                }
+                (Some(j), _) if j.key == key => {
+                    ui.add(egui::Spinner::new().size(14.0));
+                    let f = j.progress.load(Ordering::Relaxed) as f32 / 1e6;
+                    ui.label(RichText::new(format!("Calculando o tamanho… {:.0}%", f * 100.0)).font(font(12.5)).color(p.text_muted));
+                }
+                _ => {
+                    ui.add(egui::Spinner::new().size(14.0));
+                    ui.label(RichText::new("Calculando o tamanho…").font(font(12.5)).color(p.text_muted));
+                }
+            }
+        });
+        ui.label(
+            RichText::new("Estimado codificando alguns trechos com estas opções; o arquivo final pode variar um pouco. Se ficar grande, use Comprimir depois.")
+                .font(font(11.5))
+                .color(p.text_muted),
+        );
+    }
+
     fn export_dialog(&mut self, ctx: &egui::Context, p: &theme::Palette) {
+        self.drive_estimate(ctx);
         let mut start = false;
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::new("ed-export")).frame(widgets::dialog_frame(p)).backdrop_color(Color32::from_black_alpha(130)).show(ctx, |ui| {
@@ -197,6 +322,8 @@ impl Editor {
                 ui.add_space(10.0);
                 let d = self.project.duration();
                 ui.label(RichText::new(format!("{} {}  ·  {}", icons::CLOCK, fmt_len(d), self.project.name)).font(font(12.5)).color(p.text_muted));
+                ui.add_space(6.0);
+                self.estimate_line(ui, p);
             });
             widgets::dialog_actions(ui, |ui| {
                 if widgets::button(ui, BtnKind::Filled, Some(icons::FILE_EXPORT), "Exportar…").clicked() {
@@ -212,6 +339,7 @@ impl Editor {
         }
         if close {
             self.export.dialog = false;
+            self.export.stop_estimate();
         }
         if start {
             self.start_export();
@@ -241,16 +369,8 @@ impl Editor {
             let _ = core::settings::set("motion.editor.export.dir", &d.to_string_lossy());
         }
         let _ = core::settings::set("motion.editor.export.res", &e.res.to_string());
-        let opts = ExportOptions {
-            path: path.clone(),
-            short_side: e.res,
-            fps: if e.fps == 0 { None } else { Some(fps_fraction(e.fps as f64)) },
-            hevc: e.format == Format::Mp4Hevc,
-            crf: e.crf(),
-            speed: if e.quality == Quality::High { 2 } else { 1 },
-            audio_kbps: if e.quality == Quality::Small { 128 } else { 192 },
-            audio_only: e.format == Format::M4a,
-        };
+        let opts = e.options(path.clone());
+        self.export.stop_estimate();
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0));
         let (tx, rx) = std::sync::mpsc::channel();

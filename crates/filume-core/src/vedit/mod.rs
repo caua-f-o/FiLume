@@ -2,6 +2,7 @@
 //! áudio, prévia e exportação, sobre o motor FFmpeg do núcleo C++.
 
 pub mod compose;
+pub mod fx;
 pub mod media;
 pub mod mix;
 pub mod playback;

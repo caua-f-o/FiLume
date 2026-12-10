@@ -3,9 +3,11 @@
 //! então os dois mostram exatamente a mesma imagem.
 
 use super::media::{Frame, Reader};
-use super::project::{Asset, AssetKind, Background, Fit, Item, ItemKind, Project};
+use super::fx::{self, Extra, Lut3};
+use super::project::{AnimKind, Asset, AssetKind, Background, Blend, EffectKind, Fit, Item, ItemKind, Project, Shape, ShapeKind, TransKind};
 use super::text;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Leitores e imagens em uso (um leitor por item, para trechos do mesmo
@@ -16,6 +18,7 @@ pub struct Sources {
     images: HashMap<u64, Arc<Frame>>,
     scaled: HashMap<(u64, u32, u32), Arc<Frame>>,
     texts: HashMap<String, (Arc<Frame>, u64)>,
+    luts: HashMap<PathBuf, Option<Arc<Lut3>>>,
     tick: u64,
     /// Escala bicúbica (exportação).
     pub hq: bool,
@@ -29,6 +32,7 @@ impl Sources {
             images: HashMap::new(),
             scaled: HashMap::new(),
             texts: HashMap::new(),
+            luts: HashMap::new(),
             tick: 0,
             hq,
         }
@@ -95,16 +99,45 @@ impl Sources {
         Some(f)
     }
 
-    fn text(&mut self, s: &str, style: &super::project::TextStyle, px: f32) -> Arc<Frame> {
-        let k = text::key(s, style, px);
+    fn text(&mut self, s: &str, style: &super::project::TextStyle, px: f32, visible: usize) -> Arc<Frame> {
+        let vis = visible.min(text::letters(s));
+        let k = format!("{}\u{2}{vis}", text::key(s, style, px));
         let tick = self.tick;
         if let Some((f, last)) = self.texts.get_mut(&k) {
             *last = tick;
             return f.clone();
         }
-        let f = Arc::new(text::render(s, style, px));
+        let f = Arc::new(text::render_partial(s, style, px, vis));
         self.texts.insert(k, (f.clone(), tick));
         f
+    }
+
+    fn shape(&mut self, sh: &Shape, w: f32, h: f32, border: f32) -> Arc<Frame> {
+        let k = format!("\u{3}{:?}{}x{}b{}", sh, w.round(), h.round(), (border * 4.0).round());
+        let tick = self.tick;
+        if let Some((f, last)) = self.texts.get_mut(&k) {
+            *last = tick;
+            return f.clone();
+        }
+        let f = Arc::new(shape_image(sh, w, h, border));
+        self.texts.insert(k, (f.clone(), tick));
+        f
+    }
+
+    /// LUT carregada (uma vez por arquivo).
+    fn lut(&mut self, path: &std::path::Path) -> Option<Arc<Lut3>> {
+        if let Some(l) = self.luts.get(path) {
+            return l.clone();
+        }
+        let l = match Lut3::load(path) {
+            Ok(l) => Some(Arc::new(l)),
+            Err(e) => {
+                self.failed.insert(u64::MAX, format!("{}: {e}", path.display()));
+                None
+            }
+        };
+        self.luts.insert(path.to_path_buf(), l.clone());
+        l
     }
 
     /// Libera o que não foi usado nos últimos quadros.
@@ -120,6 +153,7 @@ impl Sources {
     /// Esquece um arquivo (reapontado ou removido).
     pub fn forget(&mut self, asset: u64) {
         self.failed.remove(&asset);
+        self.luts.clear();
         self.images.remove(&asset);
         self.scaled.retain(|k, _| k.0 != asset);
         self.readers.clear();
@@ -236,6 +270,63 @@ pub fn geometry(p: &Project, it: &Item, w: f32, h: f32, text_size: Option<(f32, 
     Some(Geo { cx, cy, hw: cw * k / 2.0, hh: ch * k / 2.0, rot: tf.rotation, u0, v0, u1, v1, flip_h: tf.flip_h, flip_v: tf.flip_v })
 }
 
+/// Tamanho em pixels de uma forma numa tela de `w` × `h`.
+pub fn shape_size(sh: &Shape, w: f32, h: f32, scale: f32) -> (f32, f32, f32) {
+    let k = scale.max(0.01);
+    ((sh.w * w * k).max(2.0), (sh.h * h * k).max(2.0), (sh.border * w.min(h) * k).max(1.0))
+}
+
+/// Desenha a forma (com borda suave) numa imagem `w` × `h`.
+pub fn shape_image(sh: &Shape, w: f32, h: f32, border: f32) -> Frame {
+    let (wi, hi) = (w.ceil().clamp(2.0, 8192.0) as u32, h.ceil().clamp(2.0, 8192.0) as u32);
+    let mut f = Frame::new(wi, hi);
+    let (hw, hh) = (w / 2.0, h / 2.0);
+    let rad = match sh.kind {
+        ShapeKind::Rounded | ShapeKind::RoundedFrame => 0.18 * w.min(h),
+        _ => 0.0,
+    };
+    // distância com sinal até a borda (negativa dentro)
+    let sdf = |x: f32, y: f32| -> f32 {
+        match sh.kind {
+            ShapeKind::Ellipse | ShapeKind::Ring => {
+                // aproximação de elipse: escala para círculo
+                let (nx, ny) = (x / hw, y / hh);
+                ((nx * nx + ny * ny).sqrt() - 1.0) * hw.min(hh)
+            }
+            _ => {
+                let qx = x.abs() - (hw - rad);
+                let qy = y.abs() - (hh - rad);
+                let out = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+                out + qx.max(qy).min(0.0) - rad
+            }
+        }
+    };
+    let ring = sh.kind.outlined();
+    let [r, g, b, a] = sh.color;
+    for y in 0..hi {
+        for x in 0..wi {
+            let (px, py) = (x as f32 + 0.5 - hw, y as f32 + 0.5 - hh);
+            let d = sdf(px, py);
+            let mut cov = (0.5 - d).clamp(0.0, 1.0);
+            if ring {
+                cov *= (d + border + 0.5).clamp(0.0, 1.0);
+            }
+            if cov > 0.0 {
+                let i = ((y * wi + x) * 4) as usize;
+                f.px[i..i + 4].copy_from_slice(&[r, g, b, (cov * a as f32).round() as u8]);
+            }
+        }
+    }
+    f
+}
+
+/// Geometria de uma forma.
+pub fn shape_geometry(p: &Project, it: &Item, w: f32, h: f32) -> Option<Geo> {
+    let ItemKind::Shape { shape, .. } = &it.kind else { return None };
+    let (sw, sh, _) = shape_size(shape, w, h, it.tf.scale);
+    geometry(p, it, w, h, Some((sw, sh)))
+}
+
 /// Geometria de um texto (o tamanho depende da fonte).
 pub fn text_geometry(p: &Project, it: &Item, w: f32, h: f32) -> Option<Geo> {
     let ItemKind::Text { text, style, .. } = &it.kind else { return None };
@@ -246,6 +337,27 @@ pub fn text_geometry(p: &Project, it: &Item, w: f32, h: f32) -> Option<Geo> {
 
 /// Desenha `img` na saída (opaca), com alfa `opacity`.
 pub fn draw(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32) {
+    draw_ex(dst, img, g, opacity, Blend::Normal, None)
+}
+
+#[inline]
+fn blend_px(mode: Blend, d: f32, s: f32) -> f32 {
+    match mode {
+        Blend::Normal => s,
+        Blend::Screen => 255.0 - (255.0 - d) * (255.0 - s) / 255.0,
+        Blend::Multiply => d * s / 255.0,
+        Blend::Overlay => {
+            if d < 128.0 {
+                2.0 * d * s / 255.0
+            } else {
+                255.0 - 2.0 * (255.0 - d) * (255.0 - s) / 255.0
+            }
+        }
+    }
+}
+
+/// Como `draw`, com modo de mesclagem e recorte (x0, y0, x1, y1) na saída.
+pub fn draw_ex(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32, mode: Blend, clip: Option<[f32; 4]>) {
     if img.w == 0 || img.h == 0 || opacity <= 0.0 || g.hw <= 0.0 || g.hh <= 0.0 {
         return;
     }
@@ -254,6 +366,15 @@ pub fn draw(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32) {
     let maxx = corners.iter().map(|c| c.0).fold(f32::MIN, f32::max).ceil().min(dst.w as f32) as i64;
     let miny = corners.iter().map(|c| c.1).fold(f32::MAX, f32::min).floor().max(0.0) as i64;
     let maxy = corners.iter().map(|c| c.1).fold(f32::MIN, f32::max).ceil().min(dst.h as f32) as i64;
+    let (minx, maxx, miny, maxy) = match clip {
+        Some([x0, y0, x1, y1]) => (
+            minx.max(x0.round() as i64),
+            maxx.min(x1.round() as i64),
+            miny.max(y0.round() as i64),
+            maxy.min(y1.round() as i64),
+        ),
+        None => (minx, maxx, miny, maxy),
+    };
     if minx >= maxx || miny >= maxy {
         return;
     }
@@ -299,7 +420,9 @@ pub fn draw(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32) {
                 }
                 let o = &mut row[px as usize * 4..px as usize * 4 + 4];
                 for k in 0..3 {
-                    o[k] = (o[k] as f32 * (1.0 - a) + sp[k] * a).round().clamp(0.0, 255.0) as u8;
+                    let d = o[k] as f32;
+                    let c = blend_px(mode, d, sp[k]);
+                    o[k] = (d * (1.0 - a) + c * a).round().clamp(0.0, 255.0) as u8;
                 }
                 o[3] = 255;
             }
@@ -378,33 +501,281 @@ fn blur(f: &mut Frame, r: usize) {
     }
 }
 
-/// Itens visuais ativos em `t`, de baixo para cima.
-pub fn visible_at(p: &Project, t: i64) -> Vec<&Item> {
+/// Papel de um item numa transição: (tipo, progresso 0..1).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Roles {
+    /// Este item está saindo (o próximo entra com transição).
+    pub out: Option<(TransKind, f32)>,
+    /// Este item está entrando (transição a partir do anterior).
+    pub enter: Option<(TransKind, f32)>,
+}
+
+/// Itens visuais ativos em `t`, de baixo para cima, com o papel nas transições
+/// (durante a transição o item anterior continua e o seguinte começa antes).
+pub fn layers_at(p: &Project, t: i64) -> Vec<(&Item, Roles)> {
     let mut v = Vec::new();
     for tr in p.tracks.iter().rev() {
         if tr.hidden {
             continue;
         }
-        for it in &tr.items {
-            if it.is_visual() && it.start <= t && t < it.end() {
-                v.push(it);
+        for (i, it) in tr.items.iter().enumerate() {
+            if !it.is_visual() {
+                continue;
+            }
+            let mut roles = Roles::default();
+            let mut a = it.start;
+            let mut b = it.end();
+            // transição de entrada (com o anterior colado)
+            if let (Some(trn), Some(prev)) = (it.transition, i.checked_sub(1).and_then(|j| tr.items.get(j))) {
+                if (it.start - prev.end()).abs() <= super::project::ADJACENT && prev.is_visual() {
+                    let d = trn.duration.min(it.duration()).min(prev.duration()).max(super::project::MIN_LEN);
+                    let w0 = it.start - d / 2;
+                    a = w0;
+                    if t >= w0 && t < w0 + d {
+                        roles.enter = Some((trn.kind, ((t - w0) as f32 / d as f32).clamp(0.0, 1.0)));
+                    }
+                }
+            }
+            // transição de saída (o próximo colado tem transição)
+            if let Some(next) = tr.items.get(i + 1) {
+                if let Some(trn) = next.transition {
+                    if (next.start - it.end()).abs() <= super::project::ADJACENT && next.is_visual() {
+                        let d = trn.duration.min(it.duration()).min(next.duration()).max(super::project::MIN_LEN);
+                        let w0 = next.start - d / 2;
+                        b = w0 + d;
+                        if t >= w0 && t < w0 + d {
+                            roles.out = Some((trn.kind, ((t - w0) as f32 / d as f32).clamp(0.0, 1.0)));
+                        }
+                    }
+                }
+            }
+            if a <= t && t < b {
+                v.push((it, roles));
             }
         }
     }
     v
 }
 
+/// Itens visuais ativos em `t`, de baixo para cima.
+pub fn visible_at(p: &Project, t: i64) -> Vec<&Item> {
+    layers_at(p, t).into_iter().map(|(i, _)| i).collect()
+}
+
+/// Modificações de uma camada num instante (animações e transições).
+#[derive(Clone, Copy, Debug)]
+pub struct Mods {
+    pub op: f32,
+    /// Deslocamento (pixels da saída).
+    pub dx: f32,
+    pub dy: f32,
+    pub scale: f32,
+    pub clip: Option<[f32; 4]>,
+    pub dark: f32,
+    pub light: f32,
+    /// Desfoque, em pixels da saída.
+    pub blur: f32,
+    /// Letras visíveis (máquina de escrever).
+    pub letters: usize,
+    pub skip: bool,
+}
+
+impl Default for Mods {
+    fn default() -> Self {
+        Mods { op: 1.0, dx: 0.0, dy: 0.0, scale: 1.0, clip: None, dark: 0.0, light: 0.0, blur: 0.0, letters: usize::MAX, skip: false }
+    }
+}
+
+fn ease_out(x: f32) -> f32 {
+    1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3)
+}
+
+fn ease_back(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0) - 1.0;
+    1.0 + 2.70158 * x * x * x + 1.70158 * x * x
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Animação de entrada (`k` de 0 a 1) ou de saída (`k` de 1 a 0, `out`).
+fn anim(m: &mut Mods, kind: AnimKind, k: f32, out: bool, it: &Item, w: f32, h: f32) {
+    let e = ease_out(k);
+    let dir = if out { -1.0 } else { 1.0 };
+    match kind {
+        AnimKind::Fade => m.op *= k,
+        AnimKind::Rise => {
+            m.op *= e;
+            m.dy += (1.0 - e) * 0.08 * h * dir;
+        }
+        AnimKind::SlideLeft => {
+            m.op *= e.min(1.0);
+            m.dx += (1.0 - e) * 0.25 * w * dir;
+        }
+        AnimKind::SlideRight => {
+            m.op *= e.min(1.0);
+            m.dx -= (1.0 - e) * 0.25 * w * dir;
+        }
+        AnimKind::Zoom => {
+            m.op *= e;
+            m.scale *= 0.4 + 0.6 * e;
+        }
+        AnimKind::Pop => {
+            m.op *= (k * 3.0).min(1.0);
+            m.scale *= ease_back(k).max(0.01);
+        }
+        AnimKind::Typewriter => match &it.kind {
+            ItemKind::Text { text, .. } => {
+                let n = text::letters(text);
+                m.letters = m.letters.min((n as f32 * k).round() as usize);
+            }
+            _ => m.op *= k,
+        },
+    }
+}
+
+/// Modificações do item `it` em `t` (animações e transições).
+pub fn mods_at(it: &Item, roles: Roles, t: i64, w: f32, h: f32) -> Mods {
+    let mut m = Mods::default();
+    let (start, end) = (it.start, it.end());
+    if let Some(a) = it.anim_in {
+        if a.duration > 0 && t < start + a.duration {
+            anim(&mut m, a.kind, (t - start) as f32 / a.duration as f32, false, it, w, h);
+        }
+    }
+    if let Some(a) = it.anim_out {
+        if a.duration > 0 && t > end - a.duration {
+            anim(&mut m, a.kind, (end - t) as f32 / a.duration as f32, true, it, w, h);
+        }
+    }
+    if let Some((kind, p)) = roles.out {
+        match kind {
+            TransKind::Dissolve | TransKind::WipeLeft | TransKind::WipeRight => {}
+            TransKind::Black | TransKind::White => {
+                if p >= 0.5 {
+                    m.skip = true;
+                }
+                let k = (2.0 * p).min(1.0);
+                if kind == TransKind::Black {
+                    m.dark = m.dark.max(k);
+                } else {
+                    m.light = m.light.max(k);
+                }
+            }
+            TransKind::SlideLeft => m.dx -= ease_inout(p) * w,
+            TransKind::SlideUp => m.dy -= ease_inout(p) * h,
+            TransKind::Zoom => m.scale *= 1.0 + 0.6 * p * p,
+            TransKind::Blur => m.blur = m.blur.max((std::f32::consts::PI * p).sin() * 0.04 * w.min(h)),
+        }
+    }
+    if let Some((kind, p)) = roles.enter {
+        match kind {
+            TransKind::Dissolve => m.op *= p,
+            TransKind::Black | TransKind::White => {
+                if p < 0.5 {
+                    m.skip = true;
+                }
+                let k = (2.0 * (1.0 - p)).min(1.0);
+                if kind == TransKind::Black {
+                    m.dark = m.dark.max(k);
+                } else {
+                    m.light = m.light.max(k);
+                }
+            }
+            TransKind::WipeLeft => {
+                let x0 = (1.0 - ease_inout(p)) * w;
+                m.clip = Some([x0, 0.0, w, h]);
+            }
+            TransKind::WipeRight => m.clip = Some([0.0, 0.0, ease_inout(p) * w, h]),
+            TransKind::SlideLeft => m.dx += (1.0 - ease_inout(p)) * w,
+            TransKind::SlideUp => m.dy += (1.0 - ease_inout(p)) * h,
+            TransKind::Zoom => {
+                m.scale *= 1.4 - 0.4 * ease_out(p);
+                m.op *= smooth(0.2, 0.7, p);
+            }
+            TransKind::Blur => {
+                m.blur = m.blur.max((std::f32::consts::PI * p).sin() * 0.04 * w.min(h));
+                m.op *= smooth(0.35, 0.65, p);
+            }
+        }
+    }
+    m
+}
+
+fn ease_inout(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    if x < 0.5 {
+        4.0 * x * x * x
+    } else {
+        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
+    }
+}
+
+/// Movimentos contínuos (Ken Burns e rolagem de créditos) aplicados à geometria.
+pub fn motion(it: &Item, t: i64, g: &mut Geo, w: f32, h: f32) {
+    let dur = it.duration().max(1) as f32;
+    let q = ((t - it.start) as f32 / dur).clamp(0.0, 1.0);
+    for e in &it.effects {
+        let a = e.amount.clamp(0.0, 1.0);
+        match e.kind {
+            EffectKind::ZoomIn => {
+                let s = 1.0 + 0.3 * a * q;
+                g.hw *= s;
+                g.hh *= s;
+                g.cx -= 0.03 * w * a * q;
+            }
+            EffectKind::ZoomOut => {
+                let s = 1.0 + 0.3 * a * (1.0 - q);
+                g.hw *= s;
+                g.hh *= s;
+                g.cx += 0.03 * w * a * (1.0 - q);
+            }
+            EffectKind::Roll => {
+                // entra por baixo e sai por cima ao longo do item
+                let top = h + g.hh;
+                let bottom = -g.hh;
+                g.cy = top + (bottom - top) * q;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Geometria final (com animações e movimentos) de um item de texto/forma,
+/// dado o tamanho da imagem gerada.
+fn finish_geo(mut g: Geo, it: &Item, t: i64, m: &Mods, w: f32, h: f32) -> Geo {
+    motion(it, t, &mut g, w, h);
+    g.cx += m.dx;
+    g.cy += m.dy;
+    g.hw *= m.scale;
+    g.hh *= m.scale;
+    g
+}
+
+/// Geometria de um item como aparece em `t` (para a prévia e os testes).
+pub fn geometry_at(p: &Project, it: &Item, t: i64, w: f32, h: f32) -> Option<Geo> {
+    let g = match &it.kind {
+        ItemKind::Text { .. } => text_geometry(p, it, w, h)?,
+        ItemKind::Shape { .. } => shape_geometry(p, it, w, h)?,
+        _ => geometry(p, it, w, h, None)?,
+    };
+    let m = mods_at(it, Roles::default(), t, w, h);
+    Some(finish_geo(g, it, t, &m, w, h))
+}
+
 /// Quadro da timeline no instante `t`, no tamanho `w` × `h`.
 pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame {
     src.tick += 1;
     let (wf, hf) = (w as f32, h as f32);
-    let layers = visible_at(p, t);
+    let layers = layers_at(p, t);
     let mut out = match p.canvas.background {
         Background::Color(c) => Frame::filled(w, h, [c[0], c[1], c[2], 255]),
         Background::Blur => {
             let mut base = Frame::filled(w, h, [0, 0, 0, 255]);
             // o vídeo/foto de baixo, ampliado e desfocado
-            if let Some(it) = layers.iter().find(|i| !matches!(i.kind, ItemKind::Text { .. })) {
+            if let Some((it, _)) = layers.iter().find(|(i, _)| i.is_base()) {
                 let (sw, sh) = ((w / 8).max(8), (h / 8).max(8));
                 let mut small = Frame::filled(sw, sh, [0, 0, 0, 255]);
                 let mut bg_item = (*it).clone();
@@ -439,28 +810,54 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
             base
         }
     };
-    for it in layers {
-        let op = it.opacity * it.fade(t);
-        if op <= 0.0 {
+    for (it, roles) in layers {
+        let m = mods_at(it, roles, t, wf, hf);
+        if m.skip {
             continue;
         }
-        if let ItemKind::Text { text, style, .. } = &it.kind {
-            let px = style.size * hf * it.tf.scale.max(0.01);
-            let img = src.text(text, style, px);
-            if let Some(mut g) = geometry(p, it, wf, hf, Some((img.w as f32, img.h as f32))) {
-                if g.rot.rem_euclid(360.0).abs() < 0.01 {
-                    // alinhado aos pixels: o texto sai nítido (sem reamostrar)
-                    g.cx = (g.cx - g.hw).round() + g.hw;
-                    g.cy = (g.cy - g.hh).round() + g.hh;
-                }
-                draw(&mut out, &img, &g, op);
+        // entradas/saídas graduais contam só dentro do item (a transição estende)
+        let tc = t.clamp(it.start, (it.end() - 1).max(it.start));
+        let op = it.opacity * it.fade(tc) * m.op;
+        if op <= 0.003 {
+            continue;
+        }
+        let (img, g, generated) = match &it.kind {
+            ItemKind::Text { text, style, .. } => {
+                let px = style.size * hf * it.tf.scale.max(0.01);
+                let img = src.text(text, style, px, m.letters);
+                let Some(g) = geometry(p, it, wf, hf, Some((img.w as f32, img.h as f32))) else { continue };
+                (img, finish_geo(g, it, t, &m, wf, hf), true)
             }
-            continue;
+            ItemKind::Shape { shape, .. } => {
+                let (sw, sh, border) = shape_size(shape, wf, hf, it.tf.scale);
+                let img = src.shape(shape, sw, sh, border);
+                let Some(g) = geometry(p, it, wf, hf, Some((sw, sh))) else { continue };
+                (img, finish_geo(g, it, t, &m, wf, hf), true)
+            }
+            _ => {
+                let Some(g) = geometry(p, it, wf, hf, None) else { continue };
+                let g = finish_geo(g, it, t, &m, wf, hf);
+                let Some(img) = layer_image(p, it, t, &g, src) else { continue };
+                (img, g, false)
+            }
+        };
+        let mut g = g;
+        let ex = Extra { dark: m.dark, light: m.light, blur: m.blur };
+        let img = if fx::active(it) || ex.dark > 0.0 || ex.light > 0.0 || ex.blur > 0.3 {
+            let lut = it.lut.as_ref().and_then(|l| src.lut(&l.path));
+            // pixels da imagem por pixel da tela
+            let shown_w = 2.0 * g.hw / (g.u1 - g.u0).max(0.01);
+            let k = img.w as f32 / shown_w.max(1.0);
+            Arc::new(fx::apply(&img, it, t - it.start, lut.as_deref(), ex, k, wf.min(hf)))
+        } else {
+            img
+        };
+        if generated && g.rot.rem_euclid(360.0).abs() < 0.01 && (m.scale - 1.0).abs() < 1e-4 {
+            // alinhado aos pixels: o texto sai nítido (sem reamostrar)
+            g.cx = (g.cx - g.hw).round() + g.hw;
+            g.cy = (g.cy - g.hh).round() + g.hh;
         }
-        let Some(g) = geometry(p, it, wf, hf, None) else { continue };
-        if let Some(img) = layer_image(p, it, t, &g, src) {
-            draw(&mut out, &img, &g, op);
-        }
+        draw_ex(&mut out, &img, &g, op, it.blend, m.clip);
     }
     if src.tick % 30 == 0 {
         src.gc();
@@ -565,5 +962,87 @@ mod tests {
         // fora do item: só o fundo
         let g = compose(&p, 2_000_000, 320, 180, &mut s);
         assert!(g.px.chunks(4).all(|c| c[..3] == [10, 20, 30]));
+    }
+
+    fn full_shape(id: u64, start: i64, color: [u8; 4]) -> Item {
+        let mut sh = Shape::new(ShapeKind::Rectangle);
+        sh.color = color;
+        sh.w = 1.0;
+        sh.h = 1.0;
+        Item::new(id, start, ItemKind::Shape { shape: sh, duration: 2_000_000 })
+    }
+
+    #[test]
+    fn shapes_blend_and_transitions() {
+        use crate::vedit::project::{Transition, TransKind};
+        let at = |f: &Frame, x: u32, y: u32| f.px[((y * f.w + x) * 4) as usize..][..3].to_vec();
+        // forma no centro
+        let mut p = Project::new("t");
+        p.canvas.background = Background::Color([0, 0, 0, 255]);
+        let mut it = full_shape(1, 0, [255, 0, 0, 255]);
+        if let ItemKind::Shape { shape, .. } = &mut it.kind {
+            shape.w = 0.5;
+            shape.h = 0.5;
+        }
+        p.place(it, 0);
+        let mut s = Sources::new(false);
+        let f = compose(&p, 500_000, 160, 90, &mut s);
+        assert_eq!(at(&f, 80, 45), vec![255, 0, 0]);
+        assert_eq!(at(&f, 5, 5), vec![0, 0, 0]);
+
+        // multiplicar sobre cinza
+        let mut p = Project::new("t");
+        p.canvas.background = Background::Color([200, 200, 200, 255]);
+        let mut it = full_shape(1, 0, [128, 128, 128, 255]);
+        it.blend = Blend::Multiply;
+        p.place(it, 0);
+        let f = compose(&p, 500_000, 32, 18, &mut s);
+        assert!((at(&f, 16, 9)[0] as i32 - 100).abs() <= 1);
+
+        // transição: vermelho (0–2 s) → azul (2–4 s), 1 s centrada no corte
+        let mut p = Project::new("t");
+        p.place(full_shape(1, 0, [255, 0, 0, 255]), 0);
+        let mut b = full_shape(2, 2_000_000, [0, 0, 255, 255]);
+        b.transition = Some(Transition { kind: TransKind::Dissolve, duration: 1_000_000 });
+        p.place(b, 0);
+        assert_eq!(p.tracks.len(), 1);
+        assert_eq!(at(&compose(&p, 1_400_000, 32, 18, &mut s), 16, 9), vec![255, 0, 0]);
+        let mid = at(&compose(&p, 2_000_000, 32, 18, &mut s), 16, 9);
+        assert!((mid[0] as i32 - 128).abs() <= 2 && (mid[2] as i32 - 128).abs() <= 2, "{mid:?}");
+        assert_eq!(at(&compose(&p, 2_600_000, 32, 18, &mut s), 16, 9), vec![0, 0, 255]);
+        // cortina: no meio, esquerda ainda vermelha e direita já azul
+        p.item_mut(2).unwrap().transition = Some(Transition { kind: TransKind::WipeLeft, duration: 1_000_000 });
+        let f = compose(&p, 2_000_000, 32, 18, &mut s);
+        assert_eq!(at(&f, 3, 9), vec![255, 0, 0]);
+        assert_eq!(at(&f, 29, 9), vec![0, 0, 255]);
+        // pelo preto: no meio fica escuro
+        p.item_mut(2).unwrap().transition = Some(Transition { kind: TransKind::Black, duration: 1_000_000 });
+        let c = at(&compose(&p, 2_000_000, 32, 18, &mut s), 16, 9);
+        assert!(c.iter().all(|v| *v < 10), "{c:?}");
+        // empurrar: no meio metade de cada
+        p.item_mut(2).unwrap().transition = Some(Transition { kind: TransKind::SlideLeft, duration: 1_000_000 });
+        let f = compose(&p, 2_000_000, 32, 18, &mut s);
+        assert_eq!(at(&f, 3, 9), vec![255, 0, 0]);
+        assert_eq!(at(&f, 29, 9), vec![0, 0, 255]);
+        // sem estar colado, não há transição
+        p.move_items(&[2], 500_000, 0);
+        assert_eq!(at(&compose(&p, 2_100_000, 32, 18, &mut s), 16, 9), vec![0, 0, 0]);
+    }
+
+    #[test]
+    fn animations_move_and_fade() {
+        use crate::vedit::project::{Anim, AnimKind};
+        let mut it = full_shape(1, 0, [255, 255, 255, 255]);
+        it.anim_in = Some(Anim { kind: AnimKind::SlideLeft, duration: 500_000 });
+        it.anim_out = Some(Anim { kind: AnimKind::Fade, duration: 500_000 });
+        let m = mods_at(&it, Roles::default(), 0, 100.0, 100.0);
+        assert!(m.op < 0.01 && m.dx > 20.0);
+        let m = mods_at(&it, Roles::default(), 1_000_000, 100.0, 100.0);
+        assert_eq!((m.op, m.dx), (1.0, 0.0));
+        let m = mods_at(&it, Roles::default(), 1_750_000, 100.0, 100.0);
+        assert!((m.op - 0.5).abs() < 0.01);
+        let mut t = Item::new(2, 0, ItemKind::Text { text: "abcd".into(), style: Default::default(), duration: 2_000_000 });
+        t.anim_in = Some(Anim { kind: AnimKind::Typewriter, duration: 1_000_000 });
+        assert_eq!(mods_at(&t, Roles::default(), 500_000, 100.0, 100.0).letters, 2);
     }
 }

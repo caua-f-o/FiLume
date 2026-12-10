@@ -103,13 +103,15 @@ Cada fase termina com pacote dev, testes e entrega, como nas ferramentas anterio
 - Exportação:
   - 480p, 720p, 1080p e 4K, todas grátis;
   - fps original, 24, 25, 30 ou 60;
-  - qualidade (CRF) ou tamanho-alvo, reaproveitando o painel do Comprimir;
+  - qualidade (CRF); sem modo "por tamanho final" (quem precisar comprime depois no Comprimir), mas a janela de exportação mostra **uma estimativa do tamanho do arquivo** (feita codificando trechos curtos do projeto, como o Comprimir faz) e a atualiza ao mudar resolução, formato ou qualidade;
   - MP4 (H.264/AAC), MKV ou MP4 com H.265;
   - só áudio (MP3/M4A);
   - **atalho:** se o projeto for só cortes de um único arquivo, exporta pelo motor do Dividir (sem recodificar o miolo), em segundos.
 - Projeto: salvamento automático, recentes e "reapontar arquivo ausente".
 
-### E2. Texto, transições e cor
+### E2. Texto, transições e cor — feito
+Notas da implementação: transição fica no clipe de entrada, centrada no corte, usando material além das bordas dos clipes (congela se não houver); efeitos e cor rodam no processador sobre a imagem de cada camada, antes da mesclagem; estimativa = trechos de 1 GOP (2 s) codificados com as opções escolhidas (projeto inteiro se curto). Pendências: o áudio não cruza nas transições; efeitos sem aceleração de GPU.
+- Estimativa do tamanho final na janela de exportação (pedido do usuário, ver E1).
 - Textos e títulos:
   - fontes do sistema e fontes próprias (TTF/OTF);
   - contorno, sombra e fundo;

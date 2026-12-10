@@ -26,6 +26,8 @@ pub struct State {
     /// Tamanho da prévia a pedir (px).
     pub want: Option<(u32, u32)>,
     guides: (bool, bool),
+    /// Conta-gotas da cor do fundo verde, para o item.
+    pub eyedrop: Option<u64>,
 }
 
 /// Proporção atual como texto ("16:9") ou o tamanho.
@@ -42,12 +44,40 @@ impl Editor {
     /// Geometria (px da saída) do item, se ele for visível em `t`.
     fn item_geo(&mut self, it: &Item) -> Option<Geo> {
         let (w, h) = (self.project.canvas.width as f32, self.project.canvas.height as f32);
-        if let ItemKind::Text { .. } = it.kind {
+        if it.is_generated() {
             let s = self.text_size(it)?;
             geometry(&self.project, it, w, h, Some(s))
         } else {
             geometry(&self.project, it, w, h, None)
         }
+    }
+
+    /// Cor da tela (sem o fundo verde do item já aplicado) no ponto (px do projeto).
+    fn sample_color(&self, id: u64, x: f32, y: f32) -> Option<[u8; 3]> {
+        let mut p = self.project.clone();
+        p.item_mut(id)?.chroma = None;
+        let (cw, ch) = (p.canvas.width as f32, p.canvas.height as f32);
+        let k = (640.0 / cw.max(ch)).min(1.0);
+        let (w, h) = (((cw * k) as u32).max(2), ((ch * k) as u32).max(2));
+        let mut src = filume_core::vedit::compose::Sources::new(false);
+        let f = filume_core::vedit::compose::compose(&p, self.playhead, w, h, &mut src);
+        let (px, py) = ((x * k) as i64, (y * k) as i64);
+        // média 3×3 (tira o ruído)
+        let mut acc = [0u32; 3];
+        let mut n = 0;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (xx, yy) = (px + dx, py + dy);
+                if xx >= 0 && yy >= 0 && xx < w as i64 && yy < h as i64 {
+                    let i = ((yy as u32 * w + xx as u32) * 4) as usize;
+                    for c in 0..3 {
+                        acc[c] += f.px[i + c] as u32;
+                    }
+                    n += 1;
+                }
+            }
+        }
+        (n > 0).then(|| acc.map(|v| (v / n) as u8))
     }
 
     pub(super) fn stage(&mut self, ui: &mut egui::Ui) {
@@ -134,7 +164,33 @@ impl Editor {
             }
         }
 
-        if resp.drag_started() {
+        // conta-gotas: o clique escolhe a cor do fundo verde
+        let eyedropping = self.stage.eyedrop.is_some();
+        if let Some(eid) = self.stage.eyedrop {
+            if resp.hovered() {
+                ctx.set_cursor_icon(CursorIcon::Crosshair);
+            }
+            painter.text(canvas.center_top() + Vec2::new(0.0, 14.0), Align2::CENTER_TOP, "Clique na cor que deve ficar transparente (Esc cancela)", font_semibold(13.0), Color32::WHITE);
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.stage.eyedrop = None;
+            }
+            if resp.clicked() {
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    let (x, y) = ((pos.x - canvas.left()) / s, (pos.y - canvas.top()) / s);
+                    if let Some(c) = self.sample_color(eid, x, y) {
+                        if let Some(it) = self.project.item_mut(eid) {
+                            let mut k = it.chroma.unwrap_or_default();
+                            k.color = c;
+                            it.chroma = Some(k);
+                        }
+                    }
+                }
+                self.stage.eyedrop = None;
+            }
+        }
+        if eyedropping {
+            // nada de mover/selecionar enquanto escolhe a cor
+        } else if resp.drag_started() {
             let origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or_default();
             self.pause();
             let mut started = false;
@@ -161,7 +217,7 @@ impl Editor {
                 }
             }
         }
-        if resp.clicked() {
+        if resp.clicked() && !eyedropping {
             if let Some(pos) = resp.interact_pointer_pos() {
                 let keep = handles.is_some_and(|h| pos.distance(h.3) < 12.0 || h.0.iter().any(|c| pos.distance(*c) < 12.0));
                 if !keep {

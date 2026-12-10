@@ -3,7 +3,7 @@
 
 use super::{fmt_len, fmt_time, Editor};
 use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
-use filume_core::vedit::project::DEFAULT_STILL;
+use filume_core::vedit::project::{TransKind, Transition, DEFAULT_STILL, MIN_LEN};
 use filume_core::vedit::{AssetKind, Item, ItemKind, Project, SEC};
 use filume_ui::widgets;
 use filume_ui::{icons, theme, theme::font, theme::font_semibold};
@@ -20,17 +20,25 @@ const EDGE_PX: f32 = 7.0;
 #[derive(Clone, Copy)]
 pub struct AssetDrag(pub u64);
 
+/// Transição sendo arrastada da biblioteca para um corte.
+#[derive(Clone, Copy)]
+pub struct TransDrag(pub TransKind);
+
 enum Drag {
     Move { ids: Vec<u64>, origin: Pos2, before: Project, track0: i32 },
     Trim { id: u64, left: bool, origin: Pos2, before: Project },
     Scrub,
     Marquee { origin: Pos2, base: Vec<u64> },
+    /// Duração da transição (arrastando a borda da marca).
+    TransLen { id: u64, origin: Pos2, d0: i64, left: bool },
 }
 
 #[derive(Clone, Copy)]
 enum Hit {
     Item { id: u64, edge: Option<bool> },
     Gap { track: usize, a: i64, b: i64 },
+    /// Marca de transição (no início do item `id`); `edge` = borda esquerda/direita.
+    Trans { id: u64, edge: Option<bool> },
     Empty,
 }
 
@@ -84,6 +92,7 @@ fn kind_colors(p: &theme::Palette, it: &Item) -> (Color32, Color32) {
         ItemKind::Media { .. } => (p.tertiary_container, p.on_tertiary_container),
         ItemKind::Image { .. } => (p.secondary_container, p.on_secondary_container),
         ItemKind::Text { .. } => (theme::mix(p.surface_highest, p.warning, 0.35), p.text),
+        ItemKind::Shape { .. } => (theme::mix(p.surface_highest, p.success, 0.35), p.text),
     }
 }
 
@@ -288,6 +297,23 @@ impl Editor {
             if pos.y < y + 3.0 || pos.y > y + TRACK_H - 3.0 {
                 return Hit::Empty;
             }
+            if (pos.y - (y + TRACK_H / 2.0 + TRANS_DY)).abs() <= 11.0 {
+                for it in &tr.items {
+                    if let Some((_, d)) = ed.project.transition_len(it.id) {
+                        let (a, b) = trans_rect_x(x_of(it.start), d, pps);
+                        if pos.x >= a - 2.0 && pos.x <= b + 2.0 {
+                            let edge = if pos.x - a < 6.0 {
+                                Some(true)
+                            } else if b - pos.x < 6.0 {
+                                Some(false)
+                            } else {
+                                None
+                            };
+                            return Hit::Trans { id: it.id, edge };
+                        }
+                    }
+                }
+            }
             for it in &tr.items {
                 let (x0, x1) = (x_of(it.start), x_of(it.end()));
                 if pos.x >= x0 && pos.x <= x1 {
@@ -320,6 +346,8 @@ impl Editor {
                 match hit_at(self, h) {
                     Hit::Item { edge: Some(_), .. } => ctx.set_cursor_icon(CursorIcon::ResizeHorizontal),
                     Hit::Item { .. } => ctx.set_cursor_icon(CursorIcon::Grab),
+                    Hit::Trans { edge: Some(_), .. } => ctx.set_cursor_icon(CursorIcon::ResizeHorizontal),
+                    Hit::Trans { .. } => ctx.set_cursor_icon(CursorIcon::PointingHand),
                     _ => {}
                 }
             }
@@ -342,6 +370,13 @@ impl Editor {
                     let ids = self.project.with_groups(&self.sel);
                     self.tl.drag = Some(Drag::Move { ids, origin, before: self.project.clone(), track0: track_of(origin.y) });
                 }
+                Hit::Trans { id, edge } => {
+                    self.pause();
+                    self.select(id, false);
+                    if let Some((_, d)) = self.project.transition_len(id) {
+                        self.tl.drag = Some(Drag::TransLen { id, origin, d0: d, left: edge != Some(false) });
+                    }
+                }
                 _ => {
                     let base = if shift_or_ctrl { self.sel.clone() } else { Vec::new() };
                     self.tl.drag = Some(Drag::Marquee { origin, base });
@@ -352,6 +387,15 @@ impl Editor {
             if let Some(pos) = resp.interact_pointer_pos() {
                 match hit_at(self, pos) {
                     Hit::Item { id, .. } => self.select(id, shift_or_ctrl),
+                    Hit::Trans { id, .. } => {
+                        self.select(id, false);
+                        self.insp_tab = super::InspTab::Animate;
+                        // mostra a transição desde o começo
+                        if let (Some(it), Some((_, d))) = (self.project.item(id), self.project.transition_len(id)) {
+                            let t = (it.start - d / 2).max(0);
+                            self.seek(t);
+                        }
+                    }
                     _ => {
                         if !shift_or_ctrl {
                             self.sel.clear();
@@ -451,6 +495,24 @@ impl Editor {
                     self.tl.drag = Some(Drag::Marquee { origin, base });
                 }
             }
+            Some(Drag::TransLen { id, origin, d0, left }) => {
+                if let Some(pos) = pointer {
+                    // a marca é centrada no corte: cada borda mexe metade
+                    let dx = ((pos.x - origin.x) as f64 / pps * SEC as f64).round() as i64;
+                    let d = (d0 + if left { -2 * dx } else { 2 * dx }).max(MIN_LEN);
+                    let max = self.project.prev_adjacent(id).map(|p| p.duration()).unwrap_or(d).min(self.project.item(id).map(|i| i.duration()).unwrap_or(d));
+                    if let Some(it) = self.project.item_mut(id) {
+                        if let Some(t) = &mut it.transition {
+                            // arredonda para décimos de segundo
+                            t.duration = ((d.min(max) + 50_000) / 100_000 * 100_000).max(MIN_LEN);
+                        }
+                    }
+                    ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                }
+                if !released {
+                    self.tl.drag = Some(Drag::TransLen { id, origin, d0, left });
+                }
+            }
             other => self.tl.drag = other,
         }
 
@@ -528,11 +590,12 @@ impl Editor {
                     }
                     ItemKind::Image { .. } => icons::IMAGE,
                     ItemKind::Text { .. } => icons::TYPOGRAPHY,
+                    ItemKind::Shape { .. } => icons::SHAPE,
                 };
                 let txt = format!("{icon} {label}");
                 let g = label_clip.layout_no_wrap(txt, font_semibold(11.5), fg);
                 let lbl_bg = Rect::from_min_size(Pos2::new(lx - 4.0, r.top() + 2.0), g.size() + Vec2::new(8.0, 1.0));
-                if it.is_visual() && !matches!(it.kind, ItemKind::Text { .. }) {
+                if it.is_base() {
                     label_clip.rect_filled(lbl_bg, CornerRadius::same(5), theme::state_layer(bg, 0.85));
                 }
                 label_clip.galley(Pos2::new(lx, r.top() + 2.5), g, fg);
@@ -560,6 +623,69 @@ impl Editor {
                     lane_painter.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, theme::state_layer(Color32::BLACK, 0.25)), StrokeKind::Inside);
                 }
             }
+        }
+
+        // ---------------------------------------------------- transições
+        let trans_drag = egui::DragAndDrop::payload::<TransDrag>(&ctx).map(|d| d.0);
+        let mut add_trans: Option<(u64, TransKind)> = None;
+        let mut near_cut: Option<(u64, Pos2)> = None;
+        for (ti, tr) in self.project.tracks.iter().enumerate() {
+            let y = y_of(ti);
+            if y > lanes.bottom() || y + TRACK_H < lanes.top() {
+                continue;
+            }
+            let cy = y + TRACK_H / 2.0 + TRANS_DY;
+            for it in &tr.items {
+                let Some(prev) = self.project.prev_adjacent(it.id) else { continue };
+                let x = x_of(it.start);
+                if x < lanes.left() - 40.0 || x > lanes.right() + 40.0 {
+                    continue;
+                }
+                if let Some((t, d)) = self.project.transition_len(it.id) {
+                    let (a, b) = trans_rect_x(x, d, pps);
+                    let r = Rect::from_min_max(Pos2::new(a, cy - 10.0), Pos2::new(b, cy + 10.0));
+                    let on = self.sel.contains(&it.id);
+                    lane_painter.rect(r, CornerRadius::same(6), if on { p.primary } else { p.inverse_surface }, Stroke::new(1.0_f32, p.surface), StrokeKind::Outside);
+                    let fg = if on { p.on_primary } else { p.inverse_text };
+                    lane_painter.text(r.center(), Align2::CENTER_CENTER, icons::ARROWS_EXCHANGE, font(12.0), fg);
+                    let _ = t;
+                } else if prev.is_visual() {
+                    if let Some(h) = hover {
+                        if (h.x - x).abs() < 14.0 && h.y > y + 3.0 && h.y < y + TRACK_H - 3.0 {
+                            near_cut = Some((it.id, Pos2::new(x, cy)));
+                        }
+                    }
+                }
+                // soltar uma transição da biblioteca perto deste corte
+                if let (Some(kind), Some(h)) = (trans_drag, hover) {
+                    if (h.x - x).abs() < 30.0 && h.y > y && h.y < y + TRACK_H {
+                        lane_painter.circle(Pos2::new(x, cy), 13.0, theme::state_layer(p.primary, 0.3), Stroke::new(2.0_f32, p.primary));
+                        if ctx.input(|i| i.pointer.any_released()) {
+                            add_trans = Some((it.id, kind));
+                        }
+                    }
+                }
+            }
+        }
+        if self.tl.drag.is_none() && trans_drag.is_none() {
+            if let Some((id, c)) = near_cut {
+                let br = Rect::from_center_size(c, Vec2::splat(22.0));
+                let btn = ui.interact(br, ui.id().with(("cut", id)), Sense::click());
+                lane_painter.circle(c, 11.0, if btn.hovered() { p.primary } else { p.surface_high }, Stroke::new(1.0_f32, p.outline));
+                lane_painter.text(c, Align2::CENTER_CENTER, icons::PLUS, font(13.0), if btn.hovered() { p.on_primary } else { p.text });
+                if btn.on_hover_text("Adicionar transição (dissolver)").clicked() {
+                    add_trans = Some((id, TransKind::Dissolve));
+                }
+            }
+        }
+        if let Some((id, kind)) = add_trans {
+            egui::DragAndDrop::clear_payload(&ctx);
+            if let Some(it) = self.project.item_mut(id) {
+                let d = it.transition.map(|t| t.duration).unwrap_or(SEC);
+                it.transition = Some(Transition { kind, duration: d });
+            }
+            self.select(id, false);
+            self.insp_tab = super::InspTab::Animate;
         }
 
         // vão sob o mouse: botão para remover
@@ -747,6 +873,19 @@ impl Editor {
                         ui.close();
                     }
                 }
+                Hit::Trans { id, .. } => {
+                    if widgets::menu_item(ui, icons::ARROWS_EXCHANGE, "Trocar a transição…").clicked() {
+                        self.select(id, false);
+                        self.insp_tab = super::InspTab::Animate;
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, icons::TRASH, "Remover a transição").clicked() {
+                        if let Some(it) = self.project.item_mut(id) {
+                            it.transition = None;
+                        }
+                        ui.close();
+                    }
+                }
                 Hit::Empty => {
                     if widgets::menu_item_enabled(ui, icons::CLIPBOARD_TEXT, "Colar aqui    Ctrl + V", !self.clipboard.is_empty()).clicked() {
                         self.seek(at);
@@ -765,6 +904,15 @@ impl Editor {
             }
         });
     }
+}
+
+/// Deslocamento vertical da marca de transição (abaixo do rótulo).
+const TRANS_DY: f32 = 6.0;
+
+/// Extremos (x) da marca de uma transição de duração `d` centrada no corte `x`.
+fn trans_rect_x(x: f32, d: i64, pps: f64) -> (f32, f32) {
+    let w = ((d as f64 / SEC as f64 * pps) as f32).max(22.0);
+    (x - w / 2.0, x + w / 2.0)
 }
 
 /// Início e fim do conjunto de itens.

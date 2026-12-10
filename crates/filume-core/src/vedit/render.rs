@@ -97,3 +97,70 @@ pub fn export(p: &Project, o: &ExportOptions, mut progress: impl FnMut(f64) -> b
     progress(1.0);
     Ok(true)
 }
+
+/// Tamanho final estimado (bytes): codifica alguns trechos de 2 s (um GOP)
+/// espalhados pelo projeto com as mesmas opções e extrapola; o áudio entra
+/// pela taxa escolhida. `progress(fração)` devolve false para cancelar (None).
+pub fn estimate(p: &Project, o: &ExportOptions, mut progress: impl FnMut(f64) -> bool) -> Result<Option<u64>> {
+    let dur = p.duration();
+    if dur <= 0 {
+        return Err("o projeto está vazio".into());
+    }
+    let secs = dur as f64 / 1e6;
+    let has_audio = p.tracks.iter().any(|t| !t.muted && t.items.iter().any(|i| i.has_audio_part() && !i.muted));
+    let audio = if has_audio || !o.audio_only { o.audio_kbps.max(0) as f64 * 1000.0 / 8.0 * secs } else { 0.0 };
+    if o.audio_only {
+        return Ok(Some((audio * 1.01 + 4096.0) as u64));
+    }
+    let (fn_, fd) = o.fps.unwrap_or((p.canvas.fps_num, p.canvas.fps_den));
+    let fps = fn_ as f64 / fd.max(1) as f64;
+    let (w, h) = out_size(p, o.short_side);
+    let frame_t = |i: i64| ((i as f64) * 1e6 * fd as f64 / fn_.max(1) as f64).round() as i64;
+    let total_frames = (secs * fps).ceil().max(1.0) as i64;
+    let gop = (2.0 * fps).round().max(1.0) as i64;
+    // trechos: o projeto inteiro se for curto; senão 4 a 6 GOPs espalhados
+    let starts: Vec<i64> = if total_frames <= gop * 4 {
+        vec![0]
+    } else {
+        let n = ((secs / 15.0).round() as i64).clamp(4, 6);
+        (0..n).map(|k| ((total_frames - gop) * (2 * k + 1) / (2 * n)) / gop * gop).collect()
+    };
+    let len = if starts.len() == 1 { total_frames } else { gop };
+    let ext = o.path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
+    let tmp_dir = crate::temp_dir();
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let mut src = Sources::new(true);
+    let mut bytes = 0u64;
+    let mut done = 0i64;
+    let work = starts.len() as i64 * len;
+    for (k, &s0) in starts.iter().enumerate() {
+        let tmp = tmp_dir.join(format!("filume-estimativa-{}-{k}.{ext}", std::process::id()));
+        let mut wr = Writer::create(
+            &tmp,
+            &WriterOptions { width: w, height: h, fps_num: fn_, fps_den: fd, hevc: o.hevc, crf: o.crf, speed: o.speed, audio_kbps: 0 },
+        )?;
+        let mut cancelled = false;
+        for i in s0..s0 + len {
+            let f = compose(p, frame_t(i), w, h, &mut src);
+            wr.video(&f.px)?;
+            done += 1;
+            if !progress(done as f64 / work as f64 * 0.98) {
+                cancelled = true;
+                break;
+            }
+        }
+        if cancelled {
+            drop(wr);
+            let _ = std::fs::remove_file(&tmp);
+            return Ok(None);
+        }
+        wr.finish()?;
+        bytes += std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+        let _ = std::fs::remove_file(&tmp);
+    }
+    let sampled = (starts.len() as i64 * len) as f64;
+    let video = bytes as f64 / sampled * total_frames as f64;
+    progress(1.0);
+    // ~1% de contêiner
+    Ok(Some(((video + audio) * 1.01) as u64))
+}

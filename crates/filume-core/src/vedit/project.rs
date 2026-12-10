@@ -185,13 +185,341 @@ pub struct TextStyle {
     /// Caixa atrás do texto.
     pub background: Option<[u8; 4]>,
     pub align: TextAlign,
+    /// Contorno (cor) e espessura em frações da altura da letra.
+    #[serde(default)]
+    pub outline: Option<[u8; 4]>,
+    #[serde(default = "outline_w")]
+    pub outline_width: f32,
+    /// Sombra projetada.
+    #[serde(default)]
+    pub shadow: Option<[u8; 4]>,
+}
+
+fn outline_w() -> f32 {
+    0.08
 }
 
 impl Default for TextStyle {
     fn default() -> Self {
-        TextStyle { font: "Inter".into(), size: 0.08, color: [255, 255, 255, 255], bold: true, background: None, align: TextAlign::Center }
+        TextStyle {
+            font: "Inter".into(),
+            size: 0.08,
+            color: [255, 255, 255, 255],
+            bold: true,
+            background: None,
+            align: TextAlign::Center,
+            outline: None,
+            outline_width: outline_w(),
+            shadow: None,
+        }
     }
 }
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShapeKind {
+    Rectangle,
+    Rounded,
+    Ellipse,
+    /// Moldura: só a borda de um retângulo.
+    Frame,
+    /// Moldura arredondada.
+    RoundedFrame,
+    /// Anel.
+    Ring,
+}
+
+impl ShapeKind {
+    pub const ALL: [ShapeKind; 6] =
+        [ShapeKind::Rectangle, ShapeKind::Rounded, ShapeKind::Ellipse, ShapeKind::Frame, ShapeKind::RoundedFrame, ShapeKind::Ring];
+    pub fn name(self) -> &'static str {
+        match self {
+            ShapeKind::Rectangle => "Retângulo",
+            ShapeKind::Rounded => "Arredondado",
+            ShapeKind::Ellipse => "Círculo",
+            ShapeKind::Frame => "Moldura",
+            ShapeKind::RoundedFrame => "Moldura arredondada",
+            ShapeKind::Ring => "Anel",
+        }
+    }
+    pub fn outlined(self) -> bool {
+        matches!(self, ShapeKind::Frame | ShapeKind::RoundedFrame | ShapeKind::Ring)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Shape {
+    pub kind: ShapeKind,
+    pub color: [u8; 4],
+    /// Largura e altura em frações da tela.
+    pub w: f32,
+    pub h: f32,
+    /// Espessura da borda (molduras), em frações do lado menor da tela.
+    pub border: f32,
+}
+
+impl Shape {
+    pub fn new(kind: ShapeKind) -> Shape {
+        let (w, h) = match kind {
+            ShapeKind::Frame | ShapeKind::RoundedFrame => (0.92, 0.88),
+            ShapeKind::Ellipse | ShapeKind::Ring => (0.25, 0.25 * 16.0 / 9.0),
+            _ => (0.4, 0.25),
+        };
+        Shape { kind, color: if kind.outlined() { [255, 255, 255, 255] } else { [33, 150, 243, 255] }, w, h, border: 0.02 }
+    }
+}
+
+/// Ajustes de cor (−1..1; 0 = sem mudança).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+pub struct ColorAdjust {
+    pub exposure: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub temperature: f32,
+    pub tint: f32,
+    pub vibrance: f32,
+}
+
+impl ColorAdjust {
+    pub fn is_identity(&self) -> bool {
+        *self == ColorAdjust::default()
+    }
+}
+
+/// Filtros prontos.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Filter {
+    Vivid,
+    Warm,
+    Cool,
+    Vintage,
+    Cinema,
+    Faded,
+    Noir,
+    Sunset,
+    Matte,
+    Pastel,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 10] = [
+        Filter::Vivid,
+        Filter::Warm,
+        Filter::Cool,
+        Filter::Vintage,
+        Filter::Cinema,
+        Filter::Faded,
+        Filter::Noir,
+        Filter::Sunset,
+        Filter::Matte,
+        Filter::Pastel,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Filter::Vivid => "Vívido",
+            Filter::Warm => "Quente",
+            Filter::Cool => "Frio",
+            Filter::Vintage => "Vintage",
+            Filter::Cinema => "Cinema",
+            Filter::Faded => "Desbotado",
+            Filter::Noir => "Noir",
+            Filter::Sunset => "Entardecer",
+            Filter::Matte => "Fosco",
+            Filter::Pastel => "Pastel",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Lut {
+    pub path: PathBuf,
+    pub amount: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EffectKind {
+    Blur,
+    Vignette,
+    BlackWhite,
+    Sepia,
+    Vhs,
+    Glitch,
+    Glow,
+    /// Ken Burns: aproximação lenta com leve deslocamento.
+    ZoomIn,
+    /// Ken Burns: afastamento lento.
+    ZoomOut,
+    /// Rolagem de baixo para cima (créditos).
+    Roll,
+}
+
+impl EffectKind {
+    pub const ALL: [EffectKind; 10] = [
+        EffectKind::Blur,
+        EffectKind::Vignette,
+        EffectKind::BlackWhite,
+        EffectKind::Sepia,
+        EffectKind::Vhs,
+        EffectKind::Glitch,
+        EffectKind::Glow,
+        EffectKind::ZoomIn,
+        EffectKind::ZoomOut,
+        EffectKind::Roll,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            EffectKind::Blur => "Desfoque",
+            EffectKind::Vignette => "Vinheta",
+            EffectKind::BlackWhite => "Preto e branco",
+            EffectKind::Sepia => "Sépia",
+            EffectKind::Vhs => "VHS",
+            EffectKind::Glitch => "Glitch",
+            EffectKind::Glow => "Brilho",
+            EffectKind::ZoomIn => "Ken Burns (aproximar)",
+            EffectKind::ZoomOut => "Ken Burns (afastar)",
+            EffectKind::Roll => "Rolagem (créditos)",
+        }
+    }
+    /// Efeito de movimento (muda a posição, não os pixels).
+    pub fn is_motion(self) -> bool {
+        matches!(self, EffectKind::ZoomIn | EffectKind::ZoomOut | EffectKind::Roll)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Effect {
+    pub kind: EffectKind,
+    /// Intensidade 0..1.
+    pub amount: f32,
+}
+
+/// Fundo verde/azul: a cor escolhida fica transparente.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct ChromaKey {
+    pub color: [u8; 3],
+    /// Distância de cor até onde fica transparente (0..1).
+    pub threshold: f32,
+    /// Faixa de transição suave (0..1).
+    pub smooth: f32,
+    /// Remove o reflexo da cor nas bordas.
+    #[serde(default = "yes")]
+    pub spill: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for ChromaKey {
+    fn default() -> Self {
+        ChromaKey { color: [0, 177, 64], threshold: 0.3, smooth: 0.1, spill: true }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Blend {
+    #[default]
+    Normal,
+    Screen,
+    Multiply,
+    Overlay,
+}
+
+impl Blend {
+    pub const ALL: [Blend; 4] = [Blend::Normal, Blend::Screen, Blend::Multiply, Blend::Overlay];
+    pub fn name(self) -> &'static str {
+        match self {
+            Blend::Normal => "Normal",
+            Blend::Screen => "Clarear",
+            Blend::Multiply => "Multiplicar",
+            Blend::Overlay => "Sobrepor",
+        }
+    }
+}
+
+/// Animações de entrada/saída.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AnimKind {
+    Fade,
+    Rise,
+    SlideLeft,
+    SlideRight,
+    Zoom,
+    Pop,
+    /// Máquina de escrever (só texto; nos outros itens vira "Aparecer").
+    Typewriter,
+}
+
+impl AnimKind {
+    pub const ALL: [AnimKind; 7] =
+        [AnimKind::Fade, AnimKind::Rise, AnimKind::SlideLeft, AnimKind::SlideRight, AnimKind::Zoom, AnimKind::Pop, AnimKind::Typewriter];
+    pub fn name(self) -> &'static str {
+        match self {
+            AnimKind::Fade => "Aparecer",
+            AnimKind::Rise => "Subir",
+            AnimKind::SlideLeft => "Deslizar ←",
+            AnimKind::SlideRight => "Deslizar →",
+            AnimKind::Zoom => "Zoom",
+            AnimKind::Pop => "Saltar",
+            AnimKind::Typewriter => "Máquina de escrever",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Anim {
+    pub kind: AnimKind,
+    pub duration: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TransKind {
+    Dissolve,
+    Black,
+    White,
+    WipeLeft,
+    WipeRight,
+    SlideLeft,
+    SlideUp,
+    Zoom,
+    Blur,
+}
+
+impl TransKind {
+    pub const ALL: [TransKind; 9] = [
+        TransKind::Dissolve,
+        TransKind::Black,
+        TransKind::White,
+        TransKind::WipeLeft,
+        TransKind::WipeRight,
+        TransKind::SlideLeft,
+        TransKind::SlideUp,
+        TransKind::Zoom,
+        TransKind::Blur,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            TransKind::Dissolve => "Dissolver",
+            TransKind::Black => "Passar pelo preto",
+            TransKind::White => "Passar pelo branco",
+            TransKind::WipeLeft => "Cortina ←",
+            TransKind::WipeRight => "Cortina →",
+            TransKind::SlideLeft => "Empurrar ←",
+            TransKind::SlideUp => "Empurrar ↑",
+            TransKind::Zoom => "Zoom",
+            TransKind::Blur => "Desfocar",
+        }
+    }
+}
+
+/// Transição do item anterior (colado, na mesma trilha) para este.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Transition {
+    pub kind: TransKind,
+    pub duration: i64,
+}
+
+/// Distância máxima para dois itens contarem como colados (transição).
+pub const ADJACENT: i64 = 2_000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum ItemKind {
@@ -199,6 +527,7 @@ pub enum ItemKind {
     Media { asset: u64, src_in: i64, src_out: i64, video: bool, audio: bool },
     Image { asset: u64, duration: i64 },
     Text { text: String, style: TextStyle, duration: i64 },
+    Shape { shape: Shape, duration: i64 },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -222,6 +551,24 @@ pub struct Item {
     pub opacity: f32,
     #[serde(default)]
     pub group: Option<u64>,
+    #[serde(default)]
+    pub color: ColorAdjust,
+    #[serde(default)]
+    pub filter: Option<(Filter, f32)>,
+    #[serde(default)]
+    pub lut: Option<Lut>,
+    #[serde(default)]
+    pub effects: Vec<Effect>,
+    #[serde(default)]
+    pub chroma: Option<ChromaKey>,
+    #[serde(default)]
+    pub blend: Blend,
+    #[serde(default)]
+    pub anim_in: Option<Anim>,
+    #[serde(default)]
+    pub anim_out: Option<Anim>,
+    #[serde(default)]
+    pub transition: Option<Transition>,
 }
 
 fn one() -> f64 {
@@ -245,12 +592,21 @@ impl Item {
             tf: Transform::default(),
             opacity: 1.0,
             group: None,
+            color: ColorAdjust::default(),
+            filter: None,
+            lut: None,
+            effects: Vec::new(),
+            chroma: None,
+            blend: Blend::Normal,
+            anim_in: None,
+            anim_out: None,
+            transition: None,
         }
     }
     pub fn duration(&self) -> i64 {
         match &self.kind {
             ItemKind::Media { src_in, src_out, .. } => (((src_out - src_in) as f64) / self.speed.max(0.01)).round() as i64,
-            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } => *duration,
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration,
         }
     }
     pub fn end(&self) -> i64 {
@@ -259,7 +615,7 @@ impl Item {
     pub fn asset(&self) -> Option<u64> {
         match &self.kind {
             ItemKind::Media { asset, .. } | ItemKind::Image { asset, .. } => Some(*asset),
-            ItemKind::Text { .. } => None,
+            ItemKind::Text { .. } | ItemKind::Shape { .. } => None,
         }
     }
     /// Tem imagem (vídeo, foto ou texto).
@@ -268,6 +624,18 @@ impl Item {
             ItemKind::Media { video, .. } => *video,
             _ => true,
         }
+    }
+    /// Vídeo ou foto (não texto/forma).
+    pub fn is_base(&self) -> bool {
+        match &self.kind {
+            ItemKind::Media { video, .. } => *video,
+            ItemKind::Image { .. } => true,
+            _ => false,
+        }
+    }
+    /// Imagem gerada (texto ou forma), com tamanho próprio.
+    pub fn is_generated(&self) -> bool {
+        matches!(self.kind, ItemKind::Text { .. } | ItemKind::Shape { .. })
     }
     pub fn has_audio_part(&self) -> bool {
         matches!(&self.kind, ItemKind::Media { audio: true, .. })
@@ -294,6 +662,7 @@ impl Item {
     pub fn label(&self, p: &Project) -> String {
         match &self.kind {
             ItemKind::Text { text, .. } => text.lines().next().unwrap_or("").to_string(),
+            ItemKind::Shape { shape, .. } => shape.kind.name().to_string(),
             _ => self.asset().and_then(|a| p.asset(a)).map(|a| a.name()).unwrap_or_default(),
         }
     }
@@ -384,6 +753,23 @@ impl Project {
         Some(&mut self.tracks[t].items[i])
     }
 
+    /// Item colado antes de `id` na mesma trilha (para a transição).
+    pub fn prev_adjacent(&self, id: u64) -> Option<&Item> {
+        let (ti, ii) = self.find(id)?;
+        let it = &self.tracks[ti].items[ii];
+        let prev = self.tracks[ti].items.get(ii.checked_sub(1)?)?;
+        ((it.start - prev.end()).abs() <= ADJACENT && prev.is_visual()).then_some(prev)
+    }
+
+    /// Duração efetiva da transição para `id` (limitada pelos dois itens).
+    pub fn transition_len(&self, id: u64) -> Option<(Transition, i64)> {
+        let it = self.item(id)?;
+        let tr = it.transition?;
+        let prev = self.prev_adjacent(id)?;
+        let d = tr.duration.min(it.duration()).min(prev.duration()).max(MIN_LEN);
+        Some((tr, d))
+    }
+
     /// Acrescenta o arquivo à biblioteca (ou devolve o que já está lá).
     pub fn import(&mut self, path: &Path) -> Result<u64> {
         if let Some(a) = self.assets.iter().find(|a| a.path == path) {
@@ -453,7 +839,7 @@ impl Project {
     /// Trilha principal: a mais de baixo com vídeo/imagem (ou a última).
     pub fn main_track(&self) -> usize {
         for (i, t) in self.tracks.iter().enumerate().rev() {
-            if t.items.iter().any(|x| x.is_visual() && !matches!(x.kind, ItemKind::Text { .. })) {
+            if t.items.iter().any(|x| x.is_base()) {
                 return i;
             }
         }
@@ -487,8 +873,11 @@ impl Project {
         b.id = new_id;
         b.start = t;
         b.fade_in = 0;
+        b.anim_in = None;
+        b.transition = None;
         let a = &mut self.tracks[ti].items[ii];
         a.fade_out = 0;
+        a.anim_out = None;
         match (&mut a.kind, &mut b.kind) {
             (ItemKind::Media { src_out, .. }, ItemKind::Media { src_in, .. }) => {
                 let cut = it.source_time(t);
@@ -496,7 +885,8 @@ impl Project {
                 *src_in = cut;
             }
             (ItemKind::Image { duration: da, .. }, ItemKind::Image { duration: db, .. })
-            | (ItemKind::Text { duration: da, .. }, ItemKind::Text { duration: db, .. }) => {
+            | (ItemKind::Text { duration: da, .. }, ItemKind::Text { duration: db, .. })
+            | (ItemKind::Shape { duration: da, .. }, ItemKind::Shape { duration: db, .. }) => {
                 *da = t - it.start;
                 *db = it.end() - t;
             }
@@ -524,7 +914,7 @@ impl Project {
                 *src_in = si.min(*src_out - MIN_LEN);
                 item.start = ns;
             }
-            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } => {
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => {
                 *duration = it.end() - ns;
                 item.start = ns;
             }
@@ -547,7 +937,7 @@ impl Project {
             ItemKind::Media { src_out, .. } => {
                 *src_out = it.source_time(ne).min(max_src);
             }
-            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } => *duration = ne - it.start,
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration = ne - it.start,
         }
     }
 

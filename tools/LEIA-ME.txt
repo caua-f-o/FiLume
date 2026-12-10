@@ -192,8 +192,18 @@ FIMOTION (PLAYER DE VÍDEO)
       Arquivos que mudaram de lugar aparecem com aviso: "Localizar…" acha o
       novo caminho (e os outros que estiverem na mesma pasta).
     - Texto: modelos prontos (título, subtítulo, legenda, destaque,
-      etiqueta). O texto, a fonte, o tamanho, a cor, o negrito, a caixa de
-      fundo e o alinhamento ficam no painel da direita.
+      contornado, com sombra), terços inferiores (nome e cargo, etiqueta,
+      faixa), animados (máquina de escrever, saltar, abertura) e créditos
+      (rolando ou cartão final). Texto, fonte, tamanho, cor, negrito, caixa
+      de fundo, contorno, sombra e alinhamento ficam no painel da direita;
+      "Adicionar fonte (TTF/OTF)…" copia uma fonte sua para data\Fontes.
+    - Formas: retângulo, arredondado, círculo, molduras e anel, com cor,
+      largura, altura e espessura da borda.
+    - Transições: passe o mouse no encontro de dois clipes colados na mesma
+      trilha e clique no + (dissolver), ou arraste uma transição da aba
+      Transições até o encontro: dissolver, passar pelo preto/branco,
+      cortinas, empurrar, zoom e desfocar. A marca na linha do tempo fica
+      centrada no corte; arraste as bordas dela para mudar a duração.
     - Linha do tempo: várias trilhas (a de cima fica na frente). Arraste os
       clipes para mover (também para outra trilha), as bordas para aparar.
       S divide no cursor; Delete exclui; Ctrl+C/V/X/D copia, cola, recorta e
@@ -208,19 +218,32 @@ FIMOTION (PLAYER DE VÍDEO)
       centro), cantos para o tamanho, a alça de cima para girar (gruda em
       90°; com Shift, de 15 em 15°). Espaço toca/pausa, ← → andam um quadro
       (com Shift, 1 s), Home/End vão ao início/fim.
-    - Propriedades (direita): caber/preencher, tamanho, posição, giro,
-      espelhar, opacidade, recorte (pelas barras), velocidade de 0,1× a 16×,
-      volume de 0 a 200%, silenciar, separar o áudio, aparecer/sumir aos
-      poucos. Sem nada selecionado: proporção (16:9, 9:16, 1:1, 4:5, 4:3,
+    - Propriedades (direita), em abas:
+      Geral: caber/preencher, tamanho, posição, giro, espelhar, opacidade,
+      mesclagem (normal, clarear, multiplicar, sobrepor), imagem na imagem
+      (cantos prontos), recorte, velocidade de 0,1× a 16×, volume de 0 a
+      200%, silenciar, separar o áudio, aparecer/sumir aos poucos.
+      Cor: filtros prontos com intensidade; exposição, contraste,
+      saturação, vibração, temperatura e tonalidade; LUT .cube.
+      Efeitos: desfoque, vinheta, preto e branco, sépia, VHS, glitch,
+      brilho, Ken Burns (aproximar/afastar), rolagem de créditos, e fundo
+      verde (chroma key) com verde, azul, qualquer cor ou conta-gotas,
+      tolerância, suavidade da borda e remoção do reflexo.
+      Animar: transição de entrada e animações de entrada/saída (aparecer,
+      subir, deslizar, zoom, saltar, máquina de escrever) com duração. Sem nada selecionado: proporção (16:9, 9:16, 1:1, 4:5, 4:3,
       2:3, 21:9 ou tamanho livre), fundo (cor ou o próprio vídeo desfocado)
       e quadros por segundo.
     - Exportar: MP4 (H.264), MP4 H.265, MKV ou só o áudio (M4A); 480p a 4K
-      (ou o tamanho do projeto); quadros por segundo; qualidade. A prévia e o
+      (ou o tamanho do projeto); quadros por segundo; qualidade. A janela
+      mostra o tamanho estimado do arquivo (calculado codificando alguns
+      trechos com as opções escolhidas; pode variar um pouco). A prévia e o
       arquivo final usam o mesmo desenho, então saem iguais.
     Limitações desta versão: ao mudar a velocidade o som fica mais agudo ou
     grave (ainda não mantém o tom); a exportação sempre recodifica (mesmo
     projetos só com cortes); a prévia em vídeos com quadros-chave muito
-    espaçados pode demorar a acompanhar ao pular de ponto.
+    espaçados pode demorar a acompanhar ao pular de ponto; efeitos deixam a
+    prévia e a exportação mais lentas (tudo é calculado no processador);
+    nas transições o som não se mistura (um clipe para e o outro começa).
   * Opções > Arquivos de vídeo: o FiMotion aparece no "Abrir com" do Windows
     e pode ser escolhido como app padrão (o Windows pede confirmação).
     Com o FiMotion como padrão, cada formato aparece no Explorador com seu

@@ -60,6 +60,16 @@ fn engine_state() -> Engine {
 enum LeftTab {
     Media,
     Text,
+    Elements,
+    Transitions,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum InspTab {
+    General,
+    Color,
+    Effects,
+    Animate,
 }
 
 pub struct Editor {
@@ -90,6 +100,7 @@ pub struct Editor {
     stage: stage::State,
     lib: library::Library,
     left_tab: LeftTab,
+    insp_tab: InspTab,
     export: export::Export,
     /// Tamanho (px da saída) de cada texto, pela chave do desenho.
     text_sizes: HashMap<String, (f32, f32)>,
@@ -194,6 +205,7 @@ impl Editor {
             stage: stage::State::default(),
             lib: library::Library::default(),
             left_tab: LeftTab::Media,
+            insp_tab: InspTab::General,
             export: export::Export::default(),
             text_sizes: HashMap::new(),
             fonts: Vec::new(),
@@ -588,6 +600,11 @@ impl Editor {
 
     /// Tamanho (px da saída) do texto de um item.
     fn text_size(&mut self, it: &Item) -> Option<(f32, f32)> {
+        if let ItemKind::Shape { shape, .. } = &it.kind {
+            let (w, h) = (self.project.canvas.width as f32, self.project.canvas.height as f32);
+            let (sw, sh, _) = filume_core::vedit::compose::shape_size(shape, w, h, it.tf.scale);
+            return Some((sw, sh));
+        }
         let ItemKind::Text { text, style, .. } = &it.kind else { return None };
         let px = style.size * self.project.canvas.height as f32 * it.tf.scale.max(0.01);
         let k = filume_core::vedit::text::key(text, style, px);

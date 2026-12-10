@@ -1,9 +1,11 @@
 //! Inspetor: propriedades do item selecionado ou, sem seleção, do projeto.
 
 use super::stage::aspect_label;
-use super::{fmt_len, Editor};
+use super::{fmt_len, Editor, InspTab};
 use egui::{Color32, CornerRadius, RichText, Sense, Vec2};
-use filume_core::vedit::project::{fps_fraction, ASPECTS};
+use filume_core::vedit::project::{
+    fps_fraction, Anim, AnimKind, Blend, ChromaKey, Effect, EffectKind, Filter, Lut, ShapeKind, TransKind, Transition, ASPECTS,
+};
 use filume_core::vedit::{Background, Fit, Item, ItemKind, TextAlign, Transform, SEC};
 use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{icons, panel, theme, theme::font, theme::font_semibold};
@@ -89,6 +91,35 @@ fn section(ui: &mut egui::Ui, p: &theme::Palette, icon: &str, title: &str) {
     ui.add_space(2.0);
 }
 
+/// Abas de largura igual com sublinhado na escolhida.
+fn tab_row<T: Copy + PartialEq>(ui: &mut egui::Ui, p: &theme::Palette, value: &mut T, items: &[(T, &str)]) {
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::hover());
+    let cell = w / items.len() as f32;
+    ui.painter().line_segment([r.left_bottom(), r.right_bottom()], egui::Stroke::new(1.0_f32, p.outline));
+    for (i, (v, label)) in items.iter().enumerate() {
+        let cr = egui::Rect::from_min_size(r.min + Vec2::new(cell * i as f32, 0.0), Vec2::new(cell, 34.0));
+        let resp = ui.interact(cr, ui.id().with(("tab", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let on = *value == *v;
+        if resp.hovered() && !on {
+            ui.painter().rect_filled(cr.shrink(2.0), CornerRadius::same(8), p.surface_high);
+        }
+        ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, *label, font_semibold(13.0), if on { p.primary } else { p.text_muted });
+        if on {
+            let u = egui::Rect::from_min_max(egui::pos2(cr.left() + 10.0, cr.bottom() - 3.0), egui::pos2(cr.right() - 10.0, cr.bottom()));
+            ui.painter().rect_filled(u, CornerRadius::same(2), p.primary);
+        }
+        if resp.clicked() {
+            *value = *v;
+        }
+    }
+}
+
+/// Segundos com uma casa ("1,5 s").
+fn secs(v: f32) -> String {
+    format!("{:.1} s", v).replace('.', ",")
+}
+
 fn speed_text(s: f64) -> String {
     let t = format!("{:.2}", s);
     let t = t.trim_end_matches('0').trim_end_matches('.');
@@ -157,6 +188,7 @@ impl Editor {
             ItemKind::Media { .. } => (icons::MUSIC, "Áudio"),
             ItemKind::Image { .. } => (icons::IMAGE, "Imagem"),
             ItemKind::Text { .. } => (icons::TYPOGRAPHY, "Texto"),
+            ItemKind::Shape { .. } => (icons::SHAPE, "Forma"),
         };
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
@@ -184,6 +216,42 @@ impl Editor {
         if self.project.item(id).is_none() {
             return;
         }
+        let tab = if it.is_visual() {
+            ui.add_space(6.0);
+            let mut tab = self.insp_tab;
+            tab_row(ui, p, &mut tab, &[(InspTab::General, "Geral"), (InspTab::Color, "Cor"), (InspTab::Effects, "Efeitos"), (InspTab::Animate, "Animar")]);
+            self.insp_tab = tab;
+            tab
+        } else {
+            InspTab::General
+        };
+        match tab {
+            InspTab::General => self.general_props(ui, p, &mut it, &orig),
+            InspTab::Color => self.color_props(ui, p, &mut it),
+            InspTab::Effects => self.effect_props(ui, p, &mut it),
+            InspTab::Animate => self.animate_props(ui, p, &mut it),
+        }
+        if self.project.item(id).is_none() {
+            return;
+        }
+        // aplica
+        if it != orig {
+            let speed = it.speed;
+            if let Some(x) = self.project.item_mut(id) {
+                let keep_speed = x.speed;
+                *x = it;
+                x.speed = keep_speed;
+            }
+            if (speed - orig.speed).abs() > 1e-9 {
+                self.project.set_speed(id, speed);
+            }
+        }
+    }
+
+    /// Aba "Geral": texto/forma, velocidade, áudio, aparecer, posição, recorte.
+    /// Pode aplicar e devolver mais cedo (separar o áudio).
+    fn general_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item, orig: &Item) {
+        let id = it.id;
 
         // ---------------------------------------------------- texto
         if let ItemKind::Text { text, style, .. } = &mut it.kind {
@@ -202,6 +270,17 @@ impl Editor {
                     ui.selectable_value(&mut style.font, f.clone(), f.as_str());
                 }
             });
+            if widgets::button_small(ui, BtnKind::Text, Some(icons::PLUS), "Adicionar fonte (TTF/OTF)…").clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter("Fontes", &["ttf", "otf", "TTF", "OTF"]).pick_file() {
+                    match filume_core::vedit::text::add_user_font(&path) {
+                        Ok(name) => {
+                            self.fonts = filume_core::vedit::text::fonts();
+                            style.font = name;
+                        }
+                        Err(e) => self.notes.push((false, e)),
+                    }
+                }
+            }
             let mut size = style.size * 100.0;
             if slider_row(ui, p, "Tamanho", &mut size, 2.0..=30.0, |size| format!("{:.0}", size * 10.0)).changed() {
                 style.size = size / 100.0;
@@ -228,6 +307,57 @@ impl Editor {
                 let mut a = bg[3] as f32 / 2.55;
                 if slider_row(ui, p, "Opacidade da caixa", &mut a, 0.0..=100.0, |a| format!("{:.0}%", a)).changed() {
                     bg[3] = (a * 2.55).round() as u8;
+                }
+            }
+            let mut has_ol = style.outline.is_some();
+            if panel::toggle_row(ui, p, &mut has_ol, "Contorno", "Borda em volta das letras") {
+                style.outline = if has_ol { Some([0, 0, 0, 255]) } else { None };
+            }
+            if let Some(ol) = &mut style.outline {
+                color_row(ui, p, ol, "tol");
+                let mut w = style.outline_width * 100.0;
+                if slider_row(ui, p, "Espessura", &mut w, 2.0..=25.0, |w| format!("{:.0}", w)).changed() {
+                    style.outline_width = w / 100.0;
+                }
+            }
+            let mut has_sh = style.shadow.is_some();
+            if panel::toggle_row(ui, p, &mut has_sh, "Sombra", "Sombra suave atrás do texto") {
+                style.shadow = if has_sh { Some([0, 0, 0, 170]) } else { None };
+            }
+            if let Some(sh) = &mut style.shadow {
+                color_row(ui, p, sh, "tsh");
+            }
+        }
+
+        // ---------------------------------------------------- forma
+        if let ItemKind::Shape { shape, .. } = &mut it.kind {
+            section(ui, p, icons::SHAPE, "Forma");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                for k in ShapeKind::ALL {
+                    if chip(ui, p, k.name(), shape.kind == k).clicked() {
+                        shape.kind = k;
+                    }
+                }
+            });
+            ui.label(RichText::new("Cor").font(font(12.5)).color(p.text_muted));
+            color_row(ui, p, &mut shape.color, "scol");
+            let mut a = shape.color[3] as f32 / 2.55;
+            if slider_row(ui, p, "Opacidade da cor", &mut a, 0.0..=100.0, |a| format!("{:.0}%", a)).changed() {
+                shape.color[3] = (a * 2.55).round() as u8;
+            }
+            let mut w = shape.w * 100.0;
+            if slider_row(ui, p, "Largura", &mut w, 1.0..=100.0, |w| format!("{:.0}%", w)).changed() {
+                shape.w = w / 100.0;
+            }
+            let mut h = shape.h * 100.0;
+            if slider_row(ui, p, "Altura", &mut h, 1.0..=100.0, |h| format!("{:.0}%", h)).changed() {
+                shape.h = h / 100.0;
+            }
+            if shape.kind.outlined() {
+                let mut b = shape.border * 100.0;
+                if slider_row(ui, p, "Espessura da borda", &mut b, 0.2..=15.0, |b| format!("{:.1}", b).replace('.', ",")).changed() {
+                    shape.border = b / 100.0;
                 }
             }
         }
@@ -282,14 +412,16 @@ impl Editor {
             });
             if detach {
                 // aplica o que já mudou e separa (o resto do painel vem no próximo quadro)
-                if it != orig {
+                if *it != *orig {
                     if let Some(x) = self.project.item_mut(id) {
-                        *x = it;
+                        *x = it.clone();
                     }
                 }
                 if let Some(nid) = self.project.detach_audio(id) {
                     self.sel = vec![nid];
                 }
+                // o item já foi aplicado: não aplicar de novo por cima
+                *it = self.project.item(id).cloned().unwrap_or_else(|| it.clone());
                 return;
             }
         }
@@ -311,7 +443,7 @@ impl Editor {
         // ---------------------------------------------------- imagem
         if it.is_visual() {
             section(ui, p, icons::LAYERS, "Posição e tamanho");
-            if !matches!(it.kind, ItemKind::Text { .. }) {
+            if !it.is_generated() {
                 let mut fit = it.tf.fit;
                 ui.horizontal(|ui| {
                     super::seg_labeled(ui, &mut fit, &[(Fit::Fit, icons::ASPECT_RATIO, "Caber"), (Fit::Fill, icons::FULLSCREEN, "Preencher")]);
@@ -356,8 +488,8 @@ impl Editor {
                     it.tf.flip_v = !it.tf.flip_v;
                 }
                 if widgets::icon_button_sized(ui, icons::ARROWS_CLOCKWISE, "Voltar ao original", 34.0, None).clicked() {
-                    let fit = if matches!(it.kind, ItemKind::Text { .. }) { it.tf.fit } else { Fit::Fit };
-                    let keep_y = if matches!(it.kind, ItemKind::Text { .. }) { it.tf.y } else { 0.0 };
+                    let fit = if it.is_generated() { it.tf.fit } else { Fit::Fit };
+                    let keep_y = if it.is_generated() { it.tf.y } else { 0.0 };
                     it.tf = Transform { fit, y: keep_y, ..Transform::default() };
                 }
             });
@@ -365,7 +497,38 @@ impl Editor {
             if slider_row(ui, p, "Opacidade", &mut op, 0.0..=100.0, |op| format!("{:.0}%", op)).changed() {
                 it.opacity = op / 100.0;
             }
-            if !matches!(it.kind, ItemKind::Text { .. }) {
+            ui.label(RichText::new("Mesclagem").font(font(12.5)).color(p.text_muted));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                for b in Blend::ALL {
+                    if chip(ui, p, b.name(), it.blend == b).clicked() {
+                        it.blend = b;
+                    }
+                }
+            });
+            if it.is_base() {
+                section(ui, p, icons::PIP, "Imagem na imagem");
+                ui.label(RichText::new("Encolhe e põe num canto (use numa trilha acima do vídeo principal).").font(font(12.0)).color(p.text_muted));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                    let (cw, chh) = (self.project.canvas.width as f32, self.project.canvas.height as f32);
+                    for (name, sx, sy) in [("↖", -1.0, -1.0), ("↗", 1.0, -1.0), ("↙", -1.0, 1.0), ("↘", 1.0, 1.0), ("Centro", 0.0, 0.0)] {
+                        if chip(ui, p, name, false).on_hover_text("Imagem na imagem neste canto").clicked() {
+                            it.tf.fit = Fit::Fit;
+                            it.tf.rotation = 0.0;
+                            it.tf.scale = if sx == 0.0 { 0.5 } else { 0.33 };
+                            // tamanho na tela (frações) para encostar com margem de 3%
+                            if let Some(g) = filume_core::vedit::compose::geometry(&self.project, it, cw, chh, None) {
+                                let (fw, fh) = (g.hw * 2.0 / cw, g.hh * 2.0 / chh);
+                                let m = 0.03;
+                                it.tf.x = sx * (0.5 - fw / 2.0 - m * chh / cw);
+                                it.tf.y = sy * (0.5 - fh / 2.0 - m);
+                            }
+                        }
+                    }
+                });
+            }
+            if !it.is_generated() {
                 section(ui, p, icons::CROP, "Recortar");
                 let names = ["Esquerda", "Em cima", "Direita", "Embaixo"];
                 for (i, n) in names.iter().enumerate() {
@@ -376,19 +539,249 @@ impl Editor {
                 }
             }
         }
+    }
 
-        // aplica
-        if it != orig {
-            let speed = it.speed;
-            if let Some(x) = self.project.item_mut(id) {
-                let keep_speed = x.speed;
-                *x = it;
-                x.speed = keep_speed;
+    /// Aba "Cor": filtros prontos, ajustes e LUT.
+    fn color_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item) {
+        section(ui, p, icons::FILTER, "Filtros");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+            if chip(ui, p, "Nenhum", it.filter.is_none()).clicked() {
+                it.filter = None;
             }
-            if (speed - orig.speed).abs() > 1e-9 {
-                self.project.set_speed(id, speed);
+            for f in Filter::ALL {
+                let on = it.filter.is_some_and(|(x, _)| x == f);
+                if chip(ui, p, f.name(), on).clicked() {
+                    let amount = it.filter.map(|(_, a)| a).unwrap_or(1.0);
+                    it.filter = Some((f, amount));
+                }
+            }
+        });
+        if let Some((f, a)) = &mut it.filter {
+            let mut v = *a * 100.0;
+            if slider_row(ui, p, &format!("Intensidade ({})", f.name()), &mut v, 0.0..=100.0, |v| format!("{:.0}%", v)).changed() {
+                *a = v / 100.0;
             }
         }
+
+        section(ui, p, icons::ADJUSTMENTS, "Ajustes");
+        let c = &mut it.color;
+        for (label, v) in [
+            ("Exposição", &mut c.exposure),
+            ("Contraste", &mut c.contrast),
+            ("Saturação", &mut c.saturation),
+            ("Vibração", &mut c.vibrance),
+            ("Temperatura", &mut c.temperature),
+            ("Tonalidade", &mut c.tint),
+        ] {
+            let mut x = *v * 100.0;
+            if slider_row(ui, p, label, &mut x, -100.0..=100.0, |x| format!("{:+.0}", x)).changed() {
+                *v = if x.abs() < 2.0 { 0.0 } else { x / 100.0 };
+            }
+        }
+        if !it.color.is_identity() && widgets::button_small(ui, BtnKind::Text, Some(icons::ARROWS_CLOCKWISE), "Zerar ajustes").clicked() {
+            it.color = Default::default();
+        }
+
+        section(ui, p, icons::PALETTE, "LUT (.cube)");
+        ui.label(RichText::new("Tabela de cores de outros programas (Premiere, DaVinci, câmeras).").font(font(12.0)).color(p.text_muted));
+        match &mut it.lut {
+            None => {
+                if widgets::button_small(ui, BtnKind::Tonal, Some(icons::FOLDER_OPEN), "Escolher arquivo .cube…").clicked() {
+                    self.pick_lut(it);
+                }
+            }
+            Some(l) => {
+                let name = l.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                ui.add(egui::Label::new(RichText::new(name).font(font_semibold(12.5))).truncate());
+                let mut v = l.amount * 100.0;
+                if slider_row(ui, p, "Intensidade", &mut v, 0.0..=100.0, |v| format!("{:.0}%", v)).changed() {
+                    l.amount = v / 100.0;
+                }
+                let mut remove = false;
+                let mut change = false;
+                ui.horizontal(|ui| {
+                    change = widgets::button_small(ui, BtnKind::Tonal, Some(icons::REPLACE), "Trocar…").clicked();
+                    remove = widgets::button_small(ui, BtnKind::Text, Some(icons::TRASH), "Remover").clicked();
+                });
+                if remove {
+                    it.lut = None;
+                } else if change {
+                    self.pick_lut(it);
+                }
+            }
+        }
+    }
+
+    fn pick_lut(&mut self, it: &mut Item) {
+        let Some(path) = rfd::FileDialog::new().add_filter("LUT", &["cube", "CUBE"]).pick_file() else { return };
+        match filume_core::vedit::fx::Lut3::load(&path) {
+            Ok(_) => {
+                let amount = it.lut.as_ref().map(|l| l.amount).unwrap_or(1.0);
+                it.lut = Some(Lut { path, amount });
+            }
+            Err(e) => self.notes.push((false, e)),
+        }
+    }
+
+    /// Aba "Efeitos": efeitos com intensidade e fundo verde.
+    fn effect_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item) {
+        section(ui, p, icons::SPARKLE, "Efeitos");
+        ui.label(RichText::new("Toque para ligar; ajuste a intensidade abaixo.").font(font(12.0)).color(p.text_muted));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+            for k in EffectKind::ALL {
+                let on = it.effects.iter().any(|e| e.kind == k);
+                if chip(ui, p, k.name(), on).clicked() {
+                    if on {
+                        it.effects.retain(|e| e.kind != k);
+                    } else {
+                        // aproximar e afastar não combinam
+                        if k == EffectKind::ZoomIn {
+                            it.effects.retain(|e| e.kind != EffectKind::ZoomOut);
+                        }
+                        if k == EffectKind::ZoomOut {
+                            it.effects.retain(|e| e.kind != EffectKind::ZoomIn);
+                        }
+                        let amount = match k {
+                            EffectKind::Blur | EffectKind::Glitch => 0.4,
+                            EffectKind::Vignette | EffectKind::Glow | EffectKind::Vhs => 0.6,
+                            _ => 1.0,
+                        };
+                        it.effects.push(Effect { kind: k, amount });
+                    }
+                }
+            }
+        });
+        for e in &mut it.effects {
+            if e.kind == EffectKind::Roll {
+                ui.label(RichText::new("Rolagem: o item sobe pela tela durante toda a duração dele.").font(font(12.0)).color(p.text_muted));
+                continue;
+            }
+            let mut v = e.amount * 100.0;
+            if slider_row(ui, p, e.kind.name(), &mut v, 0.0..=100.0, |v| format!("{:.0}%", v)).changed() {
+                e.amount = v / 100.0;
+            }
+        }
+
+        if it.is_base() {
+            section(ui, p, icons::BACKGROUND, "Fundo verde (chroma key)");
+            ui.label(RichText::new("Deixa uma cor transparente para mostrar o que está na trilha de baixo.").font(font(12.0)).color(p.text_muted));
+            let mut on = it.chroma.is_some();
+            if panel::toggle_row(ui, p, &mut on, "Remover cor", "") {
+                it.chroma = if on { Some(ChromaKey::default()) } else { None };
+            }
+            if let Some(k) = &mut it.chroma {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                    for (name, c) in [("Verde", [0u8, 177, 64]), ("Azul", [0, 71, 187])] {
+                        if chip(ui, p, name, k.color == c).clicked() {
+                            k.color = c;
+                        }
+                    }
+                    let mut c4 = [k.color[0], k.color[1], k.color[2], 255];
+                    let mut col = c32(c4);
+                    if egui::widgets::color_picker::color_edit_button_srgba(ui, &mut col, egui::widgets::color_picker::Alpha::Opaque).changed() {
+                        c4 = col.to_srgba_unmultiplied();
+                        k.color = [c4[0], c4[1], c4[2]];
+                    }
+                    let picking = self.stage.eyedrop == Some(it.id);
+                    if widgets::icon_button_sized(ui, icons::TARGET, "Conta-gotas: clique na cor na prévia", 30.0, picking.then_some(p.primary)).clicked() {
+                        self.stage.eyedrop = if picking { None } else { Some(it.id) };
+                        self.pause();
+                    }
+                });
+                let mut v = k.threshold * 100.0;
+                if slider_row(ui, p, "Tolerância", &mut v, 0.0..=100.0, |v| format!("{:.0}", v)).changed() {
+                    k.threshold = v / 100.0;
+                }
+                let mut v = k.smooth * 100.0;
+                if slider_row(ui, p, "Suavidade da borda", &mut v, 0.0..=100.0, |v| format!("{:.0}", v)).changed() {
+                    k.smooth = v / 100.0;
+                }
+                let mut spill = k.spill;
+                if panel::toggle_row(ui, p, &mut spill, "Tirar reflexo da cor", "Remove o tom verde nas bordas") {
+                    k.spill = spill;
+                }
+            }
+        }
+    }
+
+    /// Aba "Animar": entrada, saída e transição.
+    fn animate_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item) {
+        let is_text = matches!(it.kind, ItemKind::Text { .. });
+        let len = it.duration() as f32 / SEC as f32;
+        let prev = self.project.prev_adjacent(it.id).map(|x| x.duration());
+        if prev.is_some() || it.is_base() {
+            section(ui, p, icons::ARROWS_EXCHANGE, "Transição de entrada");
+        }
+        match prev {
+            None if !it.is_base() => {}
+            None => {
+                ui.label(
+                    RichText::new("Encoste este clipe logo depois de outro, na mesma trilha, para escolher uma transição entre os dois.")
+                        .font(font(12.0))
+                        .color(p.text_muted),
+                );
+            }
+            Some(prev_len) => {
+                let cur = it.transition;
+                let mut next = cur;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                    if chip(ui, p, "Nenhuma", cur.is_none()).clicked() {
+                        next = None;
+                    }
+                    for k in TransKind::ALL {
+                        if chip(ui, p, k.name(), cur.is_some_and(|t| t.kind == k)).clicked() {
+                            next = Some(Transition { kind: k, duration: cur.map(|t| t.duration).unwrap_or(SEC) });
+                        }
+                    }
+                });
+                if let Some(t) = &mut next {
+                    let max = (len.min(prev_len as f32 / SEC as f32)).clamp(0.2, 4.0);
+                    let mut v = (t.duration as f32 / SEC as f32).min(max);
+                    if slider_row(ui, p, "Duração", &mut v, 0.1..=max, secs).changed() {
+                        t.duration = (v * SEC as f32).round() as i64;
+                    }
+                    ui.label(RichText::new("Dica: arraste as bordas da marca da transição na linha do tempo.").font(font(11.5)).color(p.text_muted));
+                }
+                it.transition = next;
+            }
+        }
+        for (out, title) in [(false, "Entrada"), (true, "Saída")] {
+            section(ui, p, icons::BOLT, title);
+            let cur = if out { it.anim_out } else { it.anim_in };
+            let mut next = cur;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                if chip(ui, p, "Nenhuma", cur.is_none()).clicked() {
+                    next = None;
+                }
+                for k in AnimKind::ALL {
+                    if k == AnimKind::Typewriter && !is_text {
+                        continue;
+                    }
+                    if chip(ui, p, k.name(), cur.is_some_and(|a| a.kind == k)).clicked() {
+                        let d = cur.map(|a| a.duration).unwrap_or(if k == AnimKind::Typewriter { 1_500_000 } else { 600_000 });
+                        next = Some(Anim { kind: k, duration: d });
+                    }
+                }
+            });
+            if let Some(a) = &mut next {
+                let mut v = a.duration as f32 / SEC as f32;
+                let max = (len / 2.0).clamp(0.2, 5.0);
+                if slider_row(ui, p, "Duração", &mut v, 0.1..=max, secs).changed() {
+                    a.duration = (v * SEC as f32).round() as i64;
+                }
+            }
+            if out {
+                it.anim_out = next;
+            } else {
+                it.anim_in = next;
+            }
+        }
+
     }
 
     fn project_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {

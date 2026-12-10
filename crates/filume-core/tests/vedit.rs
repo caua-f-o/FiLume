@@ -194,3 +194,43 @@ fn engine_end_to_end() {
 
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// A estimativa de tamanho fica perto do tamanho real exportado.
+#[test]
+fn size_estimate_matches_export() {
+    use filume_core::vedit::project::{Effect, EffectKind, Shape, ShapeKind};
+    use filume_core::vedit::render::estimate;
+    if !ready() {
+        return;
+    }
+    // pasta própria: o outro teste apaga a dele ao terminar
+    let d = std::env::temp_dir().join(format!("fimotion-estimativa-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let mut p = Project::new("estimativa");
+    p.canvas.width = W;
+    p.canvas.height = H;
+    // 30 s: forma cheia com chuvisco (VHS) e glitch, que mudam a cada quadro
+    let mut sh = Shape::new(ShapeKind::Rectangle);
+    sh.w = 1.0;
+    sh.h = 1.0;
+    let id = p.id();
+    let mut it = Item::new(id, 0, ItemKind::Shape { shape: sh, duration: 30 * SEC });
+    it.effects = vec![Effect { kind: EffectKind::Vhs, amount: 1.0 }, Effect { kind: EffectKind::Glitch, amount: 0.6 }];
+    p.place(it, 0);
+    let out = d.join("estimativa.mp4");
+    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 23, speed: 0, audio_kbps: 128, audio_only: false };
+    let t0 = std::time::Instant::now();
+    let est = estimate(&p, &o, |_| true).unwrap().unwrap();
+    let t_est = t0.elapsed();
+    assert!(export(&p, &o, |_| true).unwrap());
+    let real = std::fs::metadata(&out).unwrap().len();
+    let ratio = est as f64 / real as f64;
+    eprintln!("estimativa {est} real {real} razão {ratio:.3} em {t_est:?}");
+    assert!((0.75..1.33).contains(&ratio), "estimativa {est} x real {real}");
+    // cancelar devolve None
+    assert!(estimate(&p, &o, |_| false).unwrap().is_none());
+    // só áudio: pela taxa
+    let m = ExportOptions { audio_only: true, ..o };
+    assert!(estimate(&p, &m, |_| true).is_err() || estimate(&p, &m, |_| true).unwrap().is_some());
+    let _ = std::fs::remove_dir_all(&d);
+}
