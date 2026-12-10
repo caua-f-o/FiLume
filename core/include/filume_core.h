@@ -936,6 +936,46 @@ int64_t fl_aout_pulled(FlAOut* o);  /* quadros já pedidos */
 int fl_aout_device(FlAOut* o);      /* 1: placa de som · 0: só relógio */
 void fl_aout_close(FlAOut* o);
 
+/* ------------------------------------------------------------ ampliar imagem (IA)
+ * Super-resolução local (ncnn em engines/upscale, carregado só quando usado;
+ * placa de vídeo via Vulkan, ou CPU). A imagem é processada em blocos com
+ * margem (sem emendas visíveis); a escala final pode ser qualquer uma entre 1×
+ * (só melhora) e a escala do modelo, reduzida com Lanczos a partir dela. */
+typedef struct FlUpscaleOptions {
+  const char* param;     /* modelo ncnn (.param) */
+  const char* bin;       /* pesos (.bin) */
+  const char* bin2;      /* opcional: outro conjunto de pesos, mesma estrutura (fp32) */
+  float mix;             /* peso de bin2 na mistura (0..1) */
+  int32_t model_scale;   /* escala nativa do modelo (4) */
+  int32_t gpu;           /* -1 = automático · -2 = só CPU · >= 0 = placa */
+  int32_t tile;          /* lado do bloco na entrada (0 = automático) */
+  int32_t threads;       /* CPU (0 = automático) */
+  int32_t out_w, out_h;  /* tamanho final: entre a entrada e entrada × model_scale */
+} FlUpscaleOptions;
+
+typedef struct FlUpscaleInfo {
+  char device[128];      /* onde rodou ("CPU (8 núcleos)" ou o nome da placa) */
+  int32_t gpu;           /* placa usada (-1 = CPU) */
+  int32_t tile;          /* bloco usado no fim (diminui se faltar memória) */
+  int32_t tiles;         /* blocos processados */
+} FlUpscaleInfo;
+
+/* fraction 0..1. Retorne 0 para cancelar. */
+typedef int32_t (*FlUpscaleProgress)(void* user, double fraction);
+
+int fl_upscale_available(void);
+/* Pasta do motor (fl_free) ou NULL com fl_last_error. */
+char* fl_upscale_engine(void);
+/* Placas: uma por linha "índice\ttipo\tmemória MB\tnome" (tipo: 0 dedicada,
+ * 1 integrada, 2 virtual, 3 por software). fl_free. NULL = motor ausente. */
+char* fl_upscale_devices(void);
+/* rgba: w×h×4 (não pré-multiplicado). out: out_w×out_h×4.
+ * 0 ok · 1 cancelado · < 0 erro (fl_last_error). Bloqueia: chame numa thread. */
+int fl_upscale_rgba(const uint8_t* rgba, int32_t w, int32_t h, const FlUpscaleOptions* opts, uint8_t* out,
+                    FlUpscaleProgress progress, void* user, FlUpscaleInfo* info);
+/* Libera o modelo guardado entre chamadas (memória da placa). */
+void fl_upscale_release(void);
+
 #ifdef __cplusplus
 }
 #endif

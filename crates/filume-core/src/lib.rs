@@ -20,6 +20,7 @@ pub mod vcompress;
 pub mod vedit;
 pub mod modules;
 pub mod photo;
+pub mod upscale;
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;

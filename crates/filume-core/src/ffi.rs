@@ -952,3 +952,42 @@ extern "C" {
     pub fn fl_aout_device(o: *mut FlAOut) -> c_int;
     pub fn fl_aout_close(o: *mut FlAOut);
 }
+
+// ------------------------------------------------------------ ampliar imagem (IA)
+#[repr(C)]
+pub struct FlUpscaleOptions {
+    pub param: *const c_char,
+    pub bin: *const c_char,
+    pub bin2: *const c_char,
+    pub mix: c_float,
+    pub model_scale: i32,
+    pub gpu: i32,
+    pub tile: i32,
+    pub threads: i32,
+    pub out_w: i32,
+    pub out_h: i32,
+}
+#[repr(C)]
+pub struct FlUpscaleInfo {
+    pub device: [c_char; 128],
+    pub gpu: i32,
+    pub tile: i32,
+    pub tiles: i32,
+}
+pub type FlUpscaleProgress = extern "C" fn(user: *mut c_void, fraction: f64) -> i32;
+extern "C" {
+    pub fn fl_upscale_available() -> c_int;
+    pub fn fl_upscale_engine() -> *mut c_char;
+    pub fn fl_upscale_devices() -> *mut c_char;
+    pub fn fl_upscale_rgba(
+        rgba: *const u8,
+        w: i32,
+        h: i32,
+        opts: *const FlUpscaleOptions,
+        out: *mut u8,
+        progress: Option<FlUpscaleProgress>,
+        user: *mut c_void,
+        info: *mut FlUpscaleInfo,
+    ) -> c_int;
+    pub fn fl_upscale_release();
+}
