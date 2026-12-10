@@ -229,6 +229,10 @@ struct VideoApp {
     /// (ferramentas, lista, opções, registro no Windows) só é preparado quando
     /// o usuário pede "Abrir no FiMotion".
     simple: bool,
+    /// Motor e player chegando da thread de partida.
+    boot: Option<std::sync::mpsc::Receiver<(Result<PathBuf, String>, Option<Result<Player, String>>)>>,
+    /// Arquivos pedidos antes de o motor ficar pronto.
+    boot_args: Vec<PathBuf>,
 }
 
 impl VideoApp {
@@ -238,39 +242,43 @@ impl VideoApp {
         let forced_full = args.iter().any(|a| a.as_os_str() == "--completo");
         args.retain(|a| a.as_os_str() != "--completo");
         let simple = !args.is_empty() && !forced_full;
-        let engine = core::perf::timed("carregar libmpv", vid::engine);
-        let mut toasts = Toasts::default();
-        let player = match &engine {
-            Ok(_) => {
-                let hw = core::settings::get_bool("video.hwdec", true);
-                let mut opts: Vec<(&str, &str)> = Vec::new();
-                if !hw {
-                    opts.push(("hwdec", "no"));
-                }
-                if let Ok(a) = std::env::var("FIVIDEO_AO") {
-                    // testes sem placa de som
-                    opts.push(("ao", Box::leak(a.into_boxed_str())));
-                }
-                match core::perf::timed("iniciar o player", || Player::new(&opts)) {
-                    Ok(mut p) => {
+        // o motor (libmpv, uma DLL grande) carrega numa thread: a janela aparece
+        // na hora e o vídeo entra assim que o motor fica pronto
+        let (boot_tx, boot_rx) = std::sync::mpsc::channel();
+        {
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let engine = core::perf::timed("carregar libmpv", vid::engine);
+                let player = engine.as_ref().ok().map(|_| {
+                    let hw = core::settings::get_bool("video.hwdec", true);
+                    let mut opts: Vec<(&str, &str)> = Vec::new();
+                    if !hw {
+                        opts.push(("hwdec", "no"));
+                    }
+                    let ao = std::env::var("FIVIDEO_AO").ok();
+                    if let Some(a) = &ao {
+                        // testes sem placa de som
+                        opts.push(("ao", a.as_str()));
+                    }
+                    core::perf::timed("iniciar o player", || Player::new(&opts)).map(|mut p| {
                         let c = ctx.clone();
                         p.on_wake(move || c.request_repaint());
                         let vol = core::settings::get("video.volume").and_then(|v| v.parse::<f64>().ok()).unwrap_or(100.0);
                         let _ = p.set_volume(vol);
-                        Some(p)
-                    }
-                    Err(e) => {
-                        toasts.error(format!("Não foi possível iniciar o motor de vídeo: {e}"));
-                        None
-                    }
-                }
-            }
-            Err(_) => None,
-        };
+                        p
+                    })
+                });
+                let _ = boot_tx.send((engine, player));
+                ctx.request_repaint();
+            });
+        }
+        let toasts = Toasts::default();
         let mut app = VideoApp {
             logo: filume_ui::texture_from_png(&ctx, "logo-video", filume_ui::LOGO_VIDEO_PNG),
-            engine,
-            player,
+            engine: Ok(PathBuf::new()),
+            player: None,
+            boot: Some(boot_rx),
+            boot_args: Vec::new(),
             tex: None,
             frame_serial: 0,
             buf: Vec::new(),
@@ -314,6 +322,31 @@ impl VideoApp {
             app.open(args, true);
         }
         app
+    }
+
+    /// Recebe o motor carregado na thread de partida e abre o que esperava.
+    fn poll_boot(&mut self) {
+        let Some(rx) = &self.boot else { return };
+        let (engine, player) = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => (Err("o motor de vídeo falhou ao carregar".to_string()), None),
+        };
+        self.boot = None;
+        self.engine = engine;
+        self.player = match player {
+            Some(Ok(p)) => Some(p),
+            Some(Err(e)) => {
+                self.toasts.error(format!("Não foi possível iniciar o motor de vídeo: {e}"));
+                None
+            }
+            None => None,
+        };
+        let args = std::mem::take(&mut self.boot_args);
+        if !args.is_empty() {
+            self.open(args, true);
+        }
+        core::perf::mark("FiMotion: motor pronto");
     }
 
     /// O que só a interface completa usa: manutenção do registro no Windows e
@@ -373,6 +406,16 @@ impl VideoApp {
 
     /// Acrescenta arquivos à lista; `play` começa pelo primeiro deles.
     fn open(&mut self, paths: Vec<PathBuf>, play: bool) {
+        if self.boot.is_some() {
+            // o motor ainda está carregando: abre assim que ficar pronto
+            if self.boot_args.is_empty() {
+                if let Some(f) = paths.iter().find(|p| !p.is_dir() && !is_subtitle(p)) {
+                    self.media_title = file_name(f);
+                }
+            }
+            self.boot_args.extend(paths);
+            return;
+        }
         let mut subs = Vec::new();
         let mut media = Vec::new();
         for p in paths {
@@ -861,6 +904,11 @@ impl VideoApp {
         }
         l.add_space(6.0);
         l.label(RichText::new(APP_TITLE).font(font_semibold(15.0)));
+        if !self.loaded() && self.boot.is_some() && !self.media_title.is_empty() {
+            l.add_space(10.0);
+            l.label(RichText::new(icons::CARET_RIGHT).font(font(14.0)).color(p.text_muted));
+            l.add(egui::Label::new(RichText::new(&self.media_title).font(font(14.0)).color(p.text_muted)).truncate());
+        }
         if self.loaded() {
             l.add_space(10.0);
             l.label(RichText::new(icons::CARET_RIGHT).font(font(14.0)).color(p.text_muted));
@@ -882,7 +930,7 @@ impl VideoApp {
             ui.label(widgets::title("O que vamos assistir?", 28.0));
             ui.label(RichText::new("Abra um vídeo ou solte arquivos na janela. Vários arquivos viram uma lista de reprodução.").color(p.text_muted).size(14.5));
             ui.add_space(14.0);
-            if let Err(e) = &self.engine {
+            if let (Err(e), None) = (&self.engine, &self.boot) {
                 widgets::tonal_frame(&p).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
@@ -1920,10 +1968,11 @@ impl eframe::App for VideoApp {
             chrome::paint_background(ctx);
         }
         let p = theme::palette(ctx);
+        self.poll_boot();
         self.poll(ctx);
         self.upload_frame(ctx);
         // sem vídeo não há o que visualizar: mostra o FiMotion completo
-        if self.simple && self.current.is_none() {
+        if self.simple && self.current.is_none() && self.boot.is_none() {
             self.leave_simple();
         }
         if self.split.is_some() {
@@ -1986,6 +2035,14 @@ impl eframe::App for VideoApp {
                     if self.loaded() {
                         let area = ui.max_rect();
                         self.video_view(ui, area, 24);
+                    } else if self.boot.is_some() && !self.boot_args.is_empty() {
+                        // abrindo um arquivo enquanto o motor carrega
+                        let area = ui.max_rect();
+                        let painter = ui.painter_at(area);
+                        painter.rect_filled(area, CornerRadius::same(24), Color32::BLACK);
+                        let now = ui.input(|i| i.time) as f32;
+                        widgets::paint_loading(&painter, area.center(), 56.0, Color32::from_black_alpha(140), Color32::WHITE, now);
+                        ui.ctx().request_repaint();
                     } else {
                         egui::Frame::new()
                             .fill(p.layer)

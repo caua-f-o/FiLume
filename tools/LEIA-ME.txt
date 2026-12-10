@@ -205,9 +205,10 @@ FIMOTION (PLAYER DE VÍDEO)
 VISUALIZAÇÃO RÁPIDA (abrir arquivos pelo Explorador)
 ----------------------------------------------------
   Um PDF aberto com o FiPDF (duplo clique, "Abrir com" ou pela central)
-  aparece numa visualização simples: só as páginas, com página anterior/
-  próxima, zoom (Ctrl + roda, Ctrl + / Ctrl - / Ctrl 0) e Page Up/Page
-  Down. As páginas são desenhadas conforme aparecem na tela, então um PDF
+  aparece numa visualização simples, como a do vídeo: só as páginas sobre
+  fundo escuro e uma barra flutuante (que some sozinha) com página
+  anterior/próxima e zoom; também Ctrl + roda, Ctrl + / Ctrl - / Ctrl 0 e
+  Page Up/Page Down. As páginas são desenhadas conforme aparecem na tela, então um PDF
   grande abre tão rápido quanto um pequeno. O FiPDF completo (bandeja,
   miniaturas, texto selecionável, impressão, digitalização e ferramentas)
   só é carregado ao clicar em "Abrir no FiPDF", na mesma janela e na mesma
@@ -218,7 +219,15 @@ VISUALIZAÇÃO RÁPIDA (abrir arquivos pelo Explorador)
   reprodução (inclusive legendas e faixas de áudio). "Abrir no FiMotion"
   mostra a lista de reprodução, o Dividir, o Comprimir, a legenda automática
   e as Opções sem parar o vídeo; a manutenção da associação de arquivos no
-  Windows também só roda nessa hora.
+  Windows também só roda nessa hora. A janela aparece na hora e o motor de
+  vídeo (libmpv) carrega em segundo plano; o vídeo começa assim que ele fica
+  pronto.
+  Os aplicativos usam a placa de vídeo integrada (abre mais rápido em
+  notebooks com duas placas e gasta menos bateria). Para forçar a placa
+  dedicada, defina a variável de ambiente WGPU_POWER_PREF=high.
+  Se a abertura ainda parecer lenta, envie o arquivo
+  %TEMP%\FiLume-desempenho.log logo depois de abrir: ele mostra quanto
+  tempo levou cada etapa.
   Para abrir direto no aplicativo completo pela linha de comando, use
   "--completo" (ex.: FiPDF.exe --completo arquivo.pdf).
 

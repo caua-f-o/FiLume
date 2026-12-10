@@ -4,7 +4,7 @@
 //! impressoras, NAPS2 nem ferramentas. "Abrir no FiPDF" troca para o
 //! aplicativo completo na mesma janela, na mesma página.
 
-use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, Pos2, Rect, RichText, Stroke, Vec2};
+use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, Pos2, Rect, RichText, Vec2};
 use filume_core::{self as core, PdfDoc};
 use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{chrome, icons, theme, theme::font, theme::font_semibold};
@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 const CAPTION_H: f32 = 56.0;
 const GAP: f32 = 14.0;
+/// Fundo do documento (escuro, como o do vídeo).
+const BACKDROP: Color32 = Color32::from_rgb(38, 38, 42);
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 5.0;
 /// Páginas mantidas na memória além das visíveis.
@@ -49,6 +51,9 @@ pub struct PdfViewer {
     jump: Option<usize>,
     /// Pedido para trocar para o FiPDF completo.
     pub open_full: bool,
+    /// Último movimento do ponteiro (a barra flutuante some depois de um tempo).
+    last_activity: f64,
+    last_pointer: Option<Pos2>,
 }
 
 impl PdfViewer {
@@ -88,6 +93,8 @@ impl PdfViewer {
             current: 0,
             jump: None,
             open_full: false,
+            last_activity: 0.0,
+            last_pointer: None,
         }
     }
 
@@ -209,29 +216,29 @@ impl PdfViewer {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 12 }))
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(p.layer)
-                    .stroke(Stroke::new(1.0_f32, p.outline_soft))
-                    .corner_radius(CornerRadius::same(28))
-                    .inner_margin(egui::Margin::symmetric(6, 14))
-                    .show(ui, |ui| {
-                        ui.set_min_size(ui.available_size());
-                        match &self.state {
-                            DocState::Ready { .. } => self.pages_view(ui, &p),
-                            DocState::Loading => {
-                                center_note(ui, &p, None, "Abrindo o PDF…", "");
-                            }
-                            DocState::Locked => {
-                                if center_note(ui, &p, Some(icons::LOCK), "Este PDF é protegido por senha", "Abra no FiPDF para digitar a senha.") {
-                                    self.open_full = true;
-                                }
-                            }
-                            DocState::Failed(e) => {
-                                let e = e.clone();
-                                center_note(ui, &p, Some(icons::WARNING_CIRCLE), "Não foi possível abrir o PDF", &e);
+                // fundo escuro como o do vídeo: só o documento em destaque
+                let area = ui.max_rect();
+                egui::Frame::new().fill(BACKDROP).corner_radius(CornerRadius::same(24)).inner_margin(egui::Margin::symmetric(4, 0)).show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    match &self.state {
+                        DocState::Ready { .. } => self.pages_view(ui),
+                        DocState::Loading => {
+                            center_note(ui, None, "Abrindo o PDF…", "");
+                        }
+                        DocState::Locked => {
+                            if center_note(ui, Some(icons::LOCK), "Este PDF é protegido por senha", "Abra no FiPDF para digitar a senha.") {
+                                self.open_full = true;
                             }
                         }
-                    });
+                        DocState::Failed(e) => {
+                            let e = e.clone();
+                            center_note(ui, Some(icons::WARNING_CIRCLE), "Não foi possível abrir o PDF", &e);
+                        }
+                    }
+                });
+                if self.page_count() > 0 {
+                    self.controls(ctx, area);
+                }
             });
         let title = format!("{} — FiPDF", self.name);
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
@@ -244,7 +251,6 @@ impl PdfViewer {
         right.add_space(4.0);
         chrome::caption_buttons(&mut right);
         right.add_space(8.0);
-        let n = self.page_count();
         right.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             if widgets::button_small(ui, BtnKind::Filled, Some(icons::APP_WINDOW), "Abrir no FiPDF")
@@ -252,28 +258,6 @@ impl PdfViewer {
                 .clicked()
             {
                 self.open_full = true;
-            }
-            if n == 0 {
-                return;
-            }
-            ui.add_space(10.0);
-            if widgets::icon_button_sized(ui, icons::ARROWS_EXCHANGE, "Ajustar à largura (Ctrl + 0)", 34.0, None).clicked() {
-                self.set_zoom(1.0);
-            }
-            if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_PLUS, "Aumentar (Ctrl + +)", 34.0, None).clicked() {
-                self.set_zoom(self.zoom * 1.2);
-            }
-            ui.label(RichText::new(format!("{:.0}%", self.zoom * 100.0)).font(font(13.0)).color(p.text_muted));
-            if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_MINUS, "Diminuir (Ctrl + -)", 34.0, None).clicked() {
-                self.set_zoom(self.zoom / 1.2);
-            }
-            ui.add_space(10.0);
-            if widgets::icon_button_sized(ui, icons::CARET_DOWN, "Próxima página (Page Down)", 34.0, None).clicked() {
-                self.jump = Some((self.current + 1).min(n - 1));
-            }
-            ui.label(RichText::new(format!("{} / {n}", self.current + 1)).font(font_semibold(13.5)).color(p.text));
-            if widgets::icon_button_sized(ui, icons::CARET_UP, "Página anterior (Page Up)", 34.0, None).clicked() {
-                self.jump = Some(self.current.saturating_sub(1));
             }
         });
         let left = Rect::from_min_max(full.min + Vec2::new(16.0, 0.0), Pos2::new(full.center().x, full.bottom()));
@@ -288,7 +272,67 @@ impl PdfViewer {
         l.add(egui::Label::new(RichText::new(&self.name).font(font(14.0)).color(p.text_muted)).truncate()).on_hover_text(self.path.display().to_string());
     }
 
-    fn pages_view(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+    /// Barra flutuante (página e zoom) sobre o documento, como os controles do
+    /// vídeo: aparece quando o ponteiro se move e some sozinha.
+    fn controls(&mut self, ctx: &egui::Context, area: Rect) {
+        let now = ctx.input(|i| i.time);
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        if pointer != self.last_pointer {
+            if pointer.is_some_and(|p| area.contains(p)) {
+                self.last_activity = now;
+            }
+            self.last_pointer = pointer;
+        }
+        let bar = Rect::from_center_size(Pos2::new(area.center().x, area.bottom() - 40.0), Vec2::new(372.0, 48.0));
+        let hovering = pointer.is_some_and(|p| bar.expand(12.0).contains(p));
+        let idle = now - self.last_activity;
+        let visible = hovering || idle < 2.5 || self.last_activity == 0.0 && now < 3.0;
+        let t = ctx.animate_bool_with_time(egui::Id::new("vbar"), visible, 0.18);
+        if visible && !hovering {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        if t <= 0.01 {
+            return;
+        }
+        let n = self.page_count();
+        egui::Area::new(egui::Id::new("vbar-area")).order(egui::Order::Foreground).fixed_pos(bar.min).show(ctx, |ui| {
+            ui.set_opacity(t);
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(20, 20, 22, 225))
+                .corner_radius(CornerRadius::same(24))
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_min_size(bar.size() - Vec2::new(20.0, 12.0));
+                    ui.visuals_mut().override_text_color = Some(Color32::WHITE);
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let white = Some(Color32::WHITE);
+                        if widgets::icon_button_sized(ui, icons::CARET_UP, "Página anterior (Page Up)", 34.0, white).clicked() {
+                            self.jump = Some(self.current.saturating_sub(1));
+                        }
+                        ui.add_sized([64.0, 34.0], egui::Label::new(RichText::new(format!("{} / {n}", self.current + 1)).font(font_semibold(13.5)).color(Color32::WHITE)));
+                        if widgets::icon_button_sized(ui, icons::CARET_DOWN, "Próxima página (Page Down)", 34.0, white).clicked() {
+                            self.jump = Some((self.current + 1).min(n - 1));
+                        }
+                        ui.add_space(8.0);
+                        ui.add(egui::Separator::default().vertical().spacing(6.0));
+                        ui.add_space(8.0);
+                        if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_MINUS, "Diminuir (Ctrl + -)", 34.0, white).clicked() {
+                            self.set_zoom(self.zoom / 1.2);
+                        }
+                        ui.add_sized([48.0, 34.0], egui::Label::new(RichText::new(format!("{:.0}%", self.zoom * 100.0)).font(font(13.0)).color(Color32::from_white_alpha(210))));
+                        if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_PLUS, "Aumentar (Ctrl + +)", 34.0, white).clicked() {
+                            self.set_zoom(self.zoom * 1.2);
+                        }
+                        if widgets::icon_button_sized(ui, icons::ARROWS_EXCHANGE, "Ajustar à largura (Ctrl + 0)", 34.0, white).clicked() {
+                            self.set_zoom(1.0);
+                        }
+                    });
+                });
+        });
+    }
+
+    fn pages_view(&mut self, ui: &mut egui::Ui) {
         let DocState::Ready { sizes, .. } = &self.state else { return };
         let sizes = sizes.clone();
         let n = sizes.len();
@@ -331,7 +375,7 @@ impl PdfViewer {
                 }
                 let x = ((content_w - w) / 2.0).max(24.0);
                 let r = Rect::from_min_size(origin + Vec2::new(x, tops[i]), Vec2::new(w, h));
-                painter.rect_filled(r.expand(1.0), CornerRadius::same(3), Color32::from_black_alpha(40));
+                painter.rect_filled(r.expand(2.0), CornerRadius::same(4), Color32::from_black_alpha(90));
                 painter.rect_filled(r, CornerRadius::same(2), Color32::WHITE);
                 let need = ((w * ppp) as u32).clamp(64, 6000);
                 // degraus de 128 px para não redesenhar a cada pixel de zoom
@@ -356,7 +400,6 @@ impl PdfViewer {
             cur
         });
         self.current = out.inner;
-        let _ = p;
         // pedidos: das mais distantes para a atual (o desenhista atende a última primeiro)
         wanted.sort_by_key(|(i, _)| std::cmp::Reverse((*i as i64 - self.current as i64).abs()));
         if let Some(tx) = &self.render_tx {
@@ -376,20 +419,20 @@ impl PdfViewer {
 }
 
 /// Mensagem centralizada; com ícone de cadeado mostra o botão "Abrir no FiPDF" (true se clicado).
-fn center_note(ui: &mut egui::Ui, p: &theme::Palette, icon: Option<&str>, title: &str, sub: &str) -> bool {
+fn center_note(ui: &mut egui::Ui, icon: Option<&str>, title: &str, sub: &str) -> bool {
     let mut clicked = false;
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() / 2.0 - 80.0).max(20.0));
         match icon {
             Some(i) => {
-                ui.label(RichText::new(i).font(font(40.0)).color(p.text_muted));
+                ui.label(RichText::new(i).font(font(40.0)).color(Color32::from_white_alpha(170)));
             }
             None => widgets::loading_indicator(ui, 48.0),
         }
         ui.add_space(10.0);
-        ui.label(RichText::new(title).font(font_semibold(17.0)).color(p.text));
+        ui.label(RichText::new(title).font(font_semibold(17.0)).color(Color32::WHITE));
         if !sub.is_empty() {
-            ui.label(RichText::new(sub).font(font(13.0)).color(p.text_muted));
+            ui.label(RichText::new(sub).font(font(13.0)).color(Color32::from_white_alpha(170)));
         }
         if icon == Some(icons::LOCK) {
             ui.add_space(10.0);

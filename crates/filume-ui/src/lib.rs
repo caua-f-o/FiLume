@@ -290,6 +290,11 @@ where
         use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
         let mut setup = WgpuSetupCreateNew::default();
         setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+        // GPU integrada: em notebooks com duas placas, "alto desempenho" (o
+        // padrão) liga a placa dedicada a cada abertura, o que custa de
+        // centenas de ms a segundos. Interface e vídeo (já decodificado) não
+        // precisam dela. WGPU_POWER_PREF=high ainda força a dedicada.
+        setup.power_preference = eframe::wgpu::PowerPreference::from_env().unwrap_or(eframe::wgpu::PowerPreference::LowPower);
         if transparent {
             // DirectComposition: permite alfa pré-multiplicado, necessário para o
             // fundo Mica/Acrílico aparecer por trás da interface.
