@@ -35,6 +35,47 @@ const TypeDef kTypes[] = {
     {"svg", FL_KIND_IMAGE, "SVG", "Imagem vetorial SVG", "image/svg+xml"},
     {"psd", FL_KIND_IMAGE, "PSD", "Imagem do Photoshop", "image/vnd.adobe.photoshop"},
     {"tga", FL_KIND_IMAGE, "TGA", "Imagem TGA", "image/x-tga"},
+    {"jpe", FL_KIND_IMAGE, "JPEG", "Imagem JPEG", "image/jpeg"},
+    {"apng", FL_KIND_IMAGE, "PNG", "Imagem PNG animada", "image/apng"},
+    {"dib", FL_KIND_IMAGE, "BMP", "Imagem bitmap", "image/bmp"},
+    {"svgz", FL_KIND_IMAGE, "SVG", "Imagem vetorial SVG", "image/svg+xml"},
+    {"jxl", FL_KIND_IMAGE, "JXL", "Imagem JPEG XL", "image/jxl"},
+    {"jxr", FL_KIND_IMAGE, "JXR", "Imagem JPEG XR", "image/jxr"},
+    {"wdp", FL_KIND_IMAGE, "JXR", "Imagem JPEG XR", "image/jxr"},
+    {"hdp", FL_KIND_IMAGE, "JXR", "Imagem JPEG XR", "image/jxr"},
+    {"qoi", FL_KIND_IMAGE, "QOI", "Imagem QOI", "image/qoi"},
+    {"exr", FL_KIND_IMAGE, "EXR", "Imagem OpenEXR", "image/x-exr"},
+    {"hdr", FL_KIND_IMAGE, "HDR", "Imagem Radiance HDR", "image/vnd.radiance"},
+    {"dds", FL_KIND_IMAGE, "DDS", "Textura DirectDraw", "image/vnd-ms.dds"},
+    {"pbm", FL_KIND_IMAGE, "PNM", "Imagem Netpbm", "image/x-portable-bitmap"},
+    {"pgm", FL_KIND_IMAGE, "PNM", "Imagem Netpbm", "image/x-portable-graymap"},
+    {"ppm", FL_KIND_IMAGE, "PNM", "Imagem Netpbm", "image/x-portable-pixmap"},
+    {"pnm", FL_KIND_IMAGE, "PNM", "Imagem Netpbm", "image/x-portable-anymap"},
+    {"pam", FL_KIND_IMAGE, "PNM", "Imagem Netpbm", "image/x-portable-arbitrarymap"},
+    {"ff", FL_KIND_IMAGE, "FARBFELD", "Imagem farbfeld", "image/x-farbfeld"},
+    {"cur", FL_KIND_IMAGE, "ICO", "Cursor do Windows", "image/x-icon"},
+    // fotos RAW de câmera (abertas pela prévia embutida ou pelo codec do Windows)
+    {"dng", FL_KIND_IMAGE, "RAW", "Foto RAW (DNG)", "image/x-adobe-dng"},
+    {"cr2", FL_KIND_IMAGE, "RAW", "Foto RAW Canon", "image/x-canon-cr2"},
+    {"cr3", FL_KIND_IMAGE, "RAW", "Foto RAW Canon", "image/x-canon-cr3"},
+    {"crw", FL_KIND_IMAGE, "RAW", "Foto RAW Canon", "image/x-canon-crw"},
+    {"nef", FL_KIND_IMAGE, "RAW", "Foto RAW Nikon", "image/x-nikon-nef"},
+    {"nrw", FL_KIND_IMAGE, "RAW", "Foto RAW Nikon", "image/x-nikon-nrw"},
+    {"arw", FL_KIND_IMAGE, "RAW", "Foto RAW Sony", "image/x-sony-arw"},
+    {"srf", FL_KIND_IMAGE, "RAW", "Foto RAW Sony", "image/x-sony-srf"},
+    {"sr2", FL_KIND_IMAGE, "RAW", "Foto RAW Sony", "image/x-sony-sr2"},
+    {"orf", FL_KIND_IMAGE, "RAW", "Foto RAW Olympus", "image/x-olympus-orf"},
+    {"rw2", FL_KIND_IMAGE, "RAW", "Foto RAW Panasonic", "image/x-panasonic-rw2"},
+    {"raf", FL_KIND_IMAGE, "RAW", "Foto RAW Fujifilm", "image/x-fuji-raf"},
+    {"pef", FL_KIND_IMAGE, "RAW", "Foto RAW Pentax", "image/x-pentax-pef"},
+    {"srw", FL_KIND_IMAGE, "RAW", "Foto RAW Samsung", "image/x-samsung-srw"},
+    {"3fr", FL_KIND_IMAGE, "RAW", "Foto RAW Hasselblad", "image/x-hasselblad-3fr"},
+    {"erf", FL_KIND_IMAGE, "RAW", "Foto RAW Epson", "image/x-epson-erf"},
+    {"kdc", FL_KIND_IMAGE, "RAW", "Foto RAW Kodak", "image/x-kodak-kdc"},
+    {"mrw", FL_KIND_IMAGE, "RAW", "Foto RAW Minolta", "image/x-minolta-mrw"},
+    {"rwl", FL_KIND_IMAGE, "RAW", "Foto RAW Leica", "image/x-leica-rwl"},
+    {"iiq", FL_KIND_IMAGE, "RAW", "Foto RAW Phase One", "image/x-phaseone-iiq"},
+    {"x3f", FL_KIND_IMAGE, "RAW", "Foto RAW Sigma", "image/x-sigma-x3f"},
 
     {"mp4", FL_KIND_VIDEO, "MP4", "Vídeo MP4", "video/mp4"},
     {"m4v", FL_KIND_VIDEO, "M4V", "Vídeo M4V", "video/x-m4v"},
@@ -165,7 +206,21 @@ const char* sniff(const std::vector<uint8_t>& b, const std::string& ext) {
   if (starts(b, 0, "\x89PNG\r\n\x1a\n", 8)) return "PNG";
   if (starts(b, 0, "\xFF\xD8\xFF", 3)) return "JPEG";
   if (starts(b, 0, "GIF87a", 6) || starts(b, 0, "GIF89a", 6)) return "GIF";
-  if (starts(b, 0, "II*\0", 4) || starts(b, 0, "MM\0*", 4)) return "TIFF";
+  // RAW de câmera com cabeçalho próprio ou TIFF com extensão de RAW
+  if (starts(b, 0, "FUJIFILMCCD-RAW", 15) || starts(b, 0, "IIRO", 4) || starts(b, 0, "IIRS", 4) ||
+      starts(b, 0, "MMOR", 4) || starts(b, 0, "IIU\0", 4) || starts(b, 0, "\0MRM", 4) || starts(b, 0, "FOVb", 4))
+    return "RAW";
+  if (starts(b, 0, "II*\0", 4) || starts(b, 0, "MM\0*", 4)) {
+    const TypeDef* e = by_ext(ext);
+    return (e && std::strcmp(e->format, "RAW") == 0) ? "RAW" : "TIFF";
+  }
+  if (starts(b, 0, "\xFF\x0A", 2) || starts(b, 0, "\0\0\0\x0CJXL \r\n\x87\n", 12)) return "JXL";
+  if (starts(b, 0, "II\xBC", 3)) return "JXR";
+  if (starts(b, 0, "qoif", 4)) return "QOI";
+  if (starts(b, 0, "\x76\x2F\x31\x01", 4)) return "EXR";
+  if (starts(b, 0, "#?RADIANCE", 10) || starts(b, 0, "#?RGBE", 6)) return "HDR";
+  if (starts(b, 0, "DDS ", 4)) return "DDS";
+  if (starts(b, 0, "farbfeld", 8)) return "FARBFELD";
   if (starts(b, 0, "RIFF", 4)) {
     if (starts(b, 8, "WEBP", 4)) return "WEBP";
     if (starts(b, 8, "WAVE", 4)) return "WAV";
@@ -175,6 +230,7 @@ const char* sniff(const std::vector<uint8_t>& b, const std::string& ext) {
     std::string brand(b.begin() + 8, b.begin() + std::min<size_t>(12, b.size()));
     if (brand == "heic" || brand == "heix" || brand == "hevc" || brand == "hevx" || brand == "heim" || brand == "heis" || brand == "mif1" || brand == "msf1") return "HEIC";
     if (brand == "avif" || brand == "avis") return "AVIF";
+    if (brand == "crx ") return "RAW";
     if (brand == "M4A " || brand == "M4B ") return "M4A";
     if (brand == "qt  ") return "MOV";
     if (brand == "3gp4" || brand == "3gp5" || brand == "3g2a") return "3GP";

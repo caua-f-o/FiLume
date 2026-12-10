@@ -78,6 +78,7 @@ struct Hub {
     logo: Option<egui::TextureHandle>,
     logo_pdf: Option<egui::TextureHandle>,
     logo_video: Option<egui::TextureHandle>,
+    logo_image: Option<egui::TextureHandle>,
     apps: Vec<AppInfo>,
     recents: Vec<core::Recent>,
     pending: Vec<Pending>,
@@ -106,6 +107,7 @@ impl Hub {
             logo: filume_ui::texture_from_png(ctx, "logo", filume_ui::LOGO_PNG),
             logo_pdf: filume_ui::texture_from_png(ctx, "logo-pdf", filume_ui::LOGO_PDF_PNG),
             logo_video: filume_ui::texture_from_png(ctx, "logo-video", filume_ui::LOGO_VIDEO_PNG),
+            logo_image: filume_ui::texture_from_png(ctx, "logo-image", filume_ui::LOGO_IMAGE_PNG),
             apps: core::apps(),
             recents: core::recents::list(),
             pending: Vec::new(),
@@ -593,6 +595,7 @@ impl Hub {
                     let logo = match app.id.as_str() {
                         "filume.pdf" => self.logo_pdf.as_ref(),
                         "filume.video" => self.logo_video.as_ref(),
+                        "filume.image" => self.logo_image.as_ref(),
                         _ => None,
                     };
                     if logo.is_some() {

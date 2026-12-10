@@ -18,6 +18,7 @@ use theme::{font, font_semibold};
 pub const LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo_256.png");
 pub const LOGO_PDF_PNG: &[u8] = include_bytes!("../../../assets/logo_pdf_256.png");
 pub const LOGO_VIDEO_PNG: &[u8] = include_bytes!("../../../assets/logo_video_256.png");
+pub const LOGO_IMAGE_PNG: &[u8] = include_bytes!("../../../assets/logo_image_256.png");
 
 // ----------------------------------------------------------------- texturas
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/filume-core", "crates/filume-ui", "apps/filume", "apps/filume-pdf", "apps/filume-motion"]
+members = ["crates/filume-core", "crates/filume-ui", "apps/filume", "apps/filume-pdf", "apps/filume-motion", "apps/filume-img"]
 
 [workspace.package]
 version = "1.0.0"

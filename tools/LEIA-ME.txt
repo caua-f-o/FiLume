@@ -4,7 +4,7 @@ FiLume V1.0 (Windows 10/11, 64 bits)
 Versão portátil: não há instalador. Extraia a pasta FiLume inteira para onde
 quiser (Documentos, pen drive...) e execute FiLume.exe.
 
-O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiMotion) e os
+O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiMotion, FiIMG) e os
 motores que eles usam são baixados pela própria central, do GitHub do FiLume
 (github.com/caua-f-o/FiLume), quando você quiser — veja "APPS, COMPONENTES E
 ATUALIZAÇÕES" abaixo.
@@ -31,6 +31,9 @@ Instalados pela central (Apps › Componentes):
                     MP4, MKV, WebM, AVI, MOV, WMV e outros, com legendas,
                     faixas de áudio, capítulos, lista de reprodução, tela
                     cheia e legenda automática. Veja "FIMOTION" abaixo.
+  FiIMG.exe         Visualizador de fotos e imagens: JPEG, PNG, HEIC, WebP,
+                    AVIF, GIF/WebP/PNG animados, TIFF, BMP, ICO, SVG, PSD,
+                    JPEG XL, RAW de câmera e outros. Veja "FIIMG" abaixo.
   engines\mpv\      Motor de vídeo do FiMotion (libmpv, GPLv2+).
   engines\whisper\  Reconhecimento de fala da legenda automática do FiMotion
                     (whisper.cpp, MIT). Opcional: o FiMotion oferece baixar
@@ -45,7 +48,8 @@ Instalados pela central (Apps › Componentes):
   engines\naps2\    NAPS2 portátil (GPLv2). O FiPDF usa a pdfium.dll dele
                     para ler/gerar PDFs, e o NAPS2.Console.exe para
                     digitalização, OCR e e-mail.
-  engines\heif\     Fotos HEIC/HEIF do iPhone no FiPDF (libheif, LGPL-3.0).
+  engines\heif\     Fotos HEIC/HEIF do iPhone no FiPDF e no FiIMG (libheif,
+                    LGPL-3.0).
   fonts\           Fontes de métricas compatíveis do editor de texto do FiPDF.
   data\             Criada no primeiro uso: configurações, recentes e
                     downloads em andamento (modo portátil). Se a pasta não
@@ -57,7 +61,7 @@ APPS, COMPONENTES E ATUALIZAÇÕES
     Apps › Componentes › Instalar. A central mostra o que será baixado
     (o app e os motores de que ele precisa), o tamanho e o espaço em disco.
     Ao importar um arquivo de um app que ainda não está instalado, o aviso
-    de abertura oferece "Instalar o FiPDF/FiMotion".
+    de abertura oferece "Instalar o FiPDF/FiMotion/FiIMG".
   * Atualizar: a central procura versões novas ao abrir (uma vez por dia;
     desligue em Opções › Atualizações) e mostra um selo em Apps e uma faixa
     "Versão X disponível". Só o que mudou é baixado. Se a própria central
@@ -277,6 +281,10 @@ VISUALIZAÇÃO RÁPIDA (abrir arquivos pelo Explorador)
   página. PDFs com senha pedem a senha no FiPDF completo. Vários arquivos
   de uma vez, imagens ou o FiPDF aberto sem arquivo continuam abrindo o
   aplicativo completo.
+  Uma foto aberta com o FiIMG aparece só com a imagem sobre fundo escuro e
+  a barra flutuante (anterior/próxima da pasta, zoom, girar e tela cheia).
+  "Abrir no FiIMG" mostra as miniaturas da pasta, as informações da foto e
+  as Opções, na mesma imagem.
   Um vídeo aberto com o FiMotion aparece só com o vídeo e os controles de
   reprodução (inclusive legendas e faixas de áudio). "Abrir no FiMotion"
   mostra a lista de reprodução, o Dividir, o Comprimir, a legenda automática
@@ -292,6 +300,47 @@ VISUALIZAÇÃO RÁPIDA (abrir arquivos pelo Explorador)
   tempo levou cada etapa.
   Para abrir direto no aplicativo completo pela linha de comando, use
   "--completo" (ex.: FiPDF.exe --completo arquivo.pdf).
+
+FIIMG (FOTOS E IMAGENS)
+-----------------------
+  * Abra uma foto pelo Explorador, pela central, pelo botão Abrir (Ctrl+O)
+    ou soltando na janela. As outras imagens da mesma pasta ficam a uma
+    seta de distância (← / →, ordem de nome natural: IMG_2 antes de IMG_10).
+    Soltar uma pasta abre a primeira imagem dela.
+  * Zoom: roda do mouse ou pinça no touchpad (em volta do ponteiro), + e -,
+    0 ajusta à janela, 1 mostra o tamanho real; duplo clique alterna entre
+    ajustar e 100%. Com zoom, arraste para mover. R / L giram a
+    visualização (o arquivo não é alterado). F ou F11: tela cheia; Esc sai.
+    Ctrl+C copia a imagem (em tamanho real) e o arquivo. F1 lista os atalhos.
+  * O FiIMG completo mostra a faixa de miniaturas da pasta e o painel de
+    informações (I): dimensões, formato, tamanho e, em fotos de câmera ou
+    celular, data em que foi tirada, câmera, lente e exposição (EXIF).
+  * Formatos e como cada um é aberto:
+      - JPEG, PNG, GIF, WebP, TIFF, BMP, ICO/CUR, TGA, QOI, Netpbm, HDR,
+        OpenEXR, DDS, farbfeld: pelo próprio FiIMG, em qualquer Windows.
+        A rotação gravada pela câmera (EXIF) é aplicada.
+      - GIF, WebP e PNG animados (APNG) tocam a animação.
+      - SVG/SVGZ: desenhado em alta resolução (vetorial).
+      - JPEG XL: pelo próprio FiIMG.
+      - PSD: a imagem final salva pelo Photoshop (sem camadas).
+      - HEIC/HEIF (iPhone): pelo componente engines\heif (instalado com o
+        FiIMG). Sem ele, pelas "Extensões de Imagem HEIF" da Microsoft Store
+        ou pelo motor engines\ffmpeg, se estiver instalado.
+      - AVIF: pelo Windows (Windows 11 já traz o codec; no Windows 10,
+        instale a "Extensão de Vídeo AV1" da Microsoft Store).
+      - RAW de câmera (DNG, CR2, CR3, NEF, ARW, ORF, RW2, RAF, PEF e
+        outros): mostra a prévia JPEG que a câmera grava dentro do arquivo
+        (normalmente do tamanho da foto). Se o arquivo não tiver prévia, usa
+        o codec do Windows ("Extensão de Imagem Bruta" da Microsoft Store).
+      - JPEG XR: só pelo codec do Windows.
+    Imagens muito grandes são reduzidas para a tela (até 8192 px no lado
+    maior); as dimensões mostradas são as originais.
+  * Opções > Arquivos de imagem: o FiIMG aparece no "Abrir com" do Windows e
+    pode ser escolhido como app padrão; cada formato ganha o seu ícone.
+    "No Explorador, as imagens mostram" escolhe entre a prévia da foto (o
+    padrão do Windows) e o ícone do formato.
+  * Ainda não há edição: esta é a primeira etapa do FiIMG (visualizar). As
+    ferramentas de edição entram nas próximas versões.
 
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------
@@ -671,8 +720,8 @@ OBSERVAÇÕES DO PROTÓTIPO
     usa o decodificador do Windows (Extensões AV1 da Microsoft Store).
   * Os demais apps do ecossistema aparecem como "Em breve" com nomes
     provisórios. Arquivos desses tipos podem ser abertos com o app padrão
-    do Windows (o aviso de abertura oferece essa opção). Imagens podem ser
-    enviadas ao FiPDF para virar PDF.
+    do Windows (o aviso de abertura oferece essa opção). Imagens abrem no
+    FiIMG e também podem ser enviadas ao FiPDF para virar PDF.
   * OCR: o português já vem instalado (engines\naps2\Data\components).
     Para outros idiomas, use "Baixar idioma" no diálogo de OCR (requer
     internet; o pacote é instalado pelo NAPS2).

@@ -21,6 +21,7 @@
 #     FiLume.exe            central do ecossistema
 #     FiPDF.exe             app de PDF
 #     FiMotion.exe           player de vídeo
+#     FiIMG.exe              visualizador de imagens
 #     engines/mpv/          motor de vídeo (libmpv + carregador do Vulkan)
 #     engines/whisper/      reconhecimento de fala (legenda automática do FiMotion)
 #     engines/ffmpeg/       motor de edição de vídeo (Dividir do FiMotion)
@@ -42,12 +43,12 @@ if [ "$PUBLICAR" = 1 ]; then
 else
   export FILUME_UPDATE_SOURCE=../FiLume-modulos
 fi
-cargo build --release --target "$TARGET" -p filume -p filume-pdf -p filume-motion
+cargo build --release --target "$TARGET" -p filume -p filume-pdf -p filume-motion -p filume-img
 
 STAGE="$ROOT/dist/FiLume"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/engines" "$STAGE/licenses"
-cp "target/$TARGET/release/FiLume.exe" "target/$TARGET/release/FiPDF.exe" "target/$TARGET/release/FiMotion.exe" "$STAGE/"
+cp "target/$TARGET/release/FiLume.exe" "target/$TARGET/release/FiPDF.exe" "target/$TARGET/release/FiMotion.exe" "target/$TARGET/release/FiIMG.exe" "$STAGE/"
 # motor de vídeo do FiMotion (libmpv da compilação shinchiro; ver licenses/CODIGO-FONTE-GPL-LGPL.txt)
 [ -s "$ROOT/dist-extra/mpv/libmpv-2.dll" ] || bash "$ROOT/tools/fetch_mpv.sh"
 mkdir -p "$STAGE/engines/mpv/vulkan"

@@ -217,6 +217,7 @@ pub fn known(id: &str) -> (String, Kind) {
         "filume" => ("FiLume (central)", Kind::Base),
         "fipdf" => ("FiPDF", Kind::App),
         "fimotion" => ("FiMotion", Kind::App),
+        "fiimg" => ("FiIMG", Kind::App),
         "engine-naps2" => ("Motor de PDF e digitalização", Kind::Engine),
         "engine-heif" => ("Suporte a HEIC/HEIF", Kind::Engine),
         "engine-mpv" => ("Motor de vídeo", Kind::Engine),
@@ -232,6 +233,7 @@ pub fn module_for_app(app_id: &str) -> Option<&'static str> {
     match app_id {
         "filume.pdf" => Some("fipdf"),
         "filume.video" => Some("fimotion"),
+        "filume.image" => Some("fiimg"),
         _ => None,
     }
 }
@@ -314,6 +316,9 @@ pub fn installed() -> Installed {
     }
     let motion: Vec<String> = ["FiVideo.exe", "FiMotion.exe"].iter().filter_map(|f| found(f)).collect();
     add("fimotion", motion);
+    if let Some(f) = found("FiIMG.exe") {
+        add("fiimg", vec![f]);
+    }
     for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif")] {
         add(id, files_under(&root, dir));
     }

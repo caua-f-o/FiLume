@@ -35,6 +35,8 @@ MODULES = [
      ["FiPDF.exe", "fonts/", "licenses/LICENCA-Carlito", "licenses/LICENCA-Caladea", "licenses/LICENCA-Liberation", "licenses/LICENCA-fontes"]),
     ("fimotion", "FiMotion", "app", "Assista a vídeos em qualquer formato, com legenda automática.", ["engine-mpv"], "FiMotion.exe", ["FiVideo.exe"],
      ["FiMotion.exe"]),
+    ("fiimg", "FiIMG", "app", "Veja fotos e imagens em qualquer formato: JPEG, PNG, HEIC, WebP, AVIF, GIF, SVG, RAW e outros.", ["engine-heif"], "FiIMG.exe", [],
+     ["FiIMG.exe"]),
     ("engine-naps2", "Motor de PDF e digitalização", "engine", "NAPS2 e PDFium: abrir e gerar PDFs, digitalizar, OCR (português incluído) e e-mail.", [], "", [],
      ["engines/naps2/", "licenses/NAPS2-LICENSE.txt", "licenses/PDFium-LICENSE.txt", "licenses/Tesseract-tessdata-LICENCA.txt"]),
     ("engine-heif", "Suporte a HEIC/HEIF", "engine", "Abre fotos HEIC/HEIF (iPhone e outros).", [], "", [],

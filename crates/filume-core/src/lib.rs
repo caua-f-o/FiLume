@@ -19,6 +19,7 @@ pub mod vsplit;
 pub mod vcompress;
 pub mod vedit;
 pub mod modules;
+pub mod photo;
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;

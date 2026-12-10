@@ -15,3 +15,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ab_glyph = "0.2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# FiIMG: decodificadores de imagem em Rust puro (sem DLLs extras)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp", "ico", "tga", "pnm", "qoi", "hdr", "exr", "dds", "ff"] }
+resvg = "0.45"
+jxl-oxide = "0.12"

@@ -95,10 +95,72 @@ function movie(t, size) {
   ${mid}</svg>`;
 }
 
+// Formatos de imagem: [extensão, sigla, cor]. A ordem é a mesma de IMAGE_TYPES
+// do FiIMG (o ícone de recurso de cada um é 10 + posição). "image" é o
+// genérico (recurso 2). Desenho: moldura de foto (cantos arredondados) com o
+// "photo" do Tabler (sol e montanhas); de 24 px para cima a sigla vai numa
+// faixa embaixo e a paisagem encolhe para cima.
+const IMAGE = [
+  ['jpg', 'JPG', '#D9650B'],
+  ['jpeg', 'JPEG', '#D9650B'],
+  ['jpe', 'JPE', '#D9650B'],
+  ['jfif', 'JFIF', '#D9650B'],
+  ['png', 'PNG', '#2E7D32'],
+  ['apng', 'APNG', '#2E7D32'],
+  ['gif', 'GIF', '#8E24AA'],
+  ['webp', 'WEBP', '#1565C0'],
+  ['bmp', 'BMP', '#546E7A'],
+  ['dib', 'DIB', '#546E7A'],
+  ['tif', 'TIF', '#6D4C41'],
+  ['tiff', 'TIFF', '#6D4C41'],
+  ['ico', 'ICO', '#00838F'],
+  ['heic', 'HEIC', '#C2185B'],
+  ['heif', 'HEIF', '#C2185B'],
+  ['avif', 'AVIF', '#3949AB'],
+  ['jxl', 'JXL', '#00796B'],
+  ['svg', 'SVG', '#B86E00'],
+  ['psd', 'PSD', '#1A4E8A'],
+  ['tga', 'TGA', '#5D4037'],
+  ['qoi', 'QOI', '#7B1FA2'],
+  ['exr', 'EXR', '#37474F'],
+  ['hdr', 'HDR', '#37474F'],
+  ['dng', 'DNG', '#424242'],
+  ['cr2', 'CR2', '#424242'],
+  ['cr3', 'CR3', '#424242'],
+  ['nef', 'NEF', '#424242'],
+  ['arw', 'ARW', '#424242'],
+  ['orf', 'ORF', '#424242'],
+  ['rw2', 'RW2', '#424242'],
+  ['raf', 'RAF', '#424242'],
+  ['pef', 'PEF', '#424242'],
+];
+for (const [ext, label, color] of IMAGE) TYPES[`image_${ext}`] = { photo: true, label, color };
+TYPES.image = { photo: true, label: '', color: '#1F8FD8' };
+
+function photo(t, size) {
+  const small = size < 24 || !t.label;
+  let art;
+  if (small) {
+    art = `<circle cx="8.3" cy="8.6" r="1.9" fill="${TEXT}"/>
+  <path d="M3.4 17.6l4.9 -5.2l3.6 3.7l2.6 -2.6l6.1 5.9v0.6h-17.2z" fill="${TEXT}"/>`;
+  } else {
+    const w = t.label.length >= 4 ? 16.2 : t.label.length === 3 ? 13.4 : 9.6;
+    art = `<circle cx="8.2" cy="6.9" r="1.35" fill="${TEXT}"/>
+  <path d="M4.2 12.2l3.6 -3.6l2.6 2.6l2 -2l3.7 3.0z" fill="${TEXT}" fill-opacity=".92"/>
+  <rect x="3" y="13" width="18" height="7" rx="1.3" fill="#000" fill-opacity=".2"/>
+  <text x="12" y="18.75" text-anchor="middle" font-family="Inter" font-weight="800" font-size="5.9"
+      textLength="${w}" lengthAdjust="spacingAndGlyphs" fill="${TEXT}">${t.label}</text>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24">
+  <rect x="2" y="3" width="20" height="18" rx="2.6" fill="${t.color}"/>
+  ${art}</svg>`;
+}
+
 const SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 
 function svg(t, size) {
   if (t.movie) return movie(t, size);
+  if (t.photo) return photo(t, size);
   // a sigla é reduzida para caber na parte de baixo da folha; o traço é
   // engrossado na mesma proporção para continuar legível em 16 px
   const sw = size <= 24 ? 2.7 : size <= 48 ? 2.5 : 2.3;

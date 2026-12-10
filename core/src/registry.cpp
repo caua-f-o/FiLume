@@ -29,8 +29,8 @@ struct AppDef {
 const AppDef kApps[] = {
     {"filume.pdf", "FiPDF", "Digitalize, organize, edite e salve PDFs", "FiPDF.exe",
      bit(FL_KIND_PDF) | bit(FL_KIND_IMAGE), 0xF2683C, true},
-    {"filume.image", "FiLume Imagens", "Visualizador e editor de imagens · nome provisório", "FiLume_Image.exe",
-     bit(FL_KIND_IMAGE), 0x41B6E6, false},
+    {"filume.image", "FiIMG", "Veja fotos e imagens em qualquer formato", "FiIMG.exe", bit(FL_KIND_IMAGE), 0x41B6E6,
+     true},
     {"filume.video", "FiMotion", "Assista a vídeos em qualquer formato", "FiMotion.exe", bit(FL_KIND_VIDEO),
      0xA77BF3, true},
     {"filume.audio", "FiLume Áudio", "Player de música e áudio · nome provisório", "FiLume_Audio.exe",

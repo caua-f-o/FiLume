@@ -1,0 +1,63 @@
+#include <winver.h>
+1 ICON "../../assets/filume_image.ico"
+// ícones dos arquivos de imagem quando o FiIMG está associado: 2 = genérico;
+// 10.. = um por formato, na ordem de IMAGE_TYPES
+2 ICON "../../assets/filetype_image.ico"
+10 ICON "../../assets/filetype_image_jpg.ico"
+11 ICON "../../assets/filetype_image_jpeg.ico"
+12 ICON "../../assets/filetype_image_jpe.ico"
+13 ICON "../../assets/filetype_image_jfif.ico"
+14 ICON "../../assets/filetype_image_png.ico"
+15 ICON "../../assets/filetype_image_apng.ico"
+16 ICON "../../assets/filetype_image_gif.ico"
+17 ICON "../../assets/filetype_image_webp.ico"
+18 ICON "../../assets/filetype_image_bmp.ico"
+19 ICON "../../assets/filetype_image_dib.ico"
+20 ICON "../../assets/filetype_image_tif.ico"
+21 ICON "../../assets/filetype_image_tiff.ico"
+22 ICON "../../assets/filetype_image_ico.ico"
+23 ICON "../../assets/filetype_image_heic.ico"
+24 ICON "../../assets/filetype_image_heif.ico"
+25 ICON "../../assets/filetype_image_avif.ico"
+26 ICON "../../assets/filetype_image_jxl.ico"
+27 ICON "../../assets/filetype_image_svg.ico"
+28 ICON "../../assets/filetype_image_psd.ico"
+29 ICON "../../assets/filetype_image_tga.ico"
+30 ICON "../../assets/filetype_image_qoi.ico"
+31 ICON "../../assets/filetype_image_exr.ico"
+32 ICON "../../assets/filetype_image_hdr.ico"
+33 ICON "../../assets/filetype_image_dng.ico"
+34 ICON "../../assets/filetype_image_cr2.ico"
+35 ICON "../../assets/filetype_image_cr3.ico"
+36 ICON "../../assets/filetype_image_nef.ico"
+37 ICON "../../assets/filetype_image_arw.ico"
+38 ICON "../../assets/filetype_image_orf.ico"
+39 ICON "../../assets/filetype_image_rw2.ico"
+40 ICON "../../assets/filetype_image_raf.ico"
+41 ICON "../../assets/filetype_image_pef.ico"
+1 24 "app.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041604B0"
+    BEGIN
+      VALUE "CompanyName", "FiLume"
+      VALUE "FileDescription", "FiIMG"
+      VALUE "FileVersion", "1.0.0"
+      VALUE "InternalName", "FiIMG"
+      VALUE "OriginalFilename", "FiIMG.exe"
+      VALUE "ProductName", "FiIMG"
+      VALUE "ProductVersion", "1.0.0"
+      VALUE "LegalCopyright", "Copyright (C) 2026 FiLume"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0416, 1200
+  END
+END
