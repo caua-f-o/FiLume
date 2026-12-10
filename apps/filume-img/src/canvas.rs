@@ -283,6 +283,25 @@ impl Gallery {
         self.zoom.is_none()
     }
 
+    /// Parte visível da imagem, em frações dela (sem o giro da visualização):
+    /// (centro x, centro y, largura visível, altura visível).
+    pub fn view_region(&self) -> (f32, f32, f32, f32) {
+        let Some(Slot::Ready(s)) = self.cache.get(self.path()) else { return (0.5, 0.5, 1.0, 1.0) };
+        let (w, h) = (s.width.max(1) as f32, s.height.max(1) as f32);
+        let sc = self.last_scale.max(1e-6);
+        // deslocamento do centro da vista ao centro da imagem, desfeito o giro
+        let d = -self.pan;
+        let (dx, dy) = match self.rot % 4 {
+            0 => (d.x, d.y),
+            1 => (d.y, -d.x),
+            2 => (-d.x, -d.y),
+            _ => (-d.y, d.x),
+        };
+        let a = self.last_area.size();
+        let (aw, ah) = if self.rot % 2 == 1 { (a.y, a.x) } else { (a.x, a.y) };
+        ((0.5 + dx / (w * sc)).clamp(0.0, 1.0), (0.5 + dy / (h * sc)).clamp(0.0, 1.0), (aw / (w * sc)).min(1.0), (ah / (h * sc)).min(1.0))
+    }
+
     /// Zoom em relação ao tamanho real (1 = 100%).
     pub fn zoom_percent(&self, ppp: f32) -> f32 {
         self.last_scale * ppp * 100.0

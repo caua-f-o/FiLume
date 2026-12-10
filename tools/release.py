@@ -47,6 +47,8 @@ MODULES = [
      ["engines/whisper/", "licenses/LICENCA-whisper.cpp.txt", "licenses/LICENCA-winpthreads.txt", "licenses/LICENCA-Silero-VAD.txt"]),
     ("engine-ffmpeg", "Motor de edição de vídeo", "engine", "FFmpeg com x264/x265: dividir vídeos com corte exato no FiMotion.", [], "", [],
      ["engines/ffmpeg/", "licenses/LICENCA-FFmpeg", "licenses/LICENCA-x264", "licenses/LICENCA-x265"]),
+    ("engine-upscale", "Ampliação com IA", "engine", "Real-ESRGAN no ncnn: aumenta a resolução de fotos e ilustrações com nitidez real no FiIMG, no próprio computador.", [], "", [],
+     ["engines/upscale/", "licenses/LICENCA-ncnn.txt", "licenses/LICENCA-glslang.txt", "licenses/LICENCA-Real-ESRGAN.txt"]),
 ]
 
 

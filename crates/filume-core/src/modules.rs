@@ -223,6 +223,7 @@ pub fn known(id: &str) -> (String, Kind) {
         "engine-mpv" => ("Motor de vídeo", Kind::Engine),
         "engine-whisper" => ("Reconhecimento de fala", Kind::Engine),
         "engine-ffmpeg" => ("Motor de edição de vídeo", Kind::Engine),
+        "engine-upscale" => ("Ampliação com IA", Kind::Engine),
         _ => (id, if id.starts_with("engine-") { Kind::Engine } else { Kind::App }),
     };
     (n.to_string(), k)
@@ -319,7 +320,7 @@ pub fn installed() -> Installed {
     if let Some(f) = found("FiIMG.exe") {
         add("fiimg", vec![f]);
     }
-    for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif")] {
+    for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif"), ("engines/ffmpeg", "engine-ffmpeg"), ("engines/upscale", "engine-upscale")] {
         add(id, files_under(&root, dir));
     }
     s

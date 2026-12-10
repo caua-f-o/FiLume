@@ -397,3 +397,11 @@ pub const VIDEO_PLUS: &str = "\u{ed21}";
 pub const PHOTO_VIDEO: &str = "\u{fc95}";
 /// ti-background
 pub const BACKGROUND: &str = "\u{fd2c}";
+/// ti-circle
+pub const RADIO_BUTTON: &str = "\u{ea6b}";
+/// ti-circle-dot
+pub const RADIO_BUTTON_CHECKED: &str = "\u{efb1}";
+/// ti-cpu
+pub const CPU: &str = "\u{ef8e}";
+/// ti-arrows-horizontal
+pub const ARROWS_HORIZONTAL: &str = "\u{eb59}";

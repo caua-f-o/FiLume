@@ -50,6 +50,9 @@ Instalados pela central (Apps › Componentes):
                     digitalização, OCR e e-mail.
   engines\heif\     Fotos HEIC/HEIF do iPhone no FiPDF e no FiIMG (libheif,
                     LGPL-3.0).
+  engines\upscale\  "Melhorar resolução" do FiIMG: ampliação com IA
+                    (Real-ESRGAN no ncnn, cerca de 60 MB). Opcional: o FiIMG
+                    oferece baixar quando você abre a ferramenta pela 1ª vez.
   fonts\           Fontes de métricas compatíveis do editor de texto do FiPDF.
   data\             Criada no primeiro uso: configurações, recentes e
                     downloads em andamento (modo portátil). Se a pasta não
@@ -339,8 +342,38 @@ FIIMG (FOTOS E IMAGENS)
     pode ser escolhido como app padrão; cada formato ganha o seu ícone.
     "No Explorador, as imagens mostram" escolhe entre a prévia da foto (o
     padrão do Windows) e o ícone do formato.
-  * Ainda não há edição: esta é a primeira etapa do FiIMG (visualizar). As
-    ferramentas de edição entram nas próximas versões.
+
+MELHORAR RESOLUÇÃO (FiIMG)
+--------------------------
+  Aumenta a resolução de fotos e ilustrações com inteligência artificial, no
+  próprio computador (nada é enviado para a internet). Não é só "esticar":
+  a IA reconstrói contornos e texturas e remove ruído, borrão e os blocos da
+  compressão JPEG, deixando a imagem visivelmente mais nítida.
+  * Abra com o botão de brilho na barra superior ou a tecla E. Na 1ª vez, o
+    FiIMG baixa o componente engines\upscale (cerca de 60 MB).
+  * Tipo de imagem (o FiIMG sugere um, pelo conteúdo):
+      - Foto: fotos reais; o melhor resultado, o mais lento.
+      - Ilustração: desenhos, anime, logotipos e capturas de tela.
+      - Rápido: qualquer imagem, bem mais rápido; com o controle "Remoção de
+        ruído" (menos = preserva grão e detalhes finos; mais = mais limpa).
+  * Tamanho: 1× (mesmo tamanho, só mais nítida e limpa), 2×, 3× ou 4×. A
+    imagem final pode ter até 100 megapixels.
+  * Prévia: melhora só um pedaço (a parte que está na tela ou a escolhida no
+    mapa) em poucos segundos e mostra Antes | Depois com uma divisória que
+    você arrasta. A prévia também mede a velocidade do seu computador e
+    mostra quanto tempo a imagem inteira vai levar.
+  * "Melhorar a imagem inteira" mostra o progresso, o tempo restante e
+    "Cancelar". Depois, "Salvar como…" grava em PNG (sem perda) ou JPEG
+    com um nome novo, por exemplo "foto (2x).png": o original nunca é
+    substituído.
+  * Placa de vídeo: com uma placa compatível com Vulkan (NVIDIA, AMD ou
+    Intel com driver atualizado), a ampliação é muitas vezes mais rápida.
+    Sem ela, usa o processador (funciona, mas fotos grandes podem levar
+    minutos). Se a placa der problema, desligue "Usar a placa de vídeo".
+  * Limitações: os dados EXIF (data, câmera) não são copiados para a imagem
+    salva; GIFs e WebPs animados são ampliados só no primeiro quadro. Em
+    fotos já nítidas, o tipo Foto pode alisar texturas muito finas: compare
+    na prévia e, se preferir, use Rápido com menos remoção de ruído.
 
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------
@@ -782,5 +815,10 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   FFmpeg 7.1.1 (LGPL/GPL, compilado com --enable-gpl), x264 e x265 (GPL v2
   ou posterior), em engines\ffmpeg: motor do Dividir e do Comprimir do
   FiMotion (inclui o codificador AAC e a libswresample do FFmpeg).
+  ncnn (BSD-3-Clause, Tencent) e glslang (BSD-3/Apache-2.0 e outras,
+  Khronos), em engines\upscale: motor da ampliação com IA.
+  Modelos Real-ESRGAN (BSD-3-Clause, Xintao Wang): RealESRGAN_x4plus,
+  RealESRGAN_x4plus_anime_6B e realesr-general-x4v3, convertidos para o
+  ncnn pelo FiLume (tools/upscale).
   Onde obter o código-fonte dos componentes GPL/LGPL:
   CODIGO-FONTE-GPL-LGPL.txt

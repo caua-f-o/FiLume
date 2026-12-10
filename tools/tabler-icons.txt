@@ -196,3 +196,7 @@ LAYERS stack-2
 VIDEO_PLUS video-plus
 PHOTO_VIDEO photo-video
 BACKGROUND background
+RADIO_BUTTON circle
+RADIO_BUTTON_CHECKED circle-dot
+CPU cpu
+ARROWS_HORIZONTAL arrows-horizontal

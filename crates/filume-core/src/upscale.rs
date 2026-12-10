@@ -10,6 +10,9 @@
 //! melhorar) e 4×.
 
 use crate::{ffi, last_error, path_c, take_cstr, Result};
+
+/// Módulo que traz o motor e os modelos.
+pub const ENGINE_MODULE: &str = "engine-upscale";
 use std::ffi::{c_void, CStr};
 use std::path::{Path, PathBuf};
 

@@ -9,6 +9,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod canvas;
+mod enhance;
 mod thumbs;
 
 use canvas::{Act, Gallery};
@@ -144,6 +145,7 @@ struct ImgApp {
     gallery: Option<Gallery>,
     thumbs: thumbs::Thumbs,
     info_open: bool,
+    enhance: enhance::Enhance,
     options_open: bool,
     keys_open: bool,
     fullscreen: bool,
@@ -169,6 +171,7 @@ impl ImgApp {
             gallery: None,
             thumbs: thumbs::Thumbs::new(ctx),
             info_open: core::settings::get_bool("img.info", true),
+            enhance: enhance::Enhance::default(),
             options_open: false,
             keys_open: false,
             fullscreen: false,
@@ -334,6 +337,10 @@ impl ImgApp {
                     self.keys_open = true;
                 }
                 if has {
+                    let col = if self.enhance.open { Some(p.primary) } else { None };
+                    if widgets::icon_button_sized(ui, icons::SPARKLE, "Melhorar resolução com IA (E)", 36.0, col).clicked() {
+                        self.enhance.toggle();
+                    }
                     let col = if self.info_open { Some(p.primary) } else { None };
                     if widgets::icon_button_sized(ui, icons::INFO, "Informações (I)", 36.0, col).clicked() {
                         self.toggle_info();
@@ -569,7 +576,7 @@ impl ImgApp {
         }
         let p = theme::palette(ctx);
         let mut open = true;
-        let rows: [(&str, &str); 12] = [
+        let rows: [(&str, &str); 13] = [
             ("← / →", "Imagem anterior / próxima da pasta"),
             ("Home / End", "Primeira / última imagem"),
             ("Roda do mouse", "Aproximar e afastar no ponteiro"),
@@ -581,6 +588,7 @@ impl ImgApp {
             ("F11 ou F", "Tela cheia"),
             ("Ctrl + C", "Copiar a imagem"),
             ("I", "Mostrar/ocultar informações"),
+            ("E", "Melhorar resolução com IA"),
             ("Ctrl + O", "Abrir imagem"),
         ];
         egui::Modal::new(egui::Id::new("keys")).frame(widgets::dialog_frame(&p)).show(ctx, |ui| {
@@ -737,15 +745,20 @@ impl ImgApp {
         if ctx.wants_keyboard_input() {
             return;
         }
-        let (open, close, info, keys) = ctx.input(|i| {
+        let (open, close, info, keys, enh) = ctx.input(|i| {
             (
                 i.modifiers.command && i.key_pressed(egui::Key::O),
                 i.modifiers.command && i.key_pressed(egui::Key::W),
                 !i.modifiers.command && i.key_pressed(egui::Key::I),
                 i.key_pressed(egui::Key::F1),
+                !i.modifiers.command && i.key_pressed(egui::Key::E),
             )
         });
         if self.simple {
+            if enh && self.gallery.is_some() {
+                self.leave_simple();
+                self.enhance.open = true;
+            }
             return;
         }
         if open {
@@ -754,7 +767,11 @@ impl ImgApp {
         if close && self.gallery.is_some() {
             self.close_image();
         }
+        if enh && self.gallery.is_some() {
+            self.enhance.toggle();
+        }
         if info && self.gallery.is_some() {
+            self.enhance.close();
             self.toggle_info();
         }
         if keys {
@@ -815,6 +832,8 @@ impl eframe::App for ImgApp {
         }
         self.thumbs.poll(ctx);
         self.poll_copy();
+        let cur = if self.simple { None } else { self.gallery.as_ref().map(|g| g.path().to_path_buf()) };
+        self.enhance.poll(ctx, cur.as_deref(), &mut self.toasts);
         // sem imagem não há o que visualizar: mostra o FiIMG completo
         if self.simple && self.gallery.is_none() {
             self.leave_simple();
@@ -849,7 +868,20 @@ impl eframe::App for ImgApp {
             let clear = egui::Frame::new().fill(Color32::TRANSPARENT);
             egui::TopBottomPanel::top("caption").exact_height(CAPTION_H).show_separator_line(false).frame(clear).show(ctx, |ui| self.caption(ui, ctx));
             let full = !self.simple && self.gallery.is_some();
-            if full && self.info_open {
+            if full && self.enhance.open {
+                let view = self.gallery.as_ref().map(|g| g.view_region()).unwrap_or((0.5, 0.5, 1.0, 1.0));
+                let mut eact = None;
+                egui::SidePanel::right("enhance")
+                    .exact_width(enhance::PANEL_W)
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 12 }))
+                    .show(ctx, |ui| eact = self.enhance.panel(ui, view));
+                if let Some(enhance::EnhAct::Open(path)) = eact {
+                    self.enhance.close();
+                    self.open(ctx, vec![path]);
+                }
+            } else if full && self.info_open {
                 egui::SidePanel::right("info")
                     .exact_width(INFO_W)
                     .resizable(false)
@@ -867,8 +899,14 @@ impl eframe::App for ImgApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: if full { 4 } else { 12 } }))
                 .show(ctx, |ui| {
-                    if let Some(g) = &mut self.gallery {
+                    if self.enhance.has_compare() && !self.simple {
                         let area = ui.max_rect();
+                        self.enhance.compare(ui, area);
+                    } else if let Some(g) = &mut self.gallery {
+                        let area = ui.max_rect();
+                        if self.enhance.open {
+                            self.enhance.compare(ui, area); // só mede a área
+                        }
                         act = g.show(ui, area, 24, false);
                     } else {
                         egui::Frame::new()
@@ -889,6 +927,7 @@ impl eframe::App for ImgApp {
         self.options(ctx);
         self.keys_dialog(ctx);
         filume_ui::drop_overlay_ex(ctx, "Solte para ver", "Uma imagem abre com as outras da mesma pasta; uma pasta abre a primeira imagem dela.");
+        self.enhance.show_installer(ctx);
         self.toasts.show(ctx);
         self.update_title(ctx);
     }

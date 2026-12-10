@@ -25,6 +25,7 @@
 #     engines/mpv/          motor de vídeo (libmpv + carregador do Vulkan)
 #     engines/whisper/      reconhecimento de fala (legenda automática do FiMotion)
 #     engines/ffmpeg/       motor de edição de vídeo (Dividir do FiMotion)
+#     engines/upscale/      ampliação com IA do FiIMG (ncnn + modelos Real-ESRGAN)
 #     engines/naps2/        NAPS2 portátil (pdfium, digitalização, OCR, e-mail)
 #     licenses/             licenças de terceiros
 #     LEIA-ME.txt
@@ -66,6 +67,13 @@ cp "$ROOT"/dist-extra/whisper/LICENCA-*.txt "$STAGE/licenses/"
 mkdir -p "$STAGE/engines/ffmpeg"
 cp "$ROOT"/dist-extra/ffmpeg/bin/*.dll "$STAGE/engines/ffmpeg/"
 cp "$ROOT"/dist-extra/ffmpeg/LICENCA-*.txt "$STAGE/licenses/"
+# ampliação com IA do FiIMG (ncnn + Real-ESRGAN; tools/build_upscale.sh)
+[ -s "$ROOT/dist-extra/upscale/windows/filume_upscale.dll" ] || bash "$ROOT/tools/build_upscale.sh" "$ROOT/target/upscale-build" windows
+[ -s "$ROOT/dist-extra/upscale/models/foto.bin" ] || bash "$ROOT/tools/build_upscale.sh" "$ROOT/target/upscale-build" modelos
+mkdir -p "$STAGE/engines/upscale/models"
+cp "$ROOT/dist-extra/upscale/windows/filume_upscale.dll" "$STAGE/engines/upscale/"
+cp "$ROOT"/dist-extra/upscale/models/*.param "$ROOT"/dist-extra/upscale/models/*.bin "$STAGE/engines/upscale/models/"
+cp "$ROOT"/dist-extra/upscale/LICENCA-*.txt "$STAGE/licenses/"
 cp -r "$NAPS2_DIR" "$STAGE/engines/naps2"
 # OCR em português já instalado (tools/fetch_ocr.sh): funciona sem internet
 OCR_ZIP="$ROOT/dist-extra/ocr/por.traineddata.zip"
