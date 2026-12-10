@@ -18,6 +18,7 @@ mod print_ui;
 mod printing;
 mod profiles;
 mod profiles_ui;
+mod viewer;
 
 use doc::{Reorder, Source, Workspace};
 use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
@@ -224,6 +225,8 @@ struct PdfApp {
     sel: Option<TextSel>,
     reader_zoom: f32,
     reader_jump: Option<u64>,
+    /// Página onde abrir o leitor depois de importar (vindo da visualização rápida).
+    start_page: Option<usize>,
     reader_current: usize,
     save_view: Option<SaveView>,
     thumb_size: f32,
@@ -273,8 +276,7 @@ fn setting_or(key: &str, default: &str) -> String {
 }
 
 impl PdfApp {
-    fn new(cc: &eframe::CreationContext<'_>, args: Vec<PathBuf>) -> PdfApp {
-        let ctx = &cc.egui_ctx;
+    fn new(ctx: &egui::Context, args: Vec<PathBuf>, start_page: Option<usize>) -> PdfApp {
         let pdfium = core::perf::timed("carregar PDFium", core::pdf_init);
         // a pasta portátil pode ter mudado de lugar, ou o ícone dos arquivos .pdf
         // ser de uma versão anterior: reaponta o registro em silêncio
@@ -333,6 +335,7 @@ impl PdfApp {
             edit: None,
             extract: None,
             edit_refind: false,
+            start_page,
         };
         core::perf::mark("estado criado");
         if let Err(e) = &app.pdfium {
@@ -630,6 +633,11 @@ impl PdfApp {
                 let n = pages.len();
                 let was_empty = self.ws.is_empty();
                 self.ws.append(pages);
+                if let Some(i) = self.start_page.take() {
+                    if let Some(pg) = self.ws.pages.get(i) {
+                        self.reader_jump = Some(pg.uid);
+                    }
+                }
                 if was_empty {
                     // Abrir um documento numa área vazia não é uma alteração.
                     self.ws.dirty = false;
@@ -2563,6 +2571,40 @@ impl eframe::App for PdfApp {
     }
 }
 
+/// Visualização rápida (um PDF aberto pelo Explorador) ou o FiPDF completo.
+enum Root {
+    View(viewer::PdfViewer),
+    Full(Box<PdfApp>),
+}
+
+impl eframe::App for Root {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Root::Full(a) = self {
+            a.raw_input_hook(ctx, raw);
+        }
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        chrome::clear_color()
+    }
+
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        match self {
+            Root::Full(a) => a.update(ctx, frame),
+            Root::View(v) => {
+                v.update(ctx);
+                if v.open_full {
+                    // só agora carrega o restante do FiPDF
+                    let (path, page) = (v.path.clone(), v.current_page());
+                    let app = core::perf::timed("abrir o FiPDF completo", || PdfApp::new(ctx, vec![path], Some(page)));
+                    *self = Root::Full(Box::new(app));
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
     filume_ui::install_crash_handler("FiPDF");
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -2574,7 +2616,10 @@ fn main() -> eframe::Result<()> {
             size: [1320.0, 840.0],
             min_size: [900.0, 600.0],
         },
-        move |cc| PdfApp::new(cc, args),
+        move |cc| match viewer::wants_viewer(&args) {
+            Some(path) => Root::View(viewer::PdfViewer::new(&cc.egui_ctx, path)),
+            None => Root::Full(Box::new(PdfApp::new(&cc.egui_ctx, args.into_iter().filter(|a| a.as_os_str() != "--completo").collect(), None))),
+        },
     )
 }
 

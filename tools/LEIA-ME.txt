@@ -202,6 +202,26 @@ FIMOTION (PLAYER DE VÍDEO)
     com o driver de vídeo; se o PC não tiver, usa a cópia em
     engines\mpv\vulkan\.
 
+VISUALIZAÇÃO RÁPIDA (abrir arquivos pelo Explorador)
+----------------------------------------------------
+  Um PDF aberto com o FiPDF (duplo clique, "Abrir com" ou pela central)
+  aparece numa visualização simples: só as páginas, com página anterior/
+  próxima, zoom (Ctrl + roda, Ctrl + / Ctrl - / Ctrl 0) e Page Up/Page
+  Down. As páginas são desenhadas conforme aparecem na tela, então um PDF
+  grande abre tão rápido quanto um pequeno. O FiPDF completo (bandeja,
+  miniaturas, texto selecionável, impressão, digitalização e ferramentas)
+  só é carregado ao clicar em "Abrir no FiPDF", na mesma janela e na mesma
+  página. PDFs com senha pedem a senha no FiPDF completo. Vários arquivos
+  de uma vez, imagens ou o FiPDF aberto sem arquivo continuam abrindo o
+  aplicativo completo.
+  Um vídeo aberto com o FiMotion aparece só com o vídeo e os controles de
+  reprodução (inclusive legendas e faixas de áudio). "Abrir no FiMotion"
+  mostra a lista de reprodução, o Dividir, o Comprimir, a legenda automática
+  e as Opções sem parar o vídeo; a manutenção da associação de arquivos no
+  Windows também só roda nessa hora.
+  Para abrir direto no aplicativo completo pela linha de comando, use
+  "--completo" (ex.: FiPDF.exe --completo arquivo.pdf).
+
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------
   O FiPDF não se registra sozinho no Windows. Se quiser usá-lo para abrir

@@ -224,41 +224,21 @@ struct VideoApp {
     /// Painel "Dividir vídeo" (aberto).
     split: Option<split::SplitPanel>,
     compress: Option<compress::CompressPanel>,
+    /// Visualização simples: aberto com um arquivo (duplo clique, "Abrir
+    /// com"). Só o vídeo e os controles de reprodução; o restante do FiMotion
+    /// (ferramentas, lista, opções, registro no Windows) só é preparado quando
+    /// o usuário pede "Abrir no FiMotion".
+    simple: bool,
 }
 
 impl VideoApp {
-    fn new(cc: &eframe::CreationContext<'_>, args: Vec<PathBuf>) -> VideoApp {
+    fn new(cc: &eframe::CreationContext<'_>, mut args: Vec<PathBuf>) -> VideoApp {
         let ctx = cc.egui_ctx.clone();
-        // a pasta portátil pode ter mudado de lugar, ou os ícones dos formatos
-        // serem de uma versão anterior: reaponta o registro em silêncio
-        // o FiMotion se chamava FiVideo: troca o registro antigo pelo novo
-        if core::assoc::supported() {
-            let old_exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("FiVideo.exe"))).map(|p| p.display().to_string());
-            let mut migrated = false;
-            for (s, (ext, name)) in assoc_specs().iter().zip(VIDEO_TYPES.iter()) {
-                let progid = format!("FiLume.FiVideo{ext}");
-                let old = core::assoc::Spec { ext, progid: &progid, app_name: "FiVideo", type_name: name, description: "", icon: s.icon };
-                if core::assoc::state(&old).registered {
-                    core::assoc::unregister_exe(&old, old_exe.as_deref().unwrap_or("FiVideo.exe"));
-                    let _ = core::assoc::register(s);
-                    migrated = true;
-                }
-            }
-            if migrated {
-                let _ = core::settings::set_bool("video.assoc", true);
-            }
-        }
-        if core::assoc::supported() && core::settings::get_bool("video.assoc", false) {
-            for s in assoc_specs() {
-                let st = core::assoc::state(&s);
-                if st.registered && (!st.current_exe || !st.current_icon) {
-                    let _ = core::assoc::register(&s);
-                }
-            }
-            // sem isto o Explorador mostra um quadro do vídeo no lugar do ícone
-            apply_thumbnails();
-        }
-        let engine = vid::engine();
+        // "--completo" força a interface inteira mesmo abrindo um arquivo
+        let forced_full = args.iter().any(|a| a.as_os_str() == "--completo");
+        args.retain(|a| a.as_os_str() != "--completo");
+        let simple = !args.is_empty() && !forced_full;
+        let engine = core::perf::timed("carregar libmpv", vid::engine);
         let mut toasts = Toasts::default();
         let player = match &engine {
             Ok(_) => {
@@ -271,7 +251,7 @@ impl VideoApp {
                     // testes sem placa de som
                     opts.push(("ao", Box::leak(a.into_boxed_str())));
                 }
-                match Player::new(&opts) {
+                match core::perf::timed("iniciar o player", || Player::new(&opts)) {
                     Ok(mut p) => {
                         let c = ctx.clone();
                         p.on_wake(move || c.request_repaint());
@@ -325,12 +305,60 @@ impl VideoApp {
             autosub: autosub::AutoSub::default(),
             split: None,
             compress: None,
+            simple,
         };
-        app.refresh_recents();
+        if !simple {
+            app.full_init();
+        }
         if !args.is_empty() {
             app.open(args, true);
         }
         app
+    }
+
+    /// O que só a interface completa usa: manutenção do registro no Windows e
+    /// a lista de recentes.
+    fn full_init(&mut self) {
+        core::perf::timed("FiMotion: preparar a interface completa", || {
+        // a pasta portátil pode ter mudado de lugar, ou os ícones dos formatos
+            // serem de uma versão anterior: reaponta o registro em silêncio
+            // o FiMotion se chamava FiVideo: troca o registro antigo pelo novo
+            if core::assoc::supported() {
+                let old_exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("FiVideo.exe"))).map(|p| p.display().to_string());
+                let mut migrated = false;
+                for (s, (ext, name)) in assoc_specs().iter().zip(VIDEO_TYPES.iter()) {
+                    let progid = format!("FiLume.FiVideo{ext}");
+                    let old = core::assoc::Spec { ext, progid: &progid, app_name: "FiVideo", type_name: name, description: "", icon: s.icon };
+                    if core::assoc::state(&old).registered {
+                        core::assoc::unregister_exe(&old, old_exe.as_deref().unwrap_or("FiVideo.exe"));
+                        let _ = core::assoc::register(s);
+                        migrated = true;
+                    }
+                }
+                if migrated {
+                    let _ = core::settings::set_bool("video.assoc", true);
+                }
+            }
+            if core::assoc::supported() && core::settings::get_bool("video.assoc", false) {
+                for s in assoc_specs() {
+                    let st = core::assoc::state(&s);
+                    if st.registered && (!st.current_exe || !st.current_icon) {
+                        let _ = core::assoc::register(&s);
+                    }
+                }
+                // sem isto o Explorador mostra um quadro do vídeo no lugar do ícone
+                apply_thumbnails();
+            }
+            });
+        self.refresh_recents();
+    }
+
+    /// "Abrir no FiMotion": sai da visualização simples sem parar o vídeo.
+    fn leave_simple(&mut self) {
+        if self.simple {
+            self.simple = false;
+            self.full_init();
+        }
     }
 
     fn refresh_recents(&mut self) {
@@ -761,7 +789,7 @@ impl VideoApp {
                     self.set_repeat(r);
                 }
                 Key::F1 | Key::Questionmark => self.keys_open = true,
-                Key::X => self.mark_cut(ctx),
+                Key::X if !self.simple => self.mark_cut(ctx),
                 Key::Num0 | Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 | Key::Num7 | Key::Num8 | Key::Num9 => {
                     let d = key.name().parse::<f64>().unwrap_or(0.0);
                     if self.st.duration > 0.0 {
@@ -783,7 +811,16 @@ impl VideoApp {
         caption.add_space(4.0);
         chrome::caption_buttons(&mut caption);
         caption.add_space(8.0);
-        caption.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if self.simple {
+            caption.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button_small(ui, BtnKind::Filled, Some(icons::APP_WINDOW), "Abrir no FiMotion")
+                    .on_hover_text("Lista de reprodução, Dividir, Comprimir, legendas automáticas e opções")
+                    .clicked()
+                {
+                    self.leave_simple();
+                }
+            });
+        } else { caption.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             if widgets::icon_button_sized(ui, icons::GEAR_SIX, "Opções", 36.0, None).clicked() {
                 self.options_open = true;
@@ -815,7 +852,7 @@ impl VideoApp {
             if widgets::button_small(ui, BtnKind::Tonal, Some(icons::FOLDER_OPEN), "Abrir").clicked() {
                 self.pick_files(true);
             }
-        });
+        }); }
         // marca à esquerda e título do arquivo
         let left = Rect::from_min_max(full.min + Vec2::new(16.0, 0.0), Pos2::new(full.center().x + 120.0, full.bottom()));
         let mut l = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)));
@@ -829,7 +866,7 @@ impl VideoApp {
             l.label(RichText::new(icons::CARET_RIGHT).font(font(14.0)).color(p.text_muted));
             l.add(egui::Label::new(RichText::new(&self.media_title).font(font(14.0)).color(p.text_muted)).truncate());
             l.add_space(2.0);
-            if widgets::icon_button_sized(&mut l, icons::X, "Fechar vídeo (Ctrl + W)", 26.0, None).clicked() {
+            if !self.simple && widgets::icon_button_sized(&mut l, icons::X, "Fechar vídeo (Ctrl + W)", 26.0, None).clicked() {
                 self.close_media();
             }
         }
@@ -1144,7 +1181,9 @@ impl VideoApp {
                     if widgets::menu_item(ui, icons::FOLDER_OPEN, "Carregar legenda…").clicked() {
                         self.pick_subtitle();
                     }
-                    self.autosub_menu_item(ui);
+                    if !self.simple {
+                        self.autosub_menu_item(ui);
+                    }
                 });
                 // faixas de áudio
                 let auds: Vec<Track> = self.tracks.iter().filter(|t| t.kind == TrackKind::Audio).cloned().collect();
@@ -1405,6 +1444,19 @@ impl VideoApp {
         let playing = !self.st.paused && !self.st.eof;
         if widgets::menu_item_enabled(ui, if playing { icons::PAUSE } else { icons::PLAY }, if playing { "Pausar" } else { "Reproduzir" }, self.loaded()).clicked() {
             self.toggle_pause();
+        }
+        if self.simple {
+            let fs = if self.fullscreen { "Sair da tela cheia" } else { "Tela cheia" };
+            if widgets::menu_item(ui, if self.fullscreen { icons::FULLSCREEN_EXIT } else { icons::FULLSCREEN }, fs).clicked() {
+                let f = !self.fullscreen;
+                let ctx = ui.ctx().clone();
+                self.set_fullscreen(&ctx, f);
+            }
+            ui.separator();
+            if widgets::menu_item(ui, icons::APP_WINDOW, "Abrir no FiMotion").clicked() {
+                self.leave_simple();
+            }
+            return;
         }
         if widgets::menu_item(ui, icons::FOLDER_OPEN, "Abrir vídeo…").clicked() {
             self.pick_files(true);
@@ -1870,6 +1922,10 @@ impl eframe::App for VideoApp {
         let p = theme::palette(ctx);
         self.poll(ctx);
         self.upload_frame(ctx);
+        // sem vídeo não há o que visualizar: mostra o FiMotion completo
+        if self.simple && self.current.is_none() {
+            self.leave_simple();
+        }
         if self.split.is_some() {
             let cur = self.current.and_then(|i| self.playlist.get(i)).cloned();
             if let Some(sp) = &mut self.split {
