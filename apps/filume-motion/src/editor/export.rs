@@ -1,0 +1,368 @@
+//! Exportação: escolha de resolução, quadros por segundo, formato e qualidade;
+//! a renderização roda numa thread com progresso e cancelamento.
+
+use super::{fmt_len, Editor};
+use egui::{Align, Color32, Layout, RichText};
+use filume_core::vedit::project::{fps_fraction, Project};
+use filume_core::vedit::render::{export, out_size, ExportOptions};
+use filume_core::{self as core};
+use filume_ui::widgets::{self, BtnKind};
+use filume_ui::{icons, panel, theme, theme::font, theme::font_semibold};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Format {
+    Mp4,
+    Mp4Hevc,
+    Mkv,
+    M4a,
+}
+
+impl Format {
+    fn ext(self) -> &'static str {
+        match self {
+            Format::Mp4 | Format::Mp4Hevc => "mp4",
+            Format::Mkv => "mkv",
+            Format::M4a => "m4a",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Quality {
+    Small,
+    Balanced,
+    High,
+}
+
+struct Job {
+    rx: Receiver<Result<bool, String>>,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
+    path: PathBuf,
+    started: Instant,
+}
+
+enum Outcome {
+    Done { path: PathBuf, secs: f64, size: u64 },
+    Failed(String),
+}
+
+pub struct Export {
+    dialog: bool,
+    res: u32,
+    fps: u32,
+    format: Format,
+    quality: Quality,
+    job: Option<Job>,
+    outcome: Option<Outcome>,
+}
+
+impl Default for Export {
+    fn default() -> Self {
+        let res = core::settings::get("motion.editor.export.res").and_then(|s| s.parse().ok()).unwrap_or(1080);
+        Export { dialog: false, res, fps: 0, format: Format::Mp4, quality: Quality::Balanced, job: None, outcome: None }
+    }
+}
+
+impl Export {
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn modal_open(&self) -> bool {
+        self.dialog || self.job.is_some() || self.outcome.is_some()
+    }
+
+    pub fn open_dialog(&mut self, p: &Project) {
+        // por padrão não aumenta além do tamanho do projeto (ampliar não ganha nitidez)
+        let short = p.canvas.width.min(p.canvas.height);
+        if self.res > short {
+            self.res = 0;
+        }
+        self.dialog = true;
+        self.outcome = None;
+    }
+
+    pub fn cancel(&mut self) {
+        if let Some(j) = &self.job {
+            j.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn crf(&self) -> i32 {
+        let base = match self.quality {
+            Quality::Small => 27,
+            Quality::Balanced => 22,
+            Quality::High => 18,
+        };
+        if self.format == Format::Mp4Hevc {
+            base + 4
+        } else {
+            base
+        }
+    }
+}
+
+impl Editor {
+    pub(super) fn export_ui(&mut self, ctx: &egui::Context) {
+        let p = theme::palette(ctx);
+        // trabalho terminou?
+        if let Some(j) = &self.export.job {
+            if let Ok(r) = j.rx.try_recv() {
+                let j = self.export.job.take().unwrap();
+                self.export.outcome = match r {
+                    Ok(true) => {
+                        let size = std::fs::metadata(&j.path).map(|m| m.len()).unwrap_or(0);
+                        Some(Outcome::Done { path: j.path, secs: j.started.elapsed().as_secs_f64(), size })
+                    }
+                    Ok(false) => {
+                        self.notes.push((true, "Exportação cancelada".into()));
+                        None
+                    }
+                    Err(e) => Some(Outcome::Failed(e)),
+                };
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
+        if self.export.dialog {
+            self.export_dialog(ctx, &p);
+        } else if self.export.job.is_some() {
+            self.export_progress(ctx, &p);
+        } else if self.export.outcome.is_some() {
+            self.export_result(ctx, &p);
+        }
+    }
+
+    fn export_dialog(&mut self, ctx: &egui::Context, p: &theme::Palette) {
+        let mut start = false;
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::new("ed-export")).frame(widgets::dialog_frame(p)).backdrop_color(Color32::from_black_alpha(130)).show(ctx, |ui| {
+            ui.set_width(widgets::modal_width(ctx, 520.0));
+            ui.horizontal(|ui| {
+                ui.label(widgets::title("Exportar vídeo", 24.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, icons::X, "Fechar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            widgets::dialog_body(ui, 120.0, |ui| {
+                let e = &mut self.export;
+                widgets::section_label(ui, "Formato");
+                ui.horizontal_wrapped(|ui| {
+                    widgets::segmented(ui, &mut e.format, &[(Format::Mp4, "MP4"), (Format::Mp4Hevc, "MP4 H.265"), (Format::Mkv, "MKV"), (Format::M4a, "Só áudio")]);
+                });
+                let fmt_note = match e.format {
+                    Format::Mp4 => "H.264: abre em qualquer lugar (celular, TV, redes sociais).",
+                    Format::Mp4Hevc => "H.265: arquivo menor com a mesma qualidade, mas aparelhos antigos podem não abrir.",
+                    Format::Mkv => "Matroska com H.264: bom para guardar; nem todo aparelho abre.",
+                    Format::M4a => "Só o som (AAC), sem imagem.",
+                };
+                ui.label(RichText::new(fmt_note).font(font(12.0)).color(p.text_muted));
+                if e.format != Format::M4a {
+                    ui.add_space(8.0);
+                    widgets::section_label(ui, "Resolução");
+                    let short = self.project.canvas.width.min(self.project.canvas.height);
+                    ui.horizontal_wrapped(|ui| {
+                        let mut opts: Vec<(u32, &str)> = vec![(480, "480p"), (720, "720p"), (1080, "1080p"), (2160, "4K")];
+                        if !opts.iter().any(|(r, _)| *r == short) {
+                            opts.insert(0, (0, "Original"));
+                        }
+                        if e.res == 0 && opts.iter().any(|(r, _)| *r == short) {
+                            e.res = short;
+                        }
+                        widgets::segmented(ui, &mut e.res, &opts);
+                    });
+                    let (w, h) = out_size(&self.project, e.res);
+                    let up = if e.res > short { "  ·  maior que o projeto: a imagem é ampliada" } else { "" };
+                    ui.label(RichText::new(format!("{w} × {h} pixels{up}")).font(font(12.0)).color(p.text_muted));
+                    ui.add_space(8.0);
+                    widgets::section_label(ui, "Quadros por segundo");
+                    ui.horizontal_wrapped(|ui| {
+                        widgets::segmented(ui, &mut e.fps, &[(0, "Do projeto"), (24, "24"), (25, "25"), (30, "30"), (60, "60")]);
+                    });
+                    ui.add_space(8.0);
+                    widgets::section_label(ui, "Qualidade");
+                    ui.horizontal_wrapped(|ui| {
+                        widgets::segmented(ui, &mut e.quality, &[(Quality::Small, "Arquivo menor"), (Quality::Balanced, "Equilibrada"), (Quality::High, "Alta")]);
+                    });
+                }
+                ui.add_space(10.0);
+                let d = self.project.duration();
+                ui.label(RichText::new(format!("{} {}  ·  {}", icons::CLOCK, fmt_len(d), self.project.name)).font(font(12.5)).color(p.text_muted));
+            });
+            widgets::dialog_actions(ui, |ui| {
+                if widgets::button(ui, BtnKind::Filled, Some(icons::FILE_EXPORT), "Exportar…").clicked() {
+                    start = true;
+                }
+                if widgets::button(ui, BtnKind::Text, None, "Cancelar").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if modal.should_close() {
+            close = true;
+        }
+        if close {
+            self.export.dialog = false;
+        }
+        if start {
+            self.start_export();
+        }
+    }
+
+    fn start_export(&mut self) {
+        let e = &self.export;
+        let ext = e.format.ext();
+        let dir = core::settings::get("motion.editor.export.dir")
+            .map(PathBuf::from)
+            .filter(|d| d.is_dir())
+            .or_else(|| self.project.assets.iter().find(|a| !a.missing).and_then(|a| a.path.parent().map(|p| p.to_path_buf())));
+        let mut dlg = rfd::FileDialog::new().set_title("Salvar vídeo como").set_file_name(format!("{}.{ext}", self.project.name)).add_filter(ext.to_uppercase(), &[ext]);
+        if let Some(d) = dir {
+            dlg = dlg.set_directory(d);
+        }
+        let Some(mut path) = dlg.save_file() else { return };
+        if path.extension().is_none_or(|x| !x.eq_ignore_ascii_case(ext)) {
+            path.set_extension(ext);
+        }
+        if self.project.assets.iter().any(|a| a.path == path) {
+            self.notes.push((false, "Escolha outro nome: esse arquivo é usado no projeto".into()));
+            return;
+        }
+        if let Some(d) = path.parent() {
+            let _ = core::settings::set("motion.editor.export.dir", &d.to_string_lossy());
+        }
+        let _ = core::settings::set("motion.editor.export.res", &e.res.to_string());
+        let opts = ExportOptions {
+            path: path.clone(),
+            short_side: e.res,
+            fps: if e.fps == 0 { None } else { Some(fps_fraction(e.fps as f64)) },
+            hevc: e.format == Format::Mp4Hevc,
+            crf: e.crf(),
+            speed: if e.quality == Quality::High { 2 } else { 1 },
+            audio_kbps: if e.quality == Quality::Small { 128 } else { 192 },
+            audio_only: e.format == Format::M4a,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU32::new(0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let project = self.project.clone();
+        let (c2, p2) = (cancel.clone(), progress.clone());
+        std::thread::spawn(move || {
+            let r = export(&project, &opts, |f| {
+                p2.store((f.clamp(0.0, 1.0) * 1e6) as u32, Ordering::Relaxed);
+                !c2.load(Ordering::Relaxed)
+            });
+            let _ = tx.send(r);
+        });
+        self.export.dialog = false;
+        self.export.job = Some(Job { rx, cancel, progress, path, started: Instant::now() });
+    }
+
+    fn export_progress(&mut self, ctx: &egui::Context, p: &theme::Palette) {
+        let Some(j) = &self.export.job else { return };
+        let f = j.progress.load(Ordering::Relaxed) as f32 / 1e6;
+        let el = j.started.elapsed().as_secs_f64();
+        let name = j.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut cancel = false;
+        egui::Modal::new(egui::Id::new("ed-export-run")).frame(widgets::dialog_frame(p)).backdrop_color(Color32::from_black_alpha(130)).show(ctx, |ui| {
+            ui.set_width(widgets::modal_width(ctx, 460.0));
+            widgets::dialog_hero(ui, icons::FILE_EXPORT, p.primary, "Exportando…", &name);
+            ui.add_space(10.0);
+            widgets::linear_progress(ui, Some(f));
+            ui.add_space(6.0);
+            let eta = if f > 0.03 { format!(" · faltam cerca de {}", fmt_secs(el / f as f64 - el)) } else { String::new() };
+            ui.label(RichText::new(format!("{:.0}%{eta}", f * 100.0)).font(font_semibold(13.0)).color(p.text_muted));
+            ui.label(RichText::new("Você pode continuar olhando o projeto, mas as mudanças feitas agora não entram neste arquivo.").font(font(12.0)).color(p.text_muted));
+            widgets::dialog_actions(ui, |ui| {
+                if widgets::button(ui, BtnKind::Text, None, "Cancelar").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel {
+            self.export.cancel();
+        }
+    }
+
+    fn export_result(&mut self, ctx: &egui::Context, p: &theme::Palette) {
+        let mut close = false;
+        let mut open: Option<PathBuf> = None;
+        let mut reveal: Option<PathBuf> = None;
+        let modal = egui::Modal::new(egui::Id::new("ed-export-done")).frame(widgets::dialog_frame(p)).backdrop_color(Color32::from_black_alpha(130)).show(ctx, |ui| {
+            ui.set_width(widgets::modal_width(ctx, 460.0));
+            match &self.export.outcome {
+                Some(Outcome::Done { path, secs, size }) => {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    widgets::dialog_hero(ui, icons::CHECK_CIRCLE, p.success, "Vídeo pronto", &name);
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(format!("{} · feito em {}", fmt_size(*size), fmt_secs(*secs))).font(font(13.0)).color(p.text_muted));
+                    widgets::dialog_actions(ui, |ui| {
+                        if widgets::button(ui, BtnKind::Filled, Some(icons::PLAY), "Abrir").clicked() {
+                            open = Some(path.clone());
+                        }
+                        if widgets::button(ui, BtnKind::Tonal, Some(icons::FOLDER_OPEN), "Mostrar na pasta").clicked() {
+                            reveal = Some(path.clone());
+                        }
+                        if widgets::button(ui, BtnKind::Text, None, "Fechar").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                Some(Outcome::Failed(e)) => {
+                    widgets::dialog_hero(ui, icons::WARNING_CIRCLE, p.danger, "Não foi possível exportar", "");
+                    panel::error_card(ui, p, "Erro", e);
+                    widgets::dialog_actions(ui, |ui| {
+                        if widgets::button(ui, BtnKind::Text, None, "Fechar").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                None => {}
+            }
+        });
+        if modal.should_close() {
+            close = true;
+        }
+        if let Some(p) = open {
+            let _ = core::shell::open(&p);
+            close = true;
+        }
+        if let Some(p) = reveal {
+            let _ = core::shell::reveal(&p);
+        }
+        if close {
+            self.export.outcome = None;
+        }
+    }
+}
+
+fn fmt_secs(s: f64) -> String {
+    let s = s.max(0.0).round() as i64;
+    if s < 60 {
+        format!("{s} s")
+    } else if s < 3600 {
+        format!("{} min {:02} s", s / 60, s % 60)
+    } else {
+        format!("{} h {:02} min", s / 3600, (s / 60) % 60)
+    }
+}
+
+fn fmt_size(b: u64) -> String {
+    let mb = b as f64 / (1024.0 * 1024.0);
+    if mb >= 1024.0 {
+        format!("{:.2} GB", mb / 1024.0).replace('.', ",")
+    } else if mb >= 10.0 {
+        format!("{:.0} MB", mb)
+    } else {
+        format!("{:.1} MB", mb).replace('.', ",")
+    }
+}

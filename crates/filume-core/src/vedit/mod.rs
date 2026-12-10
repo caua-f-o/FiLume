@@ -1,0 +1,18 @@
+//! Editor de vídeo do FiMotion: modelo do projeto, compositor, mixer de
+//! áudio, prévia e exportação, sobre o motor FFmpeg do núcleo C++.
+
+pub mod compose;
+pub mod media;
+pub mod mix;
+pub mod playback;
+pub mod project;
+pub mod render;
+pub mod text;
+
+pub use media::{Frame, RATE};
+pub use project::{Asset, AssetKind, Background, Canvas, Fit, History, Item, ItemKind, Project, TextAlign, TextStyle, Track, Transform, SEC};
+
+/// O motor de vídeo (FFmpeg com H.264/H.265/AAC) está disponível?
+pub fn engine() -> crate::Result<()> {
+    crate::vcompress::engine()
+}

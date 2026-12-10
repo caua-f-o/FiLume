@@ -1,0 +1,1081 @@
+//! Modelo do projeto do editor (arquivo `.fimotion`, JSON versionado) e as
+//! operações de edição da timeline. Tempos em microssegundos.
+//!
+//! Trilhas: `tracks[0]` é a camada de cima. Itens de uma trilha não se
+//! sobrepõem; ao soltar um item onde já há outro, ele vai para uma trilha nova.
+
+use super::media::{MediaInfo, Reader};
+use crate::Result;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub const VERSION: u32 = 1;
+pub const SEC: i64 = 1_000_000;
+/// Duração padrão de imagens e textos novos.
+pub const DEFAULT_STILL: i64 = 5 * SEC;
+/// Menor duração de um item.
+pub const MIN_LEN: i64 = 100_000;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AssetKind {
+    Video,
+    Audio,
+    Image,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Asset {
+    pub id: u64,
+    pub path: PathBuf,
+    /// Caminho relativo à pasta do projeto (gravado ao salvar; usado se o absoluto sumir).
+    #[serde(default)]
+    pub rel: Option<String>,
+    pub kind: AssetKind,
+    #[serde(default)]
+    pub duration: i64,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub fps: f64,
+    #[serde(default)]
+    pub has_audio: bool,
+    #[serde(default)]
+    pub has_video: bool,
+    #[serde(skip)]
+    pub missing: bool,
+}
+
+impl Asset {
+    pub fn name(&self) -> String {
+        self.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+    /// Lê as informações do arquivo.
+    pub fn probe(id: u64, path: &Path) -> Result<Asset> {
+        let is_image = crate::detect(path).map(|i| i.kind == crate::Kind::Image).unwrap_or(false);
+        if is_image {
+            let img = crate::Image::load(path)?;
+            return Ok(Asset {
+                id,
+                path: path.to_path_buf(),
+                rel: None,
+                kind: AssetKind::Image,
+                duration: 0,
+                width: img.width(),
+                height: img.height(),
+                fps: 0.0,
+                has_audio: false,
+                has_video: true,
+                missing: false,
+            });
+        }
+        let r = Reader::open(path)?;
+        let MediaInfo { duration_us, width, height, fps, has_video, has_audio, .. } = r.info;
+        if !has_video && !has_audio {
+            return Err("o arquivo não tem vídeo nem áudio".into());
+        }
+        if duration_us <= 0 {
+            return Err("não foi possível saber a duração do arquivo".into());
+        }
+        Ok(Asset {
+            id,
+            path: path.to_path_buf(),
+            rel: None,
+            kind: if has_video { AssetKind::Video } else { AssetKind::Audio },
+            duration: duration_us,
+            width,
+            height,
+            fps,
+            has_audio,
+            has_video,
+            missing: false,
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Background {
+    Color([u8; 4]),
+    /// O próprio vídeo, ampliado e desfocado, atrás dele.
+    Blur,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    pub background: Background,
+}
+
+impl Canvas {
+    pub fn fps(&self) -> f64 {
+        self.fps_num as f64 / self.fps_den.max(1) as f64
+    }
+    /// Duração de um quadro.
+    pub fn frame_us(&self) -> f64 {
+        1e6 / self.fps().max(1.0)
+    }
+    /// Instante (µs) do quadro `i`.
+    pub fn frame_time(&self, i: i64) -> i64 {
+        ((i as f64) * 1e6 * self.fps_den.max(1) as f64 / self.fps_num.max(1) as f64).round() as i64
+    }
+    /// Índice do quadro exibido em `t`.
+    pub fn frame_at(&self, t: i64) -> i64 {
+        ((t as f64 + 1.0) * self.fps_num as f64 / (1e6 * self.fps_den.max(1) as f64)).floor() as i64
+    }
+}
+
+/// Proporções de tela prontas (largura, altura, nome).
+pub const ASPECTS: [(u32, u32, &str); 7] = [
+    (1920, 1080, "16:9"),
+    (1080, 1920, "9:16"),
+    (1080, 1080, "1:1"),
+    (1080, 1350, "4:5"),
+    (1440, 1080, "4:3"),
+    (1080, 1620, "2:3"),
+    (2560, 1080, "21:9"),
+];
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Fit {
+    /// Cabe inteiro (com faixas).
+    Fit,
+    /// Preenche a tela (corta as sobras).
+    Fill,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Transform {
+    /// Deslocamento do centro, em frações da largura/altura da tela.
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    /// Graus, sentido horário.
+    pub rotation: f32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    /// Recorte (esquerda, cima, direita, baixo) em frações da imagem.
+    pub crop: [f32; 4],
+    pub fit: Fit,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Transform { x: 0.0, y: 0.0, scale: 1.0, rotation: 0.0, flip_h: false, flip_v: false, crop: [0.0; 4], fit: Fit::Fit }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TextStyle {
+    pub font: String,
+    /// Altura da letra em frações da altura da tela.
+    pub size: f32,
+    pub color: [u8; 4],
+    pub bold: bool,
+    /// Caixa atrás do texto.
+    pub background: Option<[u8; 4]>,
+    pub align: TextAlign,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        TextStyle { font: "Inter".into(), size: 0.08, color: [255, 255, 255, 255], bold: true, background: None, align: TextAlign::Center }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum ItemKind {
+    /// Trecho [src_in, src_out) de um vídeo ou áudio.
+    Media { asset: u64, src_in: i64, src_out: i64, video: bool, audio: bool },
+    Image { asset: u64, duration: i64 },
+    Text { text: String, style: TextStyle, duration: i64 },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Item {
+    pub id: u64,
+    pub start: i64,
+    pub kind: ItemKind,
+    #[serde(default = "one")]
+    pub speed: f64,
+    #[serde(default = "onef")]
+    pub volume: f32,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub fade_in: i64,
+    #[serde(default)]
+    pub fade_out: i64,
+    #[serde(default)]
+    pub tf: Transform,
+    #[serde(default = "onef")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub group: Option<u64>,
+}
+
+fn one() -> f64 {
+    1.0
+}
+fn onef() -> f32 {
+    1.0
+}
+
+impl Item {
+    pub fn new(id: u64, start: i64, kind: ItemKind) -> Item {
+        Item {
+            id,
+            start,
+            kind,
+            speed: 1.0,
+            volume: 1.0,
+            muted: false,
+            fade_in: 0,
+            fade_out: 0,
+            tf: Transform::default(),
+            opacity: 1.0,
+            group: None,
+        }
+    }
+    pub fn duration(&self) -> i64 {
+        match &self.kind {
+            ItemKind::Media { src_in, src_out, .. } => (((src_out - src_in) as f64) / self.speed.max(0.01)).round() as i64,
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } => *duration,
+        }
+    }
+    pub fn end(&self) -> i64 {
+        self.start + self.duration()
+    }
+    pub fn asset(&self) -> Option<u64> {
+        match &self.kind {
+            ItemKind::Media { asset, .. } | ItemKind::Image { asset, .. } => Some(*asset),
+            ItemKind::Text { .. } => None,
+        }
+    }
+    /// Tem imagem (vídeo, foto ou texto).
+    pub fn is_visual(&self) -> bool {
+        match &self.kind {
+            ItemKind::Media { video, .. } => *video,
+            _ => true,
+        }
+    }
+    pub fn has_audio_part(&self) -> bool {
+        matches!(&self.kind, ItemKind::Media { audio: true, .. })
+    }
+    /// Tempo no arquivo correspondente ao instante `t` da timeline.
+    pub fn source_time(&self, t: i64) -> i64 {
+        match &self.kind {
+            ItemKind::Media { src_in, .. } => src_in + ((t - self.start) as f64 * self.speed).round() as i64,
+            _ => t - self.start,
+        }
+    }
+    /// Multiplicador de entrada/saída gradual (0..1) em `t`.
+    pub fn fade(&self, t: i64) -> f32 {
+        let mut k = 1.0f32;
+        if self.fade_in > 0 {
+            k = k.min(((t - self.start) as f32 / self.fade_in as f32).clamp(0.0, 1.0));
+        }
+        if self.fade_out > 0 {
+            k = k.min(((self.end() - t) as f32 / self.fade_out as f32).clamp(0.0, 1.0));
+        }
+        k
+    }
+    /// Nome para a timeline.
+    pub fn label(&self, p: &Project) -> String {
+        match &self.kind {
+            ItemKind::Text { text, .. } => text.lines().next().unwrap_or("").to_string(),
+            _ => self.asset().and_then(|a| p.asset(a)).map(|a| a.name()).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Track {
+    pub id: u64,
+    pub items: Vec<Item>,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+impl Track {
+    fn sort(&mut self) {
+        self.items.sort_by_key(|i| i.start);
+    }
+    /// O intervalo [a, b) está livre (ignorando os itens de `skip`)?
+    pub fn is_free(&self, a: i64, b: i64, skip: &[u64]) -> bool {
+        self.items.iter().all(|i| skip.contains(&i.id) || i.end() <= a || i.start >= b)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Project {
+    pub version: u32,
+    pub name: String,
+    pub canvas: Canvas,
+    pub assets: Vec<Asset>,
+    pub tracks: Vec<Track>,
+    pub next_id: u64,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Project::new("Projeto sem título")
+    }
+}
+
+impl Project {
+    pub fn new(name: &str) -> Project {
+        Project {
+            version: VERSION,
+            name: name.into(),
+            canvas: Canvas { width: 1920, height: 1080, fps_num: 30, fps_den: 1, background: Background::Color([0, 0, 0, 255]) },
+            assets: Vec::new(),
+            tracks: Vec::new(),
+            next_id: 1,
+        }
+    }
+
+    pub fn id(&mut self) -> u64 {
+        let i = self.next_id;
+        self.next_id += 1;
+        i
+    }
+
+    pub fn asset(&self, id: u64) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.id == id)
+    }
+
+    pub fn duration(&self) -> i64 {
+        self.tracks.iter().flat_map(|t| t.items.iter()).map(|i| i.end()).max().unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tracks.iter().all(|t| t.items.is_empty())
+    }
+
+    /// (trilha, posição) do item.
+    pub fn find(&self, id: u64) -> Option<(usize, usize)> {
+        for (ti, t) in self.tracks.iter().enumerate() {
+            if let Some(ii) = t.items.iter().position(|i| i.id == id) {
+                return Some((ti, ii));
+            }
+        }
+        None
+    }
+
+    pub fn item(&self, id: u64) -> Option<&Item> {
+        self.find(id).map(|(t, i)| &self.tracks[t].items[i])
+    }
+
+    pub fn item_mut(&mut self, id: u64) -> Option<&mut Item> {
+        let (t, i) = self.find(id)?;
+        Some(&mut self.tracks[t].items[i])
+    }
+
+    /// Acrescenta o arquivo à biblioteca (ou devolve o que já está lá).
+    pub fn import(&mut self, path: &Path) -> Result<u64> {
+        if let Some(a) = self.assets.iter().find(|a| a.path == path) {
+            return Ok(a.id);
+        }
+        let id = self.next_id;
+        let a = Asset::probe(id, path)?;
+        self.next_id += 1;
+        // o primeiro vídeo define a proporção e os quadros por segundo do projeto
+        if self.is_empty() && a.kind == AssetKind::Video && !self.assets.iter().any(|x| x.kind == AssetKind::Video) {
+            if a.width > 0 && a.height > 0 {
+                self.canvas.width = even(a.width.max(16));
+                self.canvas.height = even(a.height.max(16));
+            }
+            if a.fps > 1.0 {
+                let (n, d) = fps_fraction(a.fps);
+                self.canvas.fps_num = n;
+                self.canvas.fps_den = d;
+            }
+        }
+        self.assets.push(a);
+        Ok(id)
+    }
+
+    /// Item novo a partir de um arquivo da biblioteca.
+    pub fn item_for_asset(&mut self, asset: u64, start: i64) -> Option<Item> {
+        let a = self.asset(asset)?.clone();
+        let id = self.id();
+        let kind = match a.kind {
+            AssetKind::Image => ItemKind::Image { asset, duration: DEFAULT_STILL },
+            AssetKind::Video => ItemKind::Media { asset, src_in: 0, src_out: a.duration, video: true, audio: a.has_audio },
+            AssetKind::Audio => ItemKind::Media { asset, src_in: 0, src_out: a.duration, video: false, audio: true },
+        };
+        Some(Item::new(id, start.max(0), kind))
+    }
+
+    /// Põe o item na trilha `track` (criando trilhas se preciso). Se o lugar
+    /// estiver ocupado, cria uma trilha nova logo acima. Devolve a trilha usada.
+    pub fn place(&mut self, mut item: Item, track: usize) -> usize {
+        item.start = item.start.max(0);
+        let (a, b) = (item.start, item.end());
+        if self.tracks.is_empty() {
+            let id = self.id();
+            self.tracks.push(Track { id, ..Default::default() });
+        }
+        let ti = track.min(self.tracks.len());
+        let ti = if ti < self.tracks.len() && self.tracks[ti].is_free(a, b, &[]) {
+            ti
+        } else {
+            let id = self.id();
+            self.tracks.insert(ti, Track { id, ..Default::default() });
+            ti
+        };
+        self.tracks[ti].items.push(item);
+        self.tracks[ti].sort();
+        ti
+    }
+
+    /// Acrescenta ao fim da trilha principal (a de baixo, onde fica o vídeo).
+    pub fn append(&mut self, item: Item) -> usize {
+        let main = self.main_track();
+        let mut item = item;
+        item.start = self.tracks.get(main).and_then(|t| t.items.iter().map(|i| i.end()).max()).unwrap_or(0);
+        self.place(item, main)
+    }
+
+    /// Trilha principal: a mais de baixo com vídeo/imagem (ou a última).
+    pub fn main_track(&self) -> usize {
+        for (i, t) in self.tracks.iter().enumerate().rev() {
+            if t.items.iter().any(|x| x.is_visual() && !matches!(x.kind, ItemKind::Text { .. })) {
+                return i;
+            }
+        }
+        self.tracks.len().saturating_sub(1)
+    }
+
+    /// Remove trilhas vazias.
+    pub fn tidy(&mut self) {
+        self.tracks.retain(|t| !t.items.is_empty());
+        for t in &mut self.tracks {
+            t.sort();
+        }
+    }
+
+    pub fn remove(&mut self, ids: &[u64]) {
+        for t in &mut self.tracks {
+            t.items.retain(|i| !ids.contains(&i.id));
+        }
+        self.tidy();
+    }
+
+    /// Divide o item no instante `t`. Devolve o id da segunda parte.
+    pub fn split(&mut self, id: u64, t: i64) -> Option<u64> {
+        let (ti, ii) = self.find(id)?;
+        let it = self.tracks[ti].items[ii].clone();
+        if t <= it.start + MIN_LEN / 2 || t >= it.end() - MIN_LEN / 2 {
+            return None;
+        }
+        let new_id = self.id();
+        let mut b = it.clone();
+        b.id = new_id;
+        b.start = t;
+        b.fade_in = 0;
+        let a = &mut self.tracks[ti].items[ii];
+        a.fade_out = 0;
+        match (&mut a.kind, &mut b.kind) {
+            (ItemKind::Media { src_out, .. }, ItemKind::Media { src_in, .. }) => {
+                let cut = it.source_time(t);
+                *src_out = cut;
+                *src_in = cut;
+            }
+            (ItemKind::Image { duration: da, .. }, ItemKind::Image { duration: db, .. })
+            | (ItemKind::Text { duration: da, .. }, ItemKind::Text { duration: db, .. }) => {
+                *da = t - it.start;
+                *db = it.end() - t;
+            }
+            _ => return None,
+        }
+        self.tracks[ti].items.insert(ii + 1, b);
+        Some(new_id)
+    }
+
+    /// Apara a borda esquerda: o item passa a começar em `new_start` (o fim fica).
+    pub fn trim_start(&mut self, id: u64, new_start: i64) {
+        let Some((ti, ii)) = self.find(id) else { return };
+        let it = self.tracks[ti].items[ii].clone();
+        // limite: itens vizinhos e o começo do arquivo
+        let prev_end = self.tracks[ti].items.iter().filter(|o| o.id != id && o.end() <= it.start).map(|o| o.end()).max().unwrap_or(0);
+        let mut ns = new_start.clamp(prev_end, it.end() - MIN_LEN);
+        let item = &mut self.tracks[ti].items[ii];
+        match &mut item.kind {
+            ItemKind::Media { src_in, src_out, .. } => {
+                let mut si = it.source_time(ns);
+                if si < 0 {
+                    ns -= (si as f64 / it.speed) as i64;
+                    si = 0;
+                }
+                *src_in = si.min(*src_out - MIN_LEN);
+                item.start = ns;
+            }
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } => {
+                *duration = it.end() - ns;
+                item.start = ns;
+            }
+        }
+    }
+
+    /// Apara a borda direita: o item passa a terminar em `new_end`.
+    pub fn trim_end(&mut self, id: u64, new_end: i64) {
+        let Some((ti, ii)) = self.find(id) else { return };
+        let it = self.tracks[ti].items[ii].clone();
+        let next_start = self.tracks[ti].items.iter().filter(|o| o.id != id && o.start >= it.end()).map(|o| o.start).min().unwrap_or(i64::MAX);
+        let ne = new_end.clamp(it.start + MIN_LEN, next_start);
+        let src_len = |a: u64| self.asset(a).map(|x| x.duration).unwrap_or(i64::MAX);
+        let max_src = match &it.kind {
+            ItemKind::Media { asset, .. } => src_len(*asset),
+            _ => i64::MAX,
+        };
+        let item = &mut self.tracks[ti].items[ii];
+        match &mut item.kind {
+            ItemKind::Media { src_out, .. } => {
+                *src_out = it.source_time(ne).min(max_src);
+            }
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } => *duration = ne - it.start,
+        }
+    }
+
+    /// Move itens (deslocamento de tempo e de trilha). Se algum não couber no
+    /// destino, todos os que não cabem vão para uma trilha nova acima.
+    pub fn move_items(&mut self, ids: &[u64], dt: i64, dtrack: i32) {
+        let mut moving: Vec<(usize, Item)> = Vec::new();
+        for &id in ids {
+            if let Some((ti, ii)) = self.find(id) {
+                moving.push((ti, self.tracks[ti].items[ii].clone()));
+            }
+        }
+        if moving.is_empty() {
+            return;
+        }
+        // não deixa nada antes do zero
+        let min_start = moving.iter().map(|(_, i)| i.start).min().unwrap_or(0);
+        let dt = dt.max(-min_start);
+        for t in &mut self.tracks {
+            t.items.retain(|i| !ids.contains(&i.id));
+        }
+        let n = self.tracks.len() as i32;
+        let mut homeless = Vec::new();
+        for (ti, mut it) in moving {
+            it.start += dt;
+            let target = ti as i32 + dtrack;
+            if target < 0 || target >= n {
+                homeless.push((target, it));
+                continue;
+            }
+            let tr = &mut self.tracks[target as usize];
+            if tr.is_free(it.start, it.end(), &[]) {
+                tr.items.push(it);
+                tr.sort();
+            } else {
+                homeless.push((target, it));
+            }
+        }
+        if !homeless.is_empty() {
+            // acima de tudo (alvo < 0) ou logo acima do destino
+            let at = homeless.iter().map(|(t, _)| *t).min().unwrap_or(0).clamp(0, self.tracks.len() as i32) as usize;
+            let id = self.id();
+            let mut tr = Track { id, ..Default::default() };
+            let mut extra: Vec<Item> = Vec::new();
+            for (_, it) in homeless {
+                if tr.is_free(it.start, it.end(), &[]) {
+                    tr.items.push(it);
+                } else {
+                    extra.push(it);
+                }
+            }
+            tr.sort();
+            self.tracks.insert(at, tr);
+            for it in extra {
+                self.place(it, at);
+            }
+        }
+        self.tidy();
+    }
+
+    /// Vãos de uma trilha: (início, fim) entre o zero/itens.
+    pub fn gaps(&self, track: usize) -> Vec<(i64, i64)> {
+        let mut out = Vec::new();
+        let Some(t) = self.tracks.get(track) else { return out };
+        let mut pos = 0;
+        for i in &t.items {
+            if i.start > pos {
+                out.push((pos, i.start));
+            }
+            pos = pos.max(i.end());
+        }
+        out
+    }
+
+    /// Fecha o vão que contém `at` na trilha (puxa para a esquerda o que vem depois).
+    pub fn close_gap(&mut self, track: usize, at: i64) -> bool {
+        let Some(&(a, b)) = self.gaps(track).iter().find(|(a, b)| at >= *a && at < *b) else { return false };
+        let len = b - a;
+        for i in &mut self.tracks[track].items {
+            if i.start >= b {
+                i.start -= len;
+            }
+        }
+        true
+    }
+
+    /// Fecha todos os vãos de todas as trilhas.
+    pub fn close_all_gaps(&mut self) -> usize {
+        let mut n = 0;
+        for t in &mut self.tracks {
+            t.sort();
+            let (mut pos, mut orig_prev) = (0, 0);
+            for i in &mut t.items {
+                if i.start > orig_prev {
+                    n += 1;
+                }
+                orig_prev = i.end();
+                i.start = pos;
+                pos = i.end();
+            }
+        }
+        n
+    }
+
+    /// Cópias dos itens logo depois deles (na mesma trilha se couber).
+    pub fn duplicate(&mut self, ids: &[u64]) -> Vec<u64> {
+        let items: Vec<(usize, Item)> = ids.iter().filter_map(|id| self.find(*id).map(|(t, i)| (t, self.tracks[t].items[i].clone()))).collect();
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let span_end = items.iter().map(|(_, i)| i.end()).max().unwrap_or(0);
+        let span_start = items.iter().map(|(_, i)| i.start).min().unwrap_or(0);
+        self.paste(&items.into_iter().map(|(t, i)| (t, i)).collect::<Vec<_>>(), span_end, span_start)
+    }
+
+    /// Cola cópias de `items` (trilha de origem, item) começando em `at`.
+    pub fn paste(&mut self, items: &[(usize, Item)], at: i64, origin: i64) -> Vec<u64> {
+        let mut out = Vec::new();
+        let mut groups: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        for (t, it) in items {
+            let mut c = it.clone();
+            c.id = self.id();
+            c.start = at + (it.start - origin);
+            if let Some(g) = it.group {
+                let ng = *groups.entry(g).or_insert_with(|| {
+                    let x = self.next_id;
+                    self.next_id += 1;
+                    x
+                });
+                c.group = Some(ng);
+            }
+            out.push(c.id);
+            self.place(c, *t);
+        }
+        out
+    }
+
+    /// Ids com o mesmo grupo dos itens dados (seleção de grupo).
+    pub fn with_groups(&self, ids: &[u64]) -> Vec<u64> {
+        let groups: Vec<u64> = ids.iter().filter_map(|id| self.item(*id).and_then(|i| i.group)).collect();
+        let mut out: Vec<u64> = ids.to_vec();
+        for t in &self.tracks {
+            for i in &t.items {
+                if i.group.is_some_and(|g| groups.contains(&g)) && !out.contains(&i.id) {
+                    out.push(i.id);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn group(&mut self, ids: &[u64]) {
+        if ids.len() < 2 {
+            return;
+        }
+        let g = self.id();
+        for id in ids {
+            if let Some(i) = self.item_mut(*id) {
+                i.group = Some(g);
+            }
+        }
+    }
+
+    pub fn ungroup(&mut self, ids: &[u64]) {
+        let all = self.with_groups(ids);
+        for id in all {
+            if let Some(i) = self.item_mut(id) {
+                i.group = None;
+            }
+        }
+    }
+
+    /// Separa o áudio do vídeo num item próprio, numa trilha abaixo.
+    pub fn detach_audio(&mut self, id: u64) -> Option<u64> {
+        let (ti, ii) = self.find(id)?;
+        let it = self.tracks[ti].items[ii].clone();
+        let ItemKind::Media { asset, src_in, src_out, video: true, audio: true } = it.kind else { return None };
+        if let ItemKind::Media { audio, .. } = &mut self.tracks[ti].items[ii].kind {
+            *audio = false;
+        }
+        let nid = self.id();
+        let mut a = it.clone();
+        a.id = nid;
+        a.kind = ItemKind::Media { asset, src_in, src_out, video: false, audio: true };
+        a.tf = Transform::default();
+        a.group = None;
+        // trilha logo abaixo (ou nova)
+        let below = ti + 1;
+        if below < self.tracks.len() && self.tracks[below].is_free(a.start, a.end(), &[]) {
+            self.tracks[below].items.push(a);
+            self.tracks[below].sort();
+        } else {
+            let tid = self.id();
+            self.tracks.insert(below, Track { id: tid, items: vec![a], ..Default::default() });
+        }
+        Some(nid)
+    }
+
+    /// Muda a velocidade mantendo o início; o item não passa por cima do vizinho.
+    pub fn set_speed(&mut self, id: u64, speed: f64) {
+        let speed = speed.clamp(0.1, 16.0);
+        let Some((ti, ii)) = self.find(id) else { return };
+        let it = &self.tracks[ti].items[ii];
+        let next_start = self.tracks[ti].items.iter().filter(|o| o.id != id && o.start >= it.end()).map(|o| o.start).min().unwrap_or(i64::MAX);
+        let mut c = it.clone();
+        c.speed = speed;
+        if c.end() > next_start {
+            // não cabe: vai para uma trilha nova
+            self.tracks[ti].items.remove(ii);
+            self.place(c, ti);
+            self.tidy();
+        } else {
+            self.tracks[ti].items[ii].speed = speed;
+        }
+    }
+
+    // ------------------------------------------------------------ arquivo
+
+    /// Grava o projeto (caminhos relativos à pasta do arquivo, para mover junto).
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        for a in &mut self.assets {
+            a.rel = relative(&dir, &a.path);
+        }
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let tmp = path.with_extension("fimotion-tmp");
+        std::fs::write(&tmp, json).map_err(|e| format!("não foi possível gravar o projeto: {e}"))?;
+        std::fs::rename(&tmp, path).map_err(|e| format!("não foi possível gravar o projeto: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load(path: &Path) -> Result<Project> {
+        let s = std::fs::read_to_string(path).map_err(|e| format!("não foi possível abrir o projeto: {e}"))?;
+        let mut p: Project = serde_json::from_str(&s).map_err(|e| format!("o arquivo não é um projeto do FiMotion válido ({e})"))?;
+        if p.version > VERSION {
+            return Err("o projeto foi criado numa versão mais nova do FiMotion".into());
+        }
+        let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        for a in &mut p.assets {
+            if !a.path.exists() {
+                if let Some(r) = &a.rel {
+                    let cand = dir.join(r);
+                    if cand.exists() {
+                        a.path = cand;
+                    }
+                }
+            }
+            a.missing = !a.path.exists();
+        }
+        p.tidy();
+        Ok(p)
+    }
+
+    /// Aponta um arquivo ausente para um novo caminho.
+    pub fn relink(&mut self, asset: u64, path: &Path) -> Result<()> {
+        let Some(old) = self.asset(asset).cloned() else { return Err("arquivo desconhecido".into()) };
+        let a = Asset::probe(asset, path)?;
+        if a.kind != old.kind {
+            return Err("o arquivo escolhido é de outro tipo".into());
+        }
+        if let Some(x) = self.assets.iter_mut().find(|x| x.id == asset) {
+            *x = Asset { rel: None, ..a };
+        }
+        Ok(())
+    }
+
+    pub fn missing(&self) -> Vec<u64> {
+        self.assets.iter().filter(|a| a.missing).map(|a| a.id).collect()
+    }
+}
+
+pub fn even(v: u32) -> u32 {
+    (v / 2 * 2).max(2)
+}
+
+/// Quadros por segundo comuns como fração (29,97 → 30000/1001).
+pub fn fps_fraction(fps: f64) -> (u32, u32) {
+    for (n, d) in [(24000, 1001), (30000, 1001), (60000, 1001)] {
+        if (fps - n as f64 / d as f64).abs() < 0.01 {
+            return (n, d);
+        }
+    }
+    let r = fps.round().clamp(1.0, 240.0) as u32;
+    (r, 1)
+}
+
+fn relative(dir: &Path, p: &Path) -> Option<String> {
+    let a: Vec<_> = dir.components().collect();
+    let b: Vec<_> = p.components().collect();
+    let common = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
+    if common == 0 {
+        return None; // outra unidade de disco
+    }
+    let mut out = PathBuf::new();
+    for _ in common..a.len() {
+        out.push("..");
+    }
+    for c in &b[common..] {
+        out.push(c.as_os_str());
+    }
+    Some(out.to_string_lossy().replace('\\', "/"))
+}
+
+/// Desfazer/refazer por cópias do projeto (projetos são pequenos).
+#[derive(Default)]
+pub struct History {
+    undo: Vec<Project>,
+    redo: Vec<Project>,
+}
+
+impl History {
+    const MAX: usize = 300;
+    /// Guarda o estado ANTES de uma alteração.
+    pub fn push(&mut self, before: &Project) {
+        self.undo.push(before.clone());
+        if self.undo.len() > Self::MAX {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+    pub fn undo(&mut self, cur: &mut Project) -> bool {
+        let Some(p) = self.undo.pop() else { return false };
+        self.redo.push(std::mem::replace(cur, p));
+        true
+    }
+    pub fn redo(&mut self, cur: &mut Project) -> bool {
+        let Some(p) = self.redo.pop() else { return false };
+        self.undo.push(std::mem::replace(cur, p));
+        true
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn media(p: &mut Project, start: i64, len: i64) -> Item {
+        let id = p.id();
+        let mut it = Item::new(id, start, ItemKind::Media { asset: 1, src_in: 0, src_out: len, video: true, audio: true });
+        it.start = start;
+        it
+    }
+
+    fn proj() -> Project {
+        let mut p = Project::new("t");
+        p.assets.push(Asset {
+            id: 1,
+            path: "/x/a.mp4".into(),
+            rel: None,
+            kind: AssetKind::Video,
+            duration: 20 * SEC,
+            width: 1280,
+            height: 720,
+            fps: 30.0,
+            has_audio: true,
+            has_video: true,
+            missing: false,
+        });
+        p.next_id = 10;
+        p
+    }
+
+    #[test]
+    fn place_and_overlap_creates_track() {
+        let mut p = proj();
+        let a = media(&mut p, 0, 4 * SEC);
+        let b = media(&mut p, 2 * SEC, 4 * SEC);
+        assert_eq!(p.place(a, 0), 0);
+        // sobrepõe: nova trilha acima (índice 0), a antiga desce
+        assert_eq!(p.place(b, 0), 0);
+        assert_eq!(p.tracks.len(), 2);
+        assert_eq!(p.tracks[1].items[0].start, 0);
+        assert_eq!(p.duration(), 6 * SEC);
+    }
+
+    #[test]
+    fn split_keeps_source_continuity() {
+        let mut p = proj();
+        let mut a = media(&mut p, SEC, 10 * SEC);
+        a.speed = 2.0; // 5 s na timeline
+        let id = a.id;
+        p.place(a, 0);
+        let b = p.split(id, 3 * SEC).unwrap();
+        let (x, y) = (p.item(id).unwrap().clone(), p.item(b).unwrap().clone());
+        assert_eq!(x.end(), 3 * SEC);
+        assert_eq!(y.start, 3 * SEC);
+        assert_eq!(y.end(), 6 * SEC);
+        match (&x.kind, &y.kind) {
+            (ItemKind::Media { src_out, .. }, ItemKind::Media { src_in, .. }) => {
+                assert_eq!(*src_out, 4 * SEC);
+                assert_eq!(*src_in, 4 * SEC);
+            }
+            _ => panic!(),
+        }
+        // fora do item: não divide
+        assert!(p.split(id, 10 * SEC).is_none());
+    }
+
+    #[test]
+    fn trims_respect_neighbors_and_source() {
+        let mut p = proj();
+        let a = media(&mut p, 0, 5 * SEC);
+        let mut b = media(&mut p, 6 * SEC, 5 * SEC);
+        if let ItemKind::Media { src_in, src_out, .. } = &mut b.kind {
+            *src_in = 2 * SEC;
+            *src_out = 7 * SEC;
+        }
+        let (ia, ib) = (a.id, b.id);
+        p.place(a, 0);
+        p.place(b, 0);
+        // a direita de A não passa do início de B
+        p.trim_end(ia, 9 * SEC);
+        assert_eq!(p.item(ia).unwrap().end(), 6 * SEC);
+        // a esquerda de B não passa do fim de A nem do começo do arquivo
+        p.trim_start(ib, 0);
+        let b = p.item(ib).unwrap();
+        assert_eq!(b.start, 6 * SEC);
+        p.trim_end(ia, 3 * SEC);
+        p.trim_start(ib, 2 * SEC);
+        let b = p.item(ib).unwrap();
+        assert_eq!(b.start, 4 * SEC); // só havia 2 s antes no arquivo
+        assert!(matches!(b.kind, ItemKind::Media { src_in: 0, .. }));
+        // fim não passa do arquivo
+        p.trim_end(ib, 60 * SEC);
+        assert_eq!(p.item(ib).unwrap().end(), 4 * SEC + 20 * SEC);
+    }
+
+    #[test]
+    fn gaps_and_move() {
+        let mut p = proj();
+        let a = media(&mut p, SEC, 2 * SEC);
+        let b = media(&mut p, 5 * SEC, 2 * SEC);
+        let (ia, ib) = (a.id, b.id);
+        p.place(a, 0);
+        p.place(b, 0);
+        assert_eq!(p.gaps(0), vec![(0, SEC), (3 * SEC, 5 * SEC)]);
+        assert!(p.close_gap(0, 4 * SEC));
+        assert_eq!(p.item(ib).unwrap().start, 3 * SEC);
+        assert_eq!(p.close_all_gaps(), 1);
+        assert_eq!(p.item(ia).unwrap().start, 0);
+        // mover B por cima de A: vai para trilha nova
+        p.move_items(&[ib], -2 * SEC, 0);
+        assert_eq!(p.tracks.len(), 2);
+        // mover para antes do zero: fica no zero
+        p.move_items(&[ia], -10 * SEC, 0);
+        assert_eq!(p.item(ia).unwrap().start, 0);
+    }
+
+    #[test]
+    fn duplicate_groups_detach_and_history() {
+        let mut p = proj();
+        let a = media(&mut p, 0, 2 * SEC);
+        let ia = a.id;
+        p.place(a, 0);
+        let mut h = History::default();
+        h.push(&p);
+        let d = p.duplicate(&[ia]);
+        assert_eq!(p.item(d[0]).unwrap().start, 2 * SEC);
+        p.group(&[ia, d[0]]);
+        assert_eq!(p.with_groups(&[ia]).len(), 2);
+        let au = p.detach_audio(ia).unwrap();
+        assert!(!p.item(ia).unwrap().has_audio_part());
+        assert!(p.item(au).unwrap().has_audio_part());
+        assert!(!p.item(au).unwrap().is_visual());
+        assert!(h.undo(&mut p));
+        assert!(p.item(d[0]).is_none());
+        assert!(h.redo(&mut p));
+        assert!(p.item(au).is_some());
+    }
+
+    #[test]
+    fn speed_change_moves_when_no_room() {
+        let mut p = proj();
+        let a = media(&mut p, 0, 4 * SEC);
+        let b = media(&mut p, 4 * SEC, 4 * SEC);
+        let (ia, ib) = (a.id, b.id);
+        p.place(a, 0);
+        p.place(b, 0);
+        p.set_speed(ia, 2.0);
+        assert_eq!(p.item(ia).unwrap().end(), 2 * SEC);
+        p.set_speed(ia, 0.5);
+        // 8 s não cabem antes de B: trilha nova
+        assert_eq!(p.tracks.len(), 2);
+        assert_eq!(p.item(ia).unwrap().end(), 8 * SEC);
+        assert_eq!(p.item(ib).unwrap().start, 4 * SEC);
+    }
+
+    #[test]
+    fn save_load_relative_paths() {
+        let dir = std::env::temp_dir().join(format!("fimotion-proj-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("midia")).unwrap();
+        let f = dir.join("midia/a.mp4");
+        std::fs::write(&f, b"x").unwrap();
+        let mut p = proj();
+        p.assets[0].path = f.clone();
+        let it = media(&mut p, 0, SEC);
+        p.place(it, 0);
+        let pf = dir.join("p.fimotion");
+        p.save(&pf).unwrap();
+        assert_eq!(p.assets[0].rel.as_deref(), Some("midia/a.mp4"));
+        // move a pasta inteira: acha pelo caminho relativo
+        let dir2 = std::env::temp_dir().join(format!("fimotion-proj2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir2);
+        std::fs::rename(&dir, &dir2).unwrap();
+        let q = Project::load(&dir2.join("p.fimotion")).unwrap();
+        assert!(!q.assets[0].missing);
+        assert_eq!(q.assets[0].path, dir2.join("midia/a.mp4"));
+        assert_eq!(q.tracks[0].items.len(), 1);
+        std::fs::remove_dir_all(&dir2).unwrap();
+    }
+
+    #[test]
+    fn frames_and_fps() {
+        assert_eq!(fps_fraction(29.97), (30000, 1001));
+        assert_eq!(fps_fraction(25.0), (25, 1));
+        let c = Canvas { width: 2, height: 2, fps_num: 30, fps_den: 1, background: Background::Blur };
+        assert_eq!(c.frame_time(30), SEC);
+        assert_eq!(c.frame_at(SEC), 30);
+        assert_eq!(c.frame_at(c.frame_time(7)), 7);
+    }
+}

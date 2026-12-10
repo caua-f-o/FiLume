@@ -26,6 +26,8 @@ extern "C" {
   X(av_frame_unref)           \
   X(av_frame_get_buffer)      \
   X(av_frame_copy_props)      \
+  X(av_frame_move_ref)        \
+  X(av_frame_make_writable)   \
   X(av_rescale_q)             \
   X(av_rescale_q_rnd)         \
   X(av_dict_set)              \
@@ -94,6 +96,7 @@ extern "C" {
 #define FL_SWS(X)       \
   X(sws_getContext)     \
   X(sws_scale_frame)    \
+  X(sws_scale)          \
   X(sws_freeContext)
 // opcional: motores antigos (engine-ffmpeg build 1) não traziam a swresample;
 // o Dividir funciona sem ela, o Comprimir precisa dela para recodificar o áudio

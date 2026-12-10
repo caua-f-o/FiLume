@@ -17,6 +17,7 @@ pub mod video;
 pub mod speech;
 pub mod vsplit;
 pub mod vcompress;
+pub mod vedit;
 pub mod modules;
 
 use std::ffi::{CStr, CString};

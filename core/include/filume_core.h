@@ -878,6 +878,64 @@ int fl_vcompress_estimate(const char* path, const FlVCompressOptions* opts, int6
 int fl_vcompress_run(const char* in, const char* out, const FlVCompressOptions* opts, FlVSplitProgress progress, void* user,
                      FlVCompressResult* res);
 
+
+/* ------------------------------------------------------------------
+ * Editor de vídeo (FiMotion): leitura de quadros e áudio em qualquer
+ * instante, gravação de quadros RGBA + PCM e saída de som da prévia.
+ * Usa o mesmo motor (FFmpeg) do Dividir e do Comprimir.
+ * ------------------------------------------------------------------ */
+typedef struct FlVMediaInfo {
+  int64_t duration_us;
+  int32_t width, height; /* tamanho de exibição (proporção e rotação aplicadas) */
+  int32_t rotation;      /* 0, 90, 180, 270 (horário) */
+  double fps;
+  int32_t has_video, has_audio;
+} FlVMediaInfo;
+
+typedef struct FlVReader FlVReader;
+typedef struct FlAReader FlAReader;
+typedef struct FlVWriter FlVWriter;
+typedef struct FlAOut FlAOut;
+
+FlVReader* fl_vreader_open(const char* path, FlVMediaInfo* info);
+/* Quadro exibido no instante t (µs), reduzido para caber em max_w × max_h
+ * (nunca ampliado), RGBA. rgba NULL: só informa w/h. hq: escala bicúbica. */
+int fl_vreader_frame(FlVReader* r, int64_t t_us, int32_t max_w, int32_t max_h, int32_t hq, uint8_t* rgba, int32_t cap, int32_t* w,
+                     int32_t* h, int64_t* pts_us);
+void fl_vreader_close(FlVReader* r);
+
+FlAReader* fl_areader_open(const char* path, int64_t* duration_us);
+/* PCM float estéreo intercalado, 48 kHz, a partir de start_us. Devolve os
+ * quadros lidos (o resto do buffer fica em silêncio). */
+int32_t fl_areader_read(FlAReader* a, int64_t start_us, float* out, int32_t frames);
+void fl_areader_close(FlAReader* a);
+
+typedef struct FlVWriterOptions {
+  int32_t width, height;   /* 0: só áudio */
+  int32_t fps_num, fps_den;
+  int32_t codec;           /* 0 H.264 · 1 H.265 */
+  int32_t crf;
+  int32_t speed;           /* 0 rápida · 1 normal · 2 lenta */
+  int32_t audio_kbps;      /* 0: sem áudio */
+} FlVWriterOptions;
+
+/* Formato pela extensão: mp4, mkv, mov ou m4a. Grava num temporário. */
+FlVWriter* fl_vwriter_open(const char* path, const FlVWriterOptions* opts);
+int fl_vwriter_video(FlVWriter* w, const uint8_t* rgba);
+int fl_vwriter_audio(FlVWriter* w, const float* pcm, int32_t frames);
+/* Conclui e põe o arquivo no lugar. */
+int fl_vwriter_finish(FlVWriter* w);
+/* Libera (sem finish, descarta o temporário). */
+void fl_vwriter_close(FlVWriter* w);
+
+/* Preenche `frames` quadros estéreo float (48 kHz); devolve quantos preencheu. */
+typedef int32_t (*FlAudioPull)(void* user, float* out, int32_t frames);
+FlAOut* fl_aout_open(FlAudioPull pull, void* user);
+int64_t fl_aout_played(FlAOut* o);  /* quadros já ouvidos */
+int64_t fl_aout_pulled(FlAOut* o);  /* quadros já pedidos */
+int fl_aout_device(FlAOut* o);      /* 1: placa de som · 0: só relógio */
+void fl_aout_close(FlAOut* o);
+
 #ifdef __cplusplus
 }
 #endif

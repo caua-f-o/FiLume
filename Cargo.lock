@@ -1088,6 +1088,7 @@ dependencies = [
 name = "filume-core"
 version = "1.0.0"
 dependencies = [
+ "ab_glyph",
  "cc",
  "serde",
  "serde_json",

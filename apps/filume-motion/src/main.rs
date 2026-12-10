@@ -9,6 +9,7 @@
 mod autosub;
 mod split;
 mod compress;
+mod editor;
 
 use egui::{Align, Align2, Color32, CornerRadius, Key, Layout, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use filume_core::video::{self as vid, format_time, Chapter, Player, State, Track, TrackKind};
@@ -233,6 +234,10 @@ struct VideoApp {
     boot: Option<std::sync::mpsc::Receiver<(Result<PathBuf, String>, Option<Result<Player, String>>)>>,
     /// Arquivos pedidos antes de o motor ficar pronto.
     boot_args: Vec<PathBuf>,
+    /// Editor de vídeo (aberto por cima do player).
+    editor: Option<Box<editor::Editor>>,
+    /// Projeto do editor a abrir no próximo quadro.
+    editor_pending: Option<PathBuf>,
 }
 
 impl VideoApp {
@@ -313,6 +318,8 @@ impl VideoApp {
             autosub: autosub::AutoSub::default(),
             split: None,
             compress: None,
+            editor: None,
+            editor_pending: None,
             simple,
         };
         if !simple {
@@ -387,6 +394,41 @@ impl VideoApp {
     }
 
     /// "Abrir no FiMotion": sai da visualização simples sem parar o vídeo.
+    /// Abre o editor com o vídeo atual (ou um projeto vazio).
+    fn open_editor(&mut self, ctx: &egui::Context) {
+        if let Some(p) = &self.player {
+            let _ = p.set_pause(true);
+        }
+        if self.fullscreen {
+            self.set_fullscreen(ctx, false);
+        }
+        let cur = if self.loaded() { self.current.and_then(|i| self.playlist.get(i)).cloned() } else { None };
+        self.editor = Some(Box::new(editor::Editor::new(ctx, cur.as_deref())));
+    }
+
+    fn open_editor_project(&mut self, ctx: &egui::Context, path: &Path) {
+        if self.simple {
+            self.leave_simple();
+        }
+        if let Some(p) = &self.player {
+            let _ = p.set_pause(true);
+        }
+        if let Some(ed) = &mut self.editor {
+            ed.close();
+        }
+        match editor::Editor::open(ctx, path) {
+            Ok(e) => self.editor = Some(Box::new(e)),
+            Err(e) => self.toasts.error(e),
+        }
+    }
+
+    fn close_editor(&mut self) {
+        if let Some(mut ed) = self.editor.take() {
+            ed.close();
+        }
+        self.title_shown.clear();
+    }
+
     fn leave_simple(&mut self) {
         if self.simple {
             self.simple = false;
@@ -405,7 +447,15 @@ impl VideoApp {
     // ------------------------------------------------------------ arquivos
 
     /// Acrescenta arquivos à lista; `play` começa pelo primeiro deles.
-    fn open(&mut self, paths: Vec<PathBuf>, play: bool) {
+    fn open(&mut self, mut paths: Vec<PathBuf>, play: bool) {
+        // projeto do editor: abre o editor em vez de tocar
+        if let Some(i) = paths.iter().position(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(editor::PROJECT_EXT))) {
+            self.editor_pending = Some(paths.remove(i));
+            paths.retain(|p| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case(editor::PROJECT_EXT)));
+            if paths.is_empty() {
+                return;
+            }
+        }
         if self.boot.is_some() {
             // o motor ainda está carregando: abre assim que ficar pronto
             if self.boot_args.is_empty() {
@@ -894,6 +944,11 @@ impl VideoApp {
             ui.add_space(4.0);
             if widgets::button_small(ui, BtnKind::Tonal, Some(icons::FOLDER_OPEN), "Abrir").clicked() {
                 self.pick_files(true);
+            }
+            let tip = if self.loaded() { "Editar este vídeo: cortar, juntar, textos, música e exportar" } else { "Editor de vídeo: cortar, juntar, textos, música e exportar" };
+            if widgets::button_small(ui, BtnKind::Tonal, Some(icons::MOVIE), "Editar").on_hover_text(tip).clicked() {
+                let ctx = ui.ctx().clone();
+                self.open_editor(&ctx);
             }
         }); }
         // marca à esquerda e título do arquivo
@@ -1525,6 +1580,10 @@ impl VideoApp {
                 let ctx = ui.ctx().clone();
                 self.toggle_compress(&ctx);
             }
+            if widgets::menu_item(ui, icons::MOVIE, "Editar vídeo…").clicked() {
+                let ctx = ui.ctx().clone();
+                self.open_editor(&ctx);
+            }
         }
         ui.separator();
         let fs = if self.fullscreen { "Sair da tela cheia" } else { "Tela cheia" };
@@ -1859,6 +1918,7 @@ impl Drop for VideoApp {
     fn drop(&mut self) {
         self.save_position();
         self.autosub.cancel();
+        self.close_editor();
     }
 }
 
@@ -1969,6 +2029,24 @@ impl eframe::App for VideoApp {
         }
         let p = theme::palette(ctx);
         self.poll_boot();
+        if let Some(pr) = self.editor_pending.take() {
+            self.open_editor_project(ctx, &pr);
+        }
+        if self.editor.is_some() {
+            let act = self.editor.as_mut().map(|e| e.show(ctx, &mut self.toasts)).flatten();
+            if let Some(editor::Act::Close) = act {
+                self.close_editor();
+            } else if let Some(ed) = &self.editor {
+                let t = format!("{} — Editor — {APP_TITLE}", ed.name());
+                if t != self.title_shown {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
+                    self.title_shown = t;
+                }
+            }
+            filume_ui::drop_overlay_ex(ctx, "Solte para importar", "Vídeos, músicas e fotos entram na biblioteca do projeto. Soltos sobre a linha do tempo, entram também no vídeo.");
+            self.toasts.show(ctx);
+            return;
+        }
         self.poll(ctx);
         self.upload_frame(ctx);
         // sem vídeo não há o que visualizar: mostra o FiMotion completo

@@ -379,3 +379,21 @@ pub const CLOCK: &str = "\u{ea70}";
 pub const TARGET: &str = "\u{eb35}";
 /// ti-bolt
 pub const BOLT: &str = "\u{ea38}";
+/// ti-magnet
+pub const MAGNET: &str = "\u{eae3}";
+/// ti-movie
+pub const MOVIE: &str = "\u{eafa}";
+/// ti-music
+pub const MUSIC: &str = "\u{eafc}";
+/// ti-typography
+pub const TYPOGRAPHY: &str = "\u{ebc5}";
+/// ti-arrow-bar-to-left
+pub const ARROW_BAR_TO_LEFT: &str = "\u{ec89}";
+/// ti-stack-2
+pub const LAYERS: &str = "\u{eef7}";
+/// ti-video-plus
+pub const VIDEO_PLUS: &str = "\u{ed21}";
+/// ti-photo-video
+pub const PHOTO_VIDEO: &str = "\u{fc95}";
+/// ti-background
+pub const BACKGROUND: &str = "\u{fd2c}";

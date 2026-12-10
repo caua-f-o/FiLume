@@ -13,7 +13,7 @@ fn main() {
         "faltam as bibliotecas do motor de compressão: rode tools/build_deps.sh <pasta>"
     );
 
-    let sources = ["common", "filetype", "registry", "storage", "image", "pdf", "naps2", "deskew", "escl", "winchrome", "winassoc", "print", "compress", "merge", "split", "protect", "redact", "compare", "edit", "edit_fonts", "extract", "clipboard", "video", "speech", "download", "ffapi", "vsplit", "vcompress"];
+    let sources = ["common", "filetype", "registry", "storage", "image", "pdf", "naps2", "deskew", "escl", "winchrome", "winassoc", "print", "compress", "merge", "split", "protect", "redact", "compare", "edit", "edit_fonts", "extract", "clipboard", "video", "speech", "download", "ffapi", "vsplit", "vcompress", "vedit"];
     let mut build = cc::Build::new();
     build
         .cpp(true)

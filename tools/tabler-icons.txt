@@ -187,3 +187,12 @@ FLAG_PLUS flag-plus
 CLOCK clock
 TARGET target
 BOLT bolt
+MAGNET magnet
+MOVIE movie
+MUSIC music
+TYPOGRAPHY typography
+ARROW_BAR_TO_LEFT arrow-bar-to-left
+LAYERS stack-2
+VIDEO_PLUS video-plus
+PHOTO_VIDEO photo-video
+BACKGROUND background

@@ -36,8 +36,8 @@ Instalados pela central (Apps › Componentes):
                     (whisper.cpp, MIT). Opcional: o FiMotion oferece baixar
                     quando você pede a primeira legenda automática. Os
                     modelos ficam em data\models\whisper.
-  engines\ffmpeg\   Motor de edição de vídeo do "Dividir" e do "Comprimir"
-                    do FiMotion (FFmpeg com x264/x265 e AAC, GPLv2+).
+  engines\ffmpeg\   Motor de edição de vídeo do "Dividir", do "Comprimir" e
+                    do Editor do FiMotion (FFmpeg com x264/x265 e AAC, GPLv2+).
                     Opcional: o FiMotion oferece baixar quando você abre uma
                     dessas ferramentas pela 1ª vez. O Comprimir precisa da
                     versão nova do motor (com o codificador AAC); se a sua
@@ -182,6 +182,45 @@ FIMOTION (PLAYER DE VÍDEO)
     (comprimido).mp4" (ou escolha outro em "Alterar"); o original nunca é
     alterado. Se, por qualidade, o resultado ficar maior que o original
     (vídeo já muito comprimido), ele é descartado e o painel avisa.
+  * Editor de vídeo (botão "Editar" no topo, ou clique direito > Editar
+    vídeo): abre um projeto com o vídeo atual na linha do tempo (sem vídeo
+    aberto, um projeto vazio). Tudo é salvo sozinho em data\Projetos (ao
+    lado do FiMotion.exe) como .fimotion; "⋯" tem Novo, Abrir, Salvar como
+    e os projetos recentes. Abrir um .fimotion no FiMotion abre o editor.
+    - Mídia (esquerda): "Importar mídia" ou solte vídeos, músicas e fotos na
+      janela. Arraste um arquivo para a linha do tempo (ou clique no +).
+      Arquivos que mudaram de lugar aparecem com aviso: "Localizar…" acha o
+      novo caminho (e os outros que estiverem na mesma pasta).
+    - Texto: modelos prontos (título, subtítulo, legenda, destaque,
+      etiqueta). O texto, a fonte, o tamanho, a cor, o negrito, a caixa de
+      fundo e o alinhamento ficam no painel da direita.
+    - Linha do tempo: várias trilhas (a de cima fica na frente). Arraste os
+      clipes para mover (também para outra trilha), as bordas para aparar.
+      S divide no cursor; Delete exclui; Ctrl+C/V/X/D copia, cola, recorta e
+      duplica; Ctrl+A seleciona tudo (ou arraste num espaço vazio para
+      selecionar vários); Ctrl+G agrupa e Ctrl+Shift+G desagrupa. Passe o
+      mouse num vão para removê-lo; "Remover vãos" junta os clipes da trilha
+      do vídeo. Ímã ligado: os clipes grudam nas bordas e no cursor, e
+      excluir puxa o que vem depois (Alt desliga o encaixe durante o
+      arraste). Zoom: Ctrl + roda do mouse; Ctrl+0 ajusta tudo à janela.
+      Olho/alto-falante à esquerda escondem/silenciam a trilha.
+    - Palco: clique num item para selecionar; arraste para mover (gruda no
+      centro), cantos para o tamanho, a alça de cima para girar (gruda em
+      90°; com Shift, de 15 em 15°). Espaço toca/pausa, ← → andam um quadro
+      (com Shift, 1 s), Home/End vão ao início/fim.
+    - Propriedades (direita): caber/preencher, tamanho, posição, giro,
+      espelhar, opacidade, recorte (pelas barras), velocidade de 0,1× a 16×,
+      volume de 0 a 200%, silenciar, separar o áudio, aparecer/sumir aos
+      poucos. Sem nada selecionado: proporção (16:9, 9:16, 1:1, 4:5, 4:3,
+      2:3, 21:9 ou tamanho livre), fundo (cor ou o próprio vídeo desfocado)
+      e quadros por segundo.
+    - Exportar: MP4 (H.264), MP4 H.265, MKV ou só o áudio (M4A); 480p a 4K
+      (ou o tamanho do projeto); quadros por segundo; qualidade. A prévia e o
+      arquivo final usam o mesmo desenho, então saem iguais.
+    Limitações desta versão: ao mudar a velocidade o som fica mais agudo ou
+    grave (ainda não mantém o tom); a exportação sempre recodifica (mesmo
+    projetos só com cortes); a prévia em vídeos com quadros-chave muito
+    espaçados pode demorar a acompanhar ao pular de ponto.
   * Opções > Arquivos de vídeo: o FiMotion aparece no "Abrir com" do Windows
     e pode ser escolhido como app padrão (o Windows pede confirmação).
     Com o FiMotion como padrão, cada formato aparece no Explorador com seu

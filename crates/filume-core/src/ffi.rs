@@ -880,3 +880,75 @@ extern "C" {
         res: *mut FlVCompressResult,
     ) -> i32;
 }
+
+// ---------------------------------------------------------------- editor de vídeo
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct FlVMediaInfo {
+    pub duration_us: i64,
+    pub width: i32,
+    pub height: i32,
+    pub rotation: i32,
+    pub fps: c_double,
+    pub has_video: i32,
+    pub has_audio: i32,
+}
+#[repr(C)]
+pub struct FlVReader {
+    _p: [u8; 0],
+}
+#[repr(C)]
+pub struct FlAReader {
+    _p: [u8; 0],
+}
+#[repr(C)]
+pub struct FlVWriter {
+    _p: [u8; 0],
+}
+#[repr(C)]
+pub struct FlAOut {
+    _p: [u8; 0],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct FlVWriterOptions {
+    pub width: i32,
+    pub height: i32,
+    pub fps_num: i32,
+    pub fps_den: i32,
+    pub codec: i32,
+    pub crf: i32,
+    pub speed: i32,
+    pub audio_kbps: i32,
+}
+pub type FlAudioPull = unsafe extern "C" fn(user: *mut c_void, out: *mut c_float, frames: i32) -> i32;
+
+extern "C" {
+    pub fn fl_vreader_open(path: *const c_char, info: *mut FlVMediaInfo) -> *mut FlVReader;
+    pub fn fl_vreader_frame(
+        r: *mut FlVReader,
+        t_us: i64,
+        max_w: i32,
+        max_h: i32,
+        hq: i32,
+        rgba: *mut u8,
+        cap: i32,
+        w: *mut i32,
+        h: *mut i32,
+        pts_us: *mut i64,
+    ) -> c_int;
+    pub fn fl_vreader_close(r: *mut FlVReader);
+    pub fn fl_areader_open(path: *const c_char, duration_us: *mut i64) -> *mut FlAReader;
+    pub fn fl_areader_read(a: *mut FlAReader, start_us: i64, out: *mut c_float, frames: i32) -> i32;
+    pub fn fl_areader_close(a: *mut FlAReader);
+    pub fn fl_vwriter_open(path: *const c_char, opts: *const FlVWriterOptions) -> *mut FlVWriter;
+    pub fn fl_vwriter_video(w: *mut FlVWriter, rgba: *const u8) -> c_int;
+    pub fn fl_vwriter_audio(w: *mut FlVWriter, pcm: *const c_float, frames: i32) -> c_int;
+    pub fn fl_vwriter_finish(w: *mut FlVWriter) -> c_int;
+    pub fn fl_vwriter_close(w: *mut FlVWriter);
+    pub fn fl_aout_open(pull: FlAudioPull, user: *mut c_void) -> *mut FlAOut;
+    pub fn fl_aout_played(o: *mut FlAOut) -> i64;
+    pub fn fl_aout_pulled(o: *mut FlAOut) -> i64;
+    pub fn fl_aout_device(o: *mut FlAOut) -> c_int;
+    pub fn fl_aout_close(o: *mut FlAOut);
+}

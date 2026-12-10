@@ -1,0 +1,350 @@
+//! Palco: a prévia do quadro, com alças para mover, escalar e girar o item
+//! selecionado, e a barra de reprodução logo abaixo.
+
+use super::{fmt_time, Editor};
+use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use filume_core::vedit::compose::{geometry, visible_at, Geo};
+use filume_core::vedit::project::ASPECTS;
+use filume_core::vedit::{Item, ItemKind, Transform};
+use filume_ui::widgets::{self, BtnKind};
+use filume_ui::{icons, theme, theme::font, theme::font_semibold};
+
+const BAR_H: f32 = 52.0;
+const HANDLE_R: f32 = 6.5;
+/// Maior lado da prévia (px), para ela não pesar.
+const PREVIEW_MAX: f32 = 1600.0;
+
+enum SDrag {
+    Move { id: u64, start: Transform, origin: Pos2 },
+    Scale { id: u64, start: f32, d0: f32, center: Pos2 },
+    Rotate { id: u64, start: f32, a0: f32, center: Pos2 },
+}
+
+#[derive(Default)]
+pub struct State {
+    drag: Option<SDrag>,
+    /// Tamanho da prévia a pedir (px).
+    pub want: Option<(u32, u32)>,
+    guides: (bool, bool),
+}
+
+/// Proporção atual como texto ("16:9") ou o tamanho.
+pub fn aspect_label(w: u32, h: u32) -> String {
+    for (aw, ah, name) in ASPECTS {
+        if (w as f64 / h as f64 - aw as f64 / ah as f64).abs() < 0.01 {
+            return name.to_string();
+        }
+    }
+    format!("{w}×{h}")
+}
+
+impl Editor {
+    /// Geometria (px da saída) do item, se ele for visível em `t`.
+    fn item_geo(&mut self, it: &Item) -> Option<Geo> {
+        let (w, h) = (self.project.canvas.width as f32, self.project.canvas.height as f32);
+        if let ItemKind::Text { .. } = it.kind {
+            let s = self.text_size(it)?;
+            geometry(&self.project, it, w, h, Some(s))
+        } else {
+            geometry(&self.project, it, w, h, None)
+        }
+    }
+
+    pub(super) fn stage(&mut self, ui: &mut egui::Ui) {
+        let p = theme::palette(ui.ctx());
+        let ctx = ui.ctx().clone();
+        let outer = ui.max_rect();
+        ui.painter().rect_filled(outer, CornerRadius::same(20), Color32::from_gray(14));
+        let view = Rect::from_min_max(outer.min + Vec2::new(16.0, 16.0), Pos2::new(outer.right() - 16.0, outer.bottom() - BAR_H - 4.0));
+        let (cw, ch) = (self.project.canvas.width as f32, self.project.canvas.height as f32);
+        let k = (view.width() / cw).min(view.height() / ch).max(0.01);
+        let canvas = Rect::from_center_size(view.center(), Vec2::new(cw * k, ch * k));
+
+        // tamanho da prévia: o da tela (em pixels físicos), sem passar do projeto
+        let ppp = ctx.pixels_per_point();
+        let mut pw = (canvas.width() * ppp).min(cw).min(PREVIEW_MAX);
+        let mut ph = pw * ch / cw;
+        if ph > PREVIEW_MAX {
+            ph = PREVIEW_MAX;
+            pw = ph * cw / ch;
+        }
+        self.stage.want = Some(((pw as u32 / 2 * 2).max(2), (ph as u32 / 2 * 2).max(2)));
+
+        let painter = ui.painter_at(outer);
+        match &self.preview {
+            Some(t) => {
+                painter.image(t.id(), canvas, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            }
+            None => {
+                painter.rect_filled(canvas, CornerRadius::ZERO, Color32::BLACK);
+            }
+        }
+        if self.project.is_empty() {
+            painter.text(canvas.center() - Vec2::new(0.0, 12.0), Align2::CENTER_CENTER, icons::MOVIE, font(40.0), Color32::from_gray(90));
+            painter.text(
+                canvas.center() + Vec2::new(0.0, 22.0),
+                Align2::CENTER_CENTER,
+                "Importe mídia à esquerda e arraste para a linha do tempo",
+                font(13.5),
+                Color32::from_gray(150),
+            );
+        }
+
+        // ---------------------------------------------------- alças
+        let s = canvas.width() / cw;
+        let to_screen = |x: f32, y: f32| Pos2::new(canvas.left() + x * s, canvas.top() + y * s);
+        let t = self.playhead;
+        let sel_item = self.single().cloned().filter(|i| i.is_visual() && i.start <= t && t < i.end());
+        let sel_geo = sel_item.as_ref().and_then(|i| self.item_geo(i));
+        let resp = ui.interact(canvas.expand(40.0).intersect(outer), ui.id().with("stage"), Sense::click_and_drag());
+        let handles = sel_geo.map(|g| {
+            let c = g.corners().map(|(x, y)| to_screen(x, y));
+            let center = to_screen(g.cx, g.cy);
+            let top_mid = Pos2::new((c[0].x + c[1].x) / 2.0, (c[0].y + c[1].y) / 2.0);
+            let up = (top_mid - center).normalized();
+            let up = if up.is_finite() { up } else { Vec2::new(0.0, -1.0) };
+            let rot = top_mid + up * 26.0;
+            (c, center, top_mid, rot)
+        });
+
+        // qual item está no ponto (de cima para baixo)
+        let pick = |ed: &mut Editor, pos: Pos2| -> Option<u64> {
+            let x = (pos.x - canvas.left()) / s;
+            let y = (pos.y - canvas.top()) / s;
+            let items: Vec<Item> = visible_at(&ed.project, t).into_iter().cloned().collect();
+            for it in items.iter().rev() {
+                if let Some(g) = ed.item_geo(it) {
+                    if g.contains(x, y) {
+                        return Some(it.id);
+                    }
+                }
+            }
+            None
+        };
+
+        if let (Some(h), Some(pos)) = (handles, ctx.input(|i| i.pointer.hover_pos())) {
+            if self.stage.drag.is_none() && resp.hovered() {
+                if pos.distance(h.3) < 12.0 {
+                    ctx.set_cursor_icon(CursorIcon::Alias);
+                } else if h.0.iter().any(|c| pos.distance(*c) < 12.0) {
+                    ctx.set_cursor_icon(CursorIcon::ResizeNwSe);
+                } else if sel_geo.is_some_and(|g| g.contains((pos.x - canvas.left()) / s, (pos.y - canvas.top()) / s)) {
+                    ctx.set_cursor_icon(CursorIcon::Move);
+                }
+            }
+        }
+
+        if resp.drag_started() {
+            let origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or_default();
+            self.pause();
+            let mut started = false;
+            if let (Some(h), Some(it)) = (handles, sel_item.as_ref()) {
+                if origin.distance(h.3) < 12.0 {
+                    let a0 = (origin - h.1).angle().to_degrees();
+                    self.stage.drag = Some(SDrag::Rotate { id: it.id, start: it.tf.rotation, a0, center: h.1 });
+                    started = true;
+                } else if h.0.iter().any(|c| origin.distance(*c) < 12.0) {
+                    let d0 = origin.distance(h.1).max(1.0);
+                    self.stage.drag = Some(SDrag::Scale { id: it.id, start: it.tf.scale, d0, center: h.1 });
+                    started = true;
+                } else if sel_geo.is_some_and(|g| g.contains((origin.x - canvas.left()) / s, (origin.y - canvas.top()) / s)) {
+                    self.stage.drag = Some(SDrag::Move { id: it.id, start: it.tf, origin });
+                    started = true;
+                }
+            }
+            if !started {
+                if let Some(id) = pick(self, origin) {
+                    self.select(id, false);
+                    if let Some(it) = self.project.item(id) {
+                        self.stage.drag = Some(SDrag::Move { id, start: it.tf, origin });
+                    }
+                }
+            }
+        }
+        if resp.clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let keep = handles.is_some_and(|h| pos.distance(h.3) < 12.0 || h.0.iter().any(|c| pos.distance(*c) < 12.0));
+                if !keep {
+                    match pick(self, pos) {
+                        Some(id) => self.select(id, false),
+                        None => self.sel.clear(),
+                    }
+                }
+            }
+        }
+        if resp.double_clicked() {
+            if let Some(it) = self.single() {
+                if matches!(it.kind, ItemKind::Text { .. }) {
+                    self.focus_text = true;
+                }
+            }
+        }
+
+        self.stage.guides = (false, false);
+        let pointer = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
+        let shift = ctx.input(|i| i.modifiers.shift);
+        if let (Some(d), Some(pos)) = (&self.stage.drag, pointer) {
+            match *d {
+                SDrag::Move { id, start, origin } => {
+                    let mut x = start.x + (pos.x - origin.x) / canvas.width();
+                    let mut y = start.y + (pos.y - origin.y) / canvas.height();
+                    // guias do centro
+                    if (x * canvas.width()).abs() < 7.0 {
+                        x = 0.0;
+                        self.stage.guides.0 = true;
+                    }
+                    if (y * canvas.height()).abs() < 7.0 {
+                        y = 0.0;
+                        self.stage.guides.1 = true;
+                    }
+                    if let Some(it) = self.project.item_mut(id) {
+                        it.tf.x = x;
+                        it.tf.y = y;
+                    }
+                    ctx.set_cursor_icon(CursorIcon::Move);
+                }
+                SDrag::Scale { id, start, d0, center } => {
+                    let mut sc = (start * pos.distance(center) / d0).clamp(0.05, 20.0);
+                    if (sc - 1.0).abs() < 0.03 {
+                        sc = 1.0;
+                    }
+                    if let Some(it) = self.project.item_mut(id) {
+                        it.tf.scale = sc;
+                    }
+                    ctx.set_cursor_icon(CursorIcon::ResizeNwSe);
+                }
+                SDrag::Rotate { id, start, a0, center } => {
+                    let a = (pos - center).angle().to_degrees();
+                    let mut r = start + (a - a0);
+                    r = (r + 180.0).rem_euclid(360.0) - 180.0;
+                    let step = if shift { 15.0 } else { 90.0 };
+                    let near = (r / step).round() * step;
+                    if shift || (r - near).abs() < 4.0 {
+                        r = near;
+                    }
+                    if r <= -180.0 {
+                        r += 360.0;
+                    }
+                    if let Some(it) = self.project.item_mut(id) {
+                        it.tf.rotation = r;
+                    }
+                    ctx.set_cursor_icon(CursorIcon::Alias);
+                }
+            }
+        }
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.stage.drag = None;
+        }
+
+        // desenha guias e alças (a geometria já com a mudança deste quadro)
+        let canvas_painter = ui.painter_at(canvas.expand(40.0).intersect(outer));
+        if self.stage.guides.0 {
+            canvas_painter.line_segment([Pos2::new(canvas.center().x, canvas.top()), Pos2::new(canvas.center().x, canvas.bottom())], Stroke::new(1.0_f32, p.warning));
+        }
+        if self.stage.guides.1 {
+            canvas_painter.line_segment([Pos2::new(canvas.left(), canvas.center().y), Pos2::new(canvas.right(), canvas.center().y)], Stroke::new(1.0_f32, p.warning));
+        }
+        let cur = self.single().cloned().filter(|i| i.is_visual() && i.start <= t && t < i.end());
+        if let Some(g) = cur.as_ref().and_then(|i| self.item_geo(i)) {
+            let c = g.corners().map(|(x, y)| to_screen(x, y));
+            let center = to_screen(g.cx, g.cy);
+            let outline = Stroke::new(1.5_f32, p.primary);
+            canvas_painter.add(egui::Shape::closed_line(c.to_vec(), outline));
+            let top_mid = Pos2::new((c[0].x + c[1].x) / 2.0, (c[0].y + c[1].y) / 2.0);
+            let up = (top_mid - center).normalized();
+            let up = if up.is_finite() { up } else { Vec2::new(0.0, -1.0) };
+            let rot = top_mid + up * 26.0;
+            canvas_painter.line_segment([top_mid, rot], outline);
+            canvas_painter.circle(rot, HANDLE_R + 1.0, Color32::WHITE, outline);
+            canvas_painter.text(rot, Align2::CENTER_CENTER, icons::ARROW_CLOCKWISE, font(10.0), p.primary);
+            for q in c {
+                canvas_painter.circle(q, HANDLE_R, Color32::WHITE, outline);
+            }
+        } else {
+            // outros selecionados (vários): só o contorno
+            let ids = self.sel.clone();
+            for id in ids {
+                let Some(it) = self.project.item(id).cloned() else { continue };
+                if !(it.is_visual() && it.start <= t && t < it.end()) {
+                    continue;
+                }
+                if let Some(g) = self.item_geo(&it) {
+                    let c = g.corners().map(|(x, y)| to_screen(x, y));
+                    canvas_painter.add(egui::Shape::closed_line(c.to_vec(), Stroke::new(1.0_f32, p.primary)));
+                }
+            }
+        }
+
+        // ---------------------------------------------------- barra
+        let bar = Rect::from_min_max(Pos2::new(outer.left() + 12.0, outer.bottom() - BAR_H), Pos2::new(outer.right() - 12.0, outer.bottom() - 6.0));
+        let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(Layout::left_to_right(Align::Center)));
+        self.play_bar(&mut bu, &p);
+    }
+
+    fn play_bar(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        let white = Color32::from_gray(235);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if widgets::icon_button_sized(ui, icons::SKIP_BACK, "Início (Home)", 36.0, Some(white)).clicked() {
+            self.seek(0);
+        }
+        let playing = self.playing();
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+        let hov = resp.hovered();
+        ui.painter().circle_filled(r.center(), 20.0, if hov { theme::mix(p.primary, Color32::WHITE, 0.12) } else { p.primary });
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, if playing { icons::PAUSE } else { icons::PLAY }, font(19.0), p.on_primary);
+        if resp.on_hover_text(if playing { "Pausar (Espaço)" } else { "Reproduzir (Espaço)" }).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            self.toggle_play();
+        }
+        if widgets::icon_button_sized(ui, icons::SKIP_FORWARD, "Fim (End)", 36.0, Some(white)).clicked() {
+            let d = self.duration();
+            self.pause();
+            self.seek(d);
+        }
+        ui.add_space(8.0);
+        ui.label(RichText::new(fmt_time(self.playhead)).font(font_semibold(13.5)).color(white));
+        ui.label(RichText::new(format!("/ {}", fmt_time(self.duration()))).font(font(13.5)).color(Color32::from_gray(150)));
+        if let Some(pb) = &self.playback {
+            if !pb.has_device() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(icons::VOLUME_OFF).font(font(15.0)).color(Color32::from_gray(150)))
+                    .on_hover_text("Nenhuma saída de som encontrada: a prévia toca sem áudio (a exportação inclui o som normalmente).");
+            }
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (cw, chh) = (self.project.canvas.width, self.project.canvas.height);
+            let label = aspect_label(cw, chh);
+            let b = widgets::button_sized(ui, BtnKind::Tonal, Some(icons::ASPECT_RATIO), &label, 32.0, true).on_hover_text("Proporção do vídeo");
+            egui::Popup::menu(&b).show(|ui| {
+                ui.set_min_width(220.0);
+                for (w, h, name) in ASPECTS {
+                    let desc = match name {
+                        "16:9" => "Paisagem (YouTube, TV)",
+                        "9:16" => "Vertical (Reels, Shorts, TikTok)",
+                        "1:1" => "Quadrado",
+                        "4:5" => "Retrato (feed)",
+                        "4:3" => "Clássico",
+                        "2:3" => "Retrato alto",
+                        _ => "Cinema",
+                    };
+                    let on = (cw as f64 / chh as f64 - w as f64 / h as f64).abs() < 0.01;
+                    let txt = format!("{}  {name}   ·   {desc}", if on { icons::CHECK } else { "   " });
+                    if ui.add(egui::Button::new(RichText::new(txt).font(font(13.0))).frame(false).min_size(Vec2::new(240.0, 30.0))).clicked() {
+                        self.set_aspect(w, h);
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
+
+    /// Muda a proporção mantendo o lado menor do projeto.
+    pub(super) fn set_aspect(&mut self, w: u32, h: u32) {
+        let c = &self.project.canvas;
+        let short = c.width.min(c.height).max(240) as f64;
+        let (nw, nh) = if w >= h { (short * w as f64 / h as f64, short) } else { (short, short * h as f64 / w as f64) };
+        let (nw, nh) = (filume_core::vedit::project::even(nw.round() as u32), filume_core::vedit::project::even(nh.round() as u32));
+        self.project.canvas.width = nw.min(7680);
+        self.project.canvas.height = nh.min(7680);
+        self.preview_key = None;
+    }
+}

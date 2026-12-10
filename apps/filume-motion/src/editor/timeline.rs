@@ -1,0 +1,822 @@
+//! Linha do tempo: régua, trilhas, clipes (mover, aparar, selecionar),
+//! cursor de reprodução, vãos e zoom.
+
+use super::{fmt_len, fmt_time, Editor};
+use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
+use filume_core::vedit::project::DEFAULT_STILL;
+use filume_core::vedit::{AssetKind, Item, ItemKind, Project, SEC};
+use filume_ui::widgets;
+use filume_ui::{icons, theme, theme::font, theme::font_semibold};
+
+const TOOLBAR_H: f32 = 64.0;
+const RULER_H: f32 = 26.0;
+const TRACK_H: f32 = 52.0;
+const HEAD_W: f32 = 64.0;
+/// Distância (px) para grudar nas bordas.
+const SNAP_PX: f32 = 9.0;
+const EDGE_PX: f32 = 7.0;
+
+/// Arquivo da biblioteca sendo arrastado para a linha do tempo.
+#[derive(Clone, Copy)]
+pub struct AssetDrag(pub u64);
+
+enum Drag {
+    Move { ids: Vec<u64>, origin: Pos2, before: Project, track0: i32 },
+    Trim { id: u64, left: bool, origin: Pos2, before: Project },
+    Scrub,
+    Marquee { origin: Pos2, base: Vec<u64> },
+}
+
+#[derive(Clone, Copy)]
+enum Hit {
+    Item { id: u64, edge: Option<bool> },
+    Gap { track: usize, a: i64, b: i64 },
+    Empty,
+}
+
+pub struct View {
+    /// Pixels por segundo.
+    pub pps: f64,
+    pub scroll_x: f32,
+    pub scroll_y: f32,
+    pub fit_pending: bool,
+    drag: Option<Drag>,
+    menu_hit: Option<(Hit, i64)>,
+    /// Área das trilhas (para soltar arquivos).
+    pub rect: Rect,
+    snap_line: Option<i64>,
+    view_w: f32,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View {
+            pps: 60.0,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            fit_pending: true,
+            drag: None,
+            menu_hit: None,
+            rect: Rect::NOTHING,
+            snap_line: None,
+            view_w: 800.0,
+        }
+    }
+}
+
+impl View {
+    pub fn zoom_by(&mut self, k: f64) {
+        self.pps = (self.pps * k).clamp(1.0, 1500.0);
+    }
+}
+
+/// Altura do painel (cresce com o número de trilhas, até um limite).
+pub fn height(p: &Project, ctx: &egui::Context) -> f32 {
+    let rows = p.tracks.len().clamp(2, 5) as f32 + 0.6;
+    let want = TOOLBAR_H + RULER_H + rows * TRACK_H + 22.0;
+    let max = (ctx.content_rect().height() * 0.42).max(200.0);
+    want.min(max)
+}
+
+fn kind_colors(p: &theme::Palette, it: &Item) -> (Color32, Color32) {
+    match &it.kind {
+        ItemKind::Media { video: true, .. } => (p.primary_container, p.on_primary_container),
+        ItemKind::Media { .. } => (p.tertiary_container, p.on_tertiary_container),
+        ItemKind::Image { .. } => (p.secondary_container, p.on_secondary_container),
+        ItemKind::Text { .. } => (theme::mix(p.surface_highest, p.warning, 0.35), p.text),
+    }
+}
+
+fn ruler_step(pps: f64) -> f64 {
+    for s in [0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0, 3600.0] {
+        if s * pps >= 70.0 {
+            return s;
+        }
+    }
+    3600.0
+}
+
+impl Editor {
+    pub(super) fn timeline(&mut self, ui: &mut egui::Ui) {
+        let p = theme::palette(ui.ctx());
+        let outer = ui.max_rect();
+        ui.painter().rect(outer, CornerRadius::same(20), p.layer, Stroke::new(1.0_f32, p.outline_soft), StrokeKind::Inside);
+        let inner = outer.shrink2(Vec2::new(10.0, 6.0));
+        let bar = Rect::from_min_size(inner.min, Vec2::new(inner.width(), TOOLBAR_H));
+        let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(Layout::left_to_right(Align::Center)));
+        self.toolbar(&mut bu, &p);
+        let area = Rect::from_min_max(Pos2::new(inner.left(), bar.bottom()), inner.max);
+        self.tracks_ui(ui, area, &p);
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let has_sel = !self.sel.is_empty();
+        let t = self.playhead;
+        let can_split = if has_sel {
+            self.sel.iter().filter_map(|id| self.project.item(*id)).any(|i| i.start < t && t < i.end())
+        } else {
+            self.project.tracks.iter().flat_map(|tr| tr.items.iter()).any(|i| i.start < t && t < i.end())
+        };
+        if widgets::toolbar_button(ui, icons::SCISSORS, "Dividir", p.text, can_split, false).on_hover_text("Divide no cursor (S)").clicked() {
+            self.split_at_playhead();
+        }
+        if widgets::toolbar_button(ui, icons::TRASH, "Excluir", p.text, has_sel, false).on_hover_text("Exclui a seleção (Delete)").clicked() {
+            self.delete_selected();
+        }
+        if widgets::toolbar_button(ui, icons::COPY_PLUS, "Duplicar", p.text, has_sel, false).on_hover_text("Ctrl + D").clicked() {
+            self.duplicate();
+        }
+        let any_gap = self.main_has_gaps();
+        if widgets::toolbar_button(ui, icons::ARROW_BAR_TO_LEFT, "Remover vãos", p.text, any_gap, false)
+            .on_hover_text("Junta os clipes da trilha do vídeo, sem espaços vazios (textos e sobreposições ficam onde estão)")
+            .clicked()
+        {
+            self.close_all_gaps();
+        }
+        widgets::toolbar_separator(ui);
+        let mag_col = if self.magnet { p.primary } else { p.text_muted };
+        if widgets::toolbar_button(ui, icons::MAGNET, if self.magnet { "Ímã ligado" } else { "Ímã desligado" }, mag_col, true, false)
+            .on_hover_text("Ligado: os clipes grudam nas bordas dos outros e no cursor, e excluir um clipe puxa os seguintes (sem deixar vão)")
+            .clicked()
+        {
+            let m = !self.magnet;
+            self.set_magnet(m);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if widgets::icon_button_sized(ui, icons::ASPECT_RATIO, "Ajustar à janela (Ctrl + 0)", 34.0, None).clicked() {
+                self.tl.fit_pending = true;
+            }
+            if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_PLUS, "Aproximar (Ctrl + roda)", 34.0, None).clicked() {
+                self.tl.zoom_by(1.4);
+            }
+            let mut z = (self.tl.pps.ln() as f32 - 0.0) / 7.3;
+            if widgets::slider(ui, &mut z, 0.0..=1.0, 110.0).changed() {
+                self.tl.pps = ((z * 7.3) as f64).exp().clamp(1.0, 1500.0);
+            }
+            if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_MINUS, "Afastar", 34.0, None).clicked() {
+                self.tl.zoom_by(1.0 / 1.4);
+            }
+            ui.add_space(8.0);
+            let txt = format!("{}  /  {}", fmt_time(self.playhead), fmt_time(self.duration()));
+            ui.label(RichText::new(txt).font(font(13.0)).color(p.text_muted));
+        });
+    }
+
+    fn tracks_ui(&mut self, ui: &mut egui::Ui, area: Rect, p: &theme::Palette) {
+        let ctx = ui.ctx().clone();
+        let ruler = Rect::from_min_max(Pos2::new(area.left() + HEAD_W, area.top()), Pos2::new(area.right(), area.top() + RULER_H));
+        let body = Rect::from_min_max(Pos2::new(area.left(), ruler.bottom()), area.max);
+        let lanes = Rect::from_min_max(Pos2::new(area.left() + HEAD_W, body.top()), body.max);
+        self.tl.rect = body;
+        self.tl.view_w = lanes.width();
+        let dur = self.duration();
+
+        if self.tl.fit_pending {
+            self.tl.fit_pending = false;
+            let secs = (dur as f64 / SEC as f64).max(5.0);
+            self.tl.pps = ((lanes.width() as f64 - 60.0) / secs).clamp(1.0, 1500.0);
+            self.tl.scroll_x = 0.0;
+        }
+        let n = self.project.tracks.len();
+        let content_h = (n as f32 + 1.0) * TRACK_H;
+        let max_y = (content_h - lanes.height()).max(0.0);
+        let content_w = ((dur as f64 / SEC as f64) * self.tl.pps) as f32 + lanes.width() * 0.6;
+        let max_x = (content_w - lanes.width()).max(0.0);
+
+        // roda: rolar; Ctrl + roda: zoom em volta do ponteiro
+        if ui.rect_contains_pointer(Rect::from_min_max(Pos2::new(area.left(), ruler.top()), area.max)) {
+            let (zoom, scroll, ptr) = ctx.input(|i| (i.zoom_delta(), i.smooth_scroll_delta, i.pointer.hover_pos()));
+            if zoom != 1.0 {
+                let px = ptr.map(|p| p.x).unwrap_or(lanes.center().x);
+                let t_at = (px - lanes.left() + self.tl.scroll_x) as f64 / self.tl.pps;
+                self.tl.zoom_by(zoom as f64);
+                self.tl.scroll_x = (t_at * self.tl.pps) as f32 - (px - lanes.left());
+            } else if scroll != Vec2::ZERO {
+                if scroll.x != 0.0 {
+                    self.tl.scroll_x -= scroll.x;
+                }
+                if scroll.y != 0.0 {
+                    if max_y > 0.0 {
+                        self.tl.scroll_y -= scroll.y;
+                    } else {
+                        self.tl.scroll_x -= scroll.y;
+                    }
+                }
+            }
+        }
+        // acompanha o cursor durante a reprodução
+        if self.playing() {
+            let x = (self.playhead as f64 / SEC as f64 * self.tl.pps) as f32 - self.tl.scroll_x;
+            if x > lanes.width() - 30.0 || x < 0.0 {
+                self.tl.scroll_x = (self.playhead as f64 / SEC as f64 * self.tl.pps) as f32 - lanes.width() * 0.1;
+            }
+        }
+        let content_w = ((dur as f64 / SEC as f64) * self.tl.pps) as f32 + lanes.width() * 0.6;
+        let max_x = max_x.max((content_w - lanes.width()).max(0.0));
+        self.tl.scroll_x = self.tl.scroll_x.clamp(0.0, max_x);
+        self.tl.scroll_y = self.tl.scroll_y.clamp(0.0, max_y);
+
+        let pps = self.tl.pps;
+        let (sx, sy) = (self.tl.scroll_x, self.tl.scroll_y);
+        let x_of = move |t: i64| lanes.left() + (t as f64 / SEC as f64 * pps) as f32 - sx;
+        let t_of = move |x: f32| (((x - lanes.left() + sx) as f64 / pps) * SEC as f64).round() as i64;
+        let y_of = move |track: usize| lanes.top() + track as f32 * TRACK_H - sy;
+        let track_of = move |y: f32| ((y - lanes.top() + sy) / TRACK_H).floor() as i32;
+
+        // ---------------------------------------------------- régua
+        let painter = ui.painter_at(Rect::from_min_max(Pos2::new(area.left(), area.top()), area.max));
+        let step = ruler_step(pps);
+        let first = (sx as f64 / pps / step).floor() as i64;
+        let mut k = first;
+        loop {
+            let s = k as f64 * step;
+            let x = x_of((s * SEC as f64) as i64);
+            if x > ruler.right() {
+                break;
+            }
+            if x >= ruler.left() - 1.0 {
+                painter.line_segment([Pos2::new(x, ruler.bottom() - 8.0), Pos2::new(x, ruler.bottom())], Stroke::new(1.0_f32, p.outline));
+                let lbl = if step < 1.0 { fmt_time((s * SEC as f64) as i64) } else { fmt_time((s * SEC as f64) as i64).split(',').next().unwrap_or("").to_string() };
+                painter.text(Pos2::new(x + 4.0, ruler.top() + 4.0), Align2::LEFT_TOP, lbl, font(11.0), p.text_muted);
+                // marcas menores
+                for j in 1..4 {
+                    let xm = x + (step * pps) as f32 * j as f32 / 4.0;
+                    if xm < ruler.right() {
+                        painter.line_segment([Pos2::new(xm, ruler.bottom() - 4.0), Pos2::new(xm, ruler.bottom())], Stroke::new(1.0_f32, p.outline_soft));
+                    }
+                }
+            }
+            k += 1;
+        }
+        let rr = ui.interact(ruler, ui.id().with("ruler"), Sense::click_and_drag());
+        if rr.drag_started() || rr.clicked() {
+            self.tl.drag = Some(Drag::Scrub);
+        }
+        if let (Some(Drag::Scrub), Some(pos)) = (&self.tl.drag, rr.interact_pointer_pos().or(ctx.input(|i| i.pointer.hover_pos()))) {
+            let t = t_of(pos.x);
+            let snapped = self.project.canvas.frame_time(self.project.canvas.frame_at(t.max(0)));
+            self.seek(snapped);
+            if !ctx.input(|i| i.pointer.primary_down()) {
+                self.tl.drag = None;
+            }
+        }
+        rr.on_hover_cursor(CursorIcon::PointingHand);
+
+        // ---------------------------------------------------- trilhas
+        let lane_painter = ui.painter_at(lanes);
+        let head_painter = ui.painter_at(Rect::from_min_max(Pos2::new(area.left(), lanes.top()), Pos2::new(lanes.left(), lanes.bottom())));
+        for ti in 0..=n {
+            let y = y_of(ti);
+            let row = Rect::from_min_max(Pos2::new(lanes.left(), y), Pos2::new(lanes.right(), y + TRACK_H));
+            if ti % 2 == 0 {
+                lane_painter.rect_filled(row, CornerRadius::ZERO, theme::state_layer(p.text, 0.025));
+            }
+        }
+
+        // interação com as trilhas (depois dos cabeçalhos, que ficam por cima)
+        let resp = ui.interact(lanes, ui.id().with("lanes"), Sense::click_and_drag());
+        let hover = ctx.input(|i| i.pointer.hover_pos());
+        let hit_at = |ed: &Editor, pos: Pos2| -> Hit {
+            let ti = track_of(pos.y);
+            if ti < 0 || ti as usize >= ed.project.tracks.len() {
+                return Hit::Empty;
+            }
+            let tr = &ed.project.tracks[ti as usize];
+            let y = y_of(ti as usize);
+            if pos.y < y + 3.0 || pos.y > y + TRACK_H - 3.0 {
+                return Hit::Empty;
+            }
+            for it in &tr.items {
+                let (x0, x1) = (x_of(it.start), x_of(it.end()));
+                if pos.x >= x0 && pos.x <= x1 {
+                    let edge = if x1 - x0 > EDGE_PX * 3.0 {
+                        if pos.x - x0 < EDGE_PX {
+                            Some(true)
+                        } else if x1 - pos.x < EDGE_PX {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    return Hit::Item { id: it.id, edge };
+                }
+            }
+            let t = t_of(pos.x);
+            for (a, b) in ed.project.gaps(ti as usize) {
+                if t >= a && t < b {
+                    return Hit::Gap { track: ti as usize, a, b };
+                }
+            }
+            Hit::Empty
+        };
+
+        // cursor do mouse
+        if self.tl.drag.is_none() {
+            if let Some(h) = hover.filter(|h| lanes.contains(*h)) {
+                match hit_at(self, h) {
+                    Hit::Item { edge: Some(_), .. } => ctx.set_cursor_icon(CursorIcon::ResizeHorizontal),
+                    Hit::Item { .. } => ctx.set_cursor_icon(CursorIcon::Grab),
+                    _ => {}
+                }
+            }
+        }
+
+        let shift_or_ctrl = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
+        if resp.drag_started() {
+            let origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or_default();
+            match hit_at(self, origin) {
+                Hit::Item { id, edge: Some(left) } => {
+                    self.pause();
+                    self.sel = self.project.with_groups(&[id]);
+                    self.tl.drag = Some(Drag::Trim { id, left, origin, before: self.project.clone() });
+                }
+                Hit::Item { id, edge: None } => {
+                    self.pause();
+                    if !self.sel.contains(&id) {
+                        self.select(id, shift_or_ctrl);
+                    }
+                    let ids = self.project.with_groups(&self.sel);
+                    self.tl.drag = Some(Drag::Move { ids, origin, before: self.project.clone(), track0: track_of(origin.y) });
+                }
+                _ => {
+                    let base = if shift_or_ctrl { self.sel.clone() } else { Vec::new() };
+                    self.tl.drag = Some(Drag::Marquee { origin, base });
+                }
+            }
+        }
+        if resp.clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                match hit_at(self, pos) {
+                    Hit::Item { id, .. } => self.select(id, shift_or_ctrl),
+                    _ => {
+                        if !shift_or_ctrl {
+                            self.sel.clear();
+                        }
+                        let t = t_of(pos.x).max(0);
+                        self.seek(self.project.canvas.frame_time(self.project.canvas.frame_at(t)));
+                    }
+                }
+            }
+        }
+        if resp.double_clicked() {
+            // clique duplo num clipe: cursor vai até lá
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if let Hit::Item { .. } = hit_at(self, pos) {
+                    self.seek(t_of(pos.x).max(0));
+                }
+            }
+        }
+        if resp.secondary_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let h = hit_at(self, pos);
+                if let Hit::Item { id, .. } = h {
+                    if !self.sel.contains(&id) {
+                        self.select(id, false);
+                    }
+                }
+                self.tl.menu_hit = Some((h, t_of(pos.x).max(0)));
+            }
+        }
+
+        // arrastos em andamento
+        self.tl.snap_line = None;
+        let pointer = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
+        let released = !ctx.input(|i| i.pointer.primary_down());
+        let snap = self.magnet && !ctx.input(|i| i.modifiers.alt);
+        let playhead = self.playhead;
+        match self.tl.drag.take() {
+            Some(Drag::Move { ids, origin, before, track0 }) => {
+                if let Some(pos) = pointer {
+                    let mut dt = ((pos.x - origin.x) as f64 / pps * SEC as f64).round() as i64;
+                    let dtrack = track_of(pos.y) - track0;
+                    if snap {
+                        let (s0, e0) = span(&before, &ids);
+                        if let Some((d, at)) = snap_delta(&before, &ids, &[s0, e0], dt, playhead, pps) {
+                            dt = d;
+                            self.tl.snap_line = Some(at);
+                        }
+                    }
+                    let mut pr = before.clone();
+                    pr.move_items(&ids, dt, dtrack);
+                    self.project = pr;
+                }
+                if !released {
+                    self.tl.drag = Some(Drag::Move { ids, origin, before, track0 });
+                }
+            }
+            Some(Drag::Trim { id, left, origin, before }) => {
+                if let (Some(pos), Some(it)) = (pointer, before.item(id)) {
+                    let mut dt = ((pos.x - origin.x) as f64 / pps * SEC as f64).round() as i64;
+                    let edge = if left { it.start } else { it.end() };
+                    if snap {
+                        if let Some((d, at)) = snap_delta(&before, &[id], &[edge], dt, playhead, pps) {
+                            dt = d;
+                            self.tl.snap_line = Some(at);
+                        }
+                    }
+                    let mut pr = before.clone();
+                    if left {
+                        pr.trim_start(id, edge + dt);
+                    } else {
+                        pr.trim_end(id, edge + dt);
+                    }
+                    self.project = pr;
+                    ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                }
+                if !released {
+                    self.tl.drag = Some(Drag::Trim { id, left, origin, before });
+                }
+            }
+            Some(Drag::Marquee { origin, base }) => {
+                if let Some(pos) = pointer {
+                    let r = Rect::from_two_pos(origin, pos);
+                    let mut sel = base.clone();
+                    for (ti, tr) in self.project.tracks.iter().enumerate() {
+                        let y = y_of(ti);
+                        for it in &tr.items {
+                            let ir = Rect::from_min_max(Pos2::new(x_of(it.start), y + 3.0), Pos2::new(x_of(it.end()), y + TRACK_H - 3.0));
+                            if ir.intersects(r) && !sel.contains(&it.id) {
+                                sel.push(it.id);
+                            }
+                        }
+                    }
+                    self.sel = self.project.with_groups(&sel);
+                    lane_painter.rect(r, CornerRadius::same(4), theme::state_layer(p.primary, 0.12), Stroke::new(1.0_f32, p.primary), StrokeKind::Inside);
+                }
+                if !released {
+                    self.tl.drag = Some(Drag::Marquee { origin, base });
+                }
+            }
+            other => self.tl.drag = other,
+        }
+
+        // ---------------------------------------------------- clipes
+        let thumbs = &self.lib;
+        for (ti, tr) in self.project.tracks.iter().enumerate() {
+            let y = y_of(ti);
+            if y > lanes.bottom() || y + TRACK_H < lanes.top() {
+                continue;
+            }
+            for it in &tr.items {
+                let (x0, x1) = (x_of(it.start), x_of(it.end()));
+                if x1 < lanes.left() || x0 > lanes.right() {
+                    continue;
+                }
+                let r = Rect::from_min_max(Pos2::new(x0, y + 3.0), Pos2::new(x1.max(x0 + 2.0), y + TRACK_H - 3.0));
+                let (bg, fg) = kind_colors(p, it);
+                let faded = tr.hidden && it.is_visual() || tr.muted && !it.is_visual();
+                let bg = if faded { theme::mix(bg, p.layer, 0.6) } else { bg };
+                lane_painter.rect_filled(r, CornerRadius::same(8), bg);
+                // miniaturas em sequência (vídeo/foto)
+                if let (Some(a), true) = (it.asset(), it.is_visual()) {
+                    if let Some(tex) = thumbs.texture(a) {
+                        let th = r.height() - 18.0;
+                        let size = tex.size_vec2();
+                        let tw = (th * size.x / size.y.max(1.0)).max(8.0);
+                        let strip = Rect::from_min_max(Pos2::new(r.left() + 1.0, r.top() + 17.0), Pos2::new(r.right() - 1.0, r.bottom() - 1.0));
+                        let clip = lane_painter.with_clip_rect(strip.intersect(lanes));
+                        let mut x = strip.left();
+                        let start_vis = lanes.left() - tw;
+                        if x < start_vis {
+                            x += ((start_vis - x) / tw).floor() * tw;
+                        }
+                        while x < strip.right().min(lanes.right()) {
+                            let tr = Rect::from_min_size(Pos2::new(x, strip.top()), Vec2::new(tw, th));
+                            clip.image(tex.id(), tr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::from_white_alpha(if faded { 90 } else { 230 }));
+                            x += tw;
+                        }
+                    }
+                }
+                if !it.is_visual() {
+                    // onda simbólica do áudio
+                    let mid = r.center().y + 6.0;
+                    let clip = lane_painter.with_clip_rect(r.intersect(lanes));
+                    let mut x = r.left().max(lanes.left()) + 2.0;
+                    let mut s = (it.id as u32).wrapping_mul(2654435761);
+                    while x < r.right().min(lanes.right()) - 2.0 {
+                        s = s.wrapping_mul(1103515245).wrapping_add(12345);
+                        let a = 3.0 + ((s >> 16) % 11) as f32 * it.volume.min(1.5);
+                        clip.line_segment([Pos2::new(x, mid - a), Pos2::new(x, mid + a)], Stroke::new(1.5_f32, theme::state_layer(fg, 0.55)));
+                        x += 3.0;
+                    }
+                }
+                // rótulo
+                let label_clip = lane_painter.with_clip_rect(r.shrink(2.0).intersect(lanes));
+                let lx = r.left().max(lanes.left()) + 8.0;
+                let mut label = it.label(&self.project);
+                if (it.speed - 1.0).abs() > 0.001 {
+                    label = format!("{label}  ·  {}×", format!("{:.2}", it.speed).trim_end_matches('0').trim_end_matches('.').replace('.', ","));
+                }
+                let icon = match &it.kind {
+                    ItemKind::Media { video: true, audio, .. } => {
+                        if *audio && !it.muted {
+                            icons::MOVIE
+                        } else {
+                            icons::VOLUME_OFF
+                        }
+                    }
+                    ItemKind::Media { .. } => {
+                        if it.muted {
+                            icons::VOLUME_OFF
+                        } else {
+                            icons::MUSIC
+                        }
+                    }
+                    ItemKind::Image { .. } => icons::IMAGE,
+                    ItemKind::Text { .. } => icons::TYPOGRAPHY,
+                };
+                let txt = format!("{icon} {label}");
+                let g = label_clip.layout_no_wrap(txt, font_semibold(11.5), fg);
+                let lbl_bg = Rect::from_min_size(Pos2::new(lx - 4.0, r.top() + 2.0), g.size() + Vec2::new(8.0, 1.0));
+                if it.is_visual() && !matches!(it.kind, ItemKind::Text { .. }) {
+                    label_clip.rect_filled(lbl_bg, CornerRadius::same(5), theme::state_layer(bg, 0.85));
+                }
+                label_clip.galley(Pos2::new(lx, r.top() + 2.5), g, fg);
+                if it.group.is_some() {
+                    label_clip.text(Pos2::new(r.right() - 8.0, r.top() + 3.0), Align2::RIGHT_TOP, icons::LINK, font(12.0), fg);
+                }
+                // entradas/saídas graduais
+                let fade_col = theme::state_layer(Color32::BLACK, 0.35);
+                if it.fade_in > 0 {
+                    let w = (it.fade_in as f64 / SEC as f64 * pps) as f32;
+                    lane_painter.add(egui::Shape::convex_polygon(vec![r.left_top(), Pos2::new(r.left() + w, r.top()), r.left_bottom()], fade_col, Stroke::NONE));
+                }
+                if it.fade_out > 0 {
+                    let w = (it.fade_out as f64 / SEC as f64 * pps) as f32;
+                    lane_painter.add(egui::Shape::convex_polygon(vec![Pos2::new(r.right() - w, r.top()), r.right_top(), r.right_bottom()], fade_col, Stroke::NONE));
+                }
+                if self.sel.contains(&it.id) {
+                    lane_painter.rect_stroke(r, CornerRadius::same(8), Stroke::new(2.0_f32, p.primary), StrokeKind::Inside);
+                    if r.width() > 24.0 {
+                        for x in [r.left() + 4.0, r.right() - 4.0] {
+                            lane_painter.line_segment([Pos2::new(x, r.center().y - 8.0), Pos2::new(x, r.center().y + 8.0)], Stroke::new(3.0_f32, p.primary));
+                        }
+                    }
+                } else {
+                    lane_painter.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, theme::state_layer(Color32::BLACK, 0.25)), StrokeKind::Inside);
+                }
+            }
+        }
+
+        // vão sob o mouse: botão para remover
+        if self.tl.drag.is_none() {
+            if let Some(h) = hover.filter(|h| lanes.contains(*h)) {
+                if let Hit::Gap { track, a, b } = hit_at(self, h) {
+                    let y = y_of(track);
+                    let gr = Rect::from_min_max(Pos2::new(x_of(a).max(lanes.left()), y + 3.0), Pos2::new(x_of(b).min(lanes.right()), y + TRACK_H - 3.0));
+                    if gr.width() >= 30.0 {
+                        lane_painter.rect(gr, CornerRadius::same(8), theme::state_layer(p.text, 0.04), Stroke::new(1.0_f32, p.outline_soft), StrokeKind::Inside);
+                        let br = Rect::from_center_size(gr.center(), Vec2::splat(28.0));
+                        let btn = ui.interact(br, ui.id().with(("gap", track, a)), Sense::click());
+                        let col = if btn.hovered() { p.danger } else { p.text_muted };
+                        lane_painter.circle_filled(br.center(), 14.0, if btn.hovered() { theme::state_layer(p.danger, 0.15) } else { p.surface_high });
+                        lane_painter.text(br.center(), Align2::CENTER_CENTER, icons::TRASH, font(14.0), col);
+                        if btn.on_hover_text(format!("Remover este vão ({})", fmt_len(b - a))).clicked() {
+                            self.project.close_gap(track, a);
+                        }
+                    }
+                }
+            }
+        }
+
+        // arquivo da biblioteca sendo arrastado
+        if let Some(payload) = egui::DragAndDrop::payload::<AssetDrag>(&ctx) {
+            if let Some(pos) = hover.filter(|h| lanes.contains(*h)) {
+                let asset = payload.0;
+                let len = self
+                    .project
+                    .asset(asset)
+                    .map(|a| if a.kind == AssetKind::Image { DEFAULT_STILL } else { a.duration })
+                    .unwrap_or(DEFAULT_STILL);
+                let mut t = t_of(pos.x).max(0);
+                if snap {
+                    let mut best: Option<(f32, i64)> = None;
+                    for c in candidates(&self.project, &[], playhead) {
+                        for edge in [t, t + len] {
+                            let d = ((c - edge) as f64 / SEC as f64 * pps).abs() as f32;
+                            if d < SNAP_PX && best.is_none_or(|b| d < b.0) {
+                                best = Some((d, t + (c - edge)));
+                            }
+                        }
+                    }
+                    if let Some((_, nt)) = best {
+                        t = nt.max(0);
+                    }
+                }
+                let ti = track_of(pos.y).clamp(0, n as i32) as usize;
+                let y = y_of(ti);
+                let gr = Rect::from_min_max(Pos2::new(x_of(t), y + 3.0), Pos2::new(x_of(t + len), y + TRACK_H - 3.0));
+                lane_painter.rect(gr, CornerRadius::same(8), theme::state_layer(p.primary, 0.25), Stroke::new(2.0_f32, p.primary), StrokeKind::Inside);
+                if ctx.input(|i| i.pointer.any_released()) {
+                    egui::DragAndDrop::clear_payload(&ctx);
+                    if let Some(it) = self.project.item_for_asset(asset, t) {
+                        let id = it.id;
+                        self.project.place(it, ti);
+                        self.sel = vec![id];
+                    }
+                }
+            }
+        }
+
+        // linha de encaixe
+        if let Some(at) = self.tl.snap_line {
+            let x = x_of(at);
+            lane_painter.line_segment([Pos2::new(x, lanes.top()), Pos2::new(x, lanes.bottom())], Stroke::new(1.5_f32, p.warning));
+        }
+
+        // cabeçalhos das trilhas
+        let mut toggles: Vec<(usize, bool)> = Vec::new();
+        for (ti, tr) in self.project.tracks.iter().enumerate() {
+            let y = y_of(ti);
+            if y > lanes.bottom() || y + TRACK_H < lanes.top() {
+                continue;
+            }
+            let hr = Rect::from_min_max(Pos2::new(area.left(), y), Pos2::new(lanes.left() - 4.0, y + TRACK_H));
+            let visual = tr.items.iter().any(|i| i.is_visual());
+            let audio = tr.items.iter().any(|i| i.has_audio_part());
+            let mut x = hr.left() + 2.0;
+            if visual {
+                let r = Rect::from_min_size(Pos2::new(x, hr.center().y - 14.0), Vec2::splat(28.0));
+                if r.bottom() > lanes.top() + 4.0 {
+                    let b = ui.interact(r, ui.id().with(("hide", tr.id)), Sense::click());
+                    let col = if tr.hidden { p.danger } else if b.hovered() { p.text } else { p.text_muted };
+                    head_painter.text(r.center(), Align2::CENTER_CENTER, if tr.hidden { icons::EYE_OFF } else { icons::EYE }, font(15.0), col);
+                    if b.on_hover_text(if tr.hidden { "Mostrar a trilha" } else { "Esconder a trilha" }).clicked() {
+                        toggles.push((ti, true));
+                    }
+                }
+                x += 28.0;
+            }
+            if audio {
+                let r = Rect::from_min_size(Pos2::new(x, hr.center().y - 14.0), Vec2::splat(28.0));
+                if r.bottom() > lanes.top() + 4.0 {
+                    let b = ui.interact(r, ui.id().with(("mute", tr.id)), Sense::click());
+                    let col = if tr.muted { p.danger } else if b.hovered() { p.text } else { p.text_muted };
+                    head_painter.text(r.center(), Align2::CENTER_CENTER, if tr.muted { icons::VOLUME_OFF } else { icons::VOLUME }, font(15.0), col);
+                    if b.on_hover_text(if tr.muted { "Ligar o som da trilha" } else { "Silenciar a trilha" }).clicked() {
+                        toggles.push((ti, false));
+                    }
+                }
+            }
+        }
+        for (ti, hide) in toggles {
+            let tr = &mut self.project.tracks[ti];
+            if hide {
+                tr.hidden = !tr.hidden;
+            } else {
+                tr.muted = !tr.muted;
+            }
+        }
+
+        if self.project.is_empty() {
+            let c = Pos2::new(lanes.center().x, lanes.top() + TRACK_H * 0.5);
+            lane_painter.text(c, Align2::CENTER_CENTER, "Arraste vídeos, fotos e músicas para cá", font(13.5), p.text_muted);
+        }
+
+        // cursor de reprodução
+        let px = x_of(self.playhead);
+        if px >= lanes.left() - 1.0 && px <= lanes.right() {
+            let full = ui.painter_at(Rect::from_min_max(Pos2::new(lanes.left() - 8.0, ruler.top()), area.max));
+            full.line_segment([Pos2::new(px, ruler.top() + 6.0), Pos2::new(px, lanes.bottom())], Stroke::new(2.0_f32, p.primary));
+            let head = vec![Pos2::new(px - 7.0, ruler.top() + 2.0), Pos2::new(px + 7.0, ruler.top() + 2.0), Pos2::new(px + 7.0, ruler.top() + 12.0), Pos2::new(px, ruler.top() + 19.0), Pos2::new(px - 7.0, ruler.top() + 12.0)];
+            full.add(egui::Shape::convex_polygon(head, p.primary, Stroke::NONE));
+        }
+
+        // menu de contexto
+        let menu_hit = self.tl.menu_hit;
+        resp.context_menu(|ui| {
+            ui.set_min_width(250.0);
+            let Some((hit, at)) = menu_hit else {
+                ui.close();
+                return;
+            };
+            match hit {
+                Hit::Item { id, .. } => {
+                    let it = self.project.item(id).cloned();
+                    let inside = it.as_ref().is_some_and(|i| i.start < self.playhead && self.playhead < i.end());
+                    if widgets::menu_item_enabled(ui, icons::SCISSORS, "Dividir no cursor    S", inside).clicked() {
+                        self.split_at_playhead();
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, icons::COPY_PLUS, "Duplicar    Ctrl + D").clicked() {
+                        self.duplicate();
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, icons::COPY, "Copiar    Ctrl + C").clicked() {
+                        self.copy();
+                        ui.close();
+                    }
+                    if it.as_ref().is_some_and(|i| matches!(i.kind, ItemKind::Media { video: true, audio: true, .. })) && widgets::menu_item(ui, icons::MUSIC, "Separar o áudio").clicked() {
+                        if let Some(nid) = self.project.detach_audio(id) {
+                            self.sel = vec![nid];
+                        }
+                        ui.close();
+                    }
+                    if self.sel.len() > 1 && widgets::menu_item(ui, icons::LINK, "Agrupar    Ctrl + G").clicked() {
+                        let s = self.sel.clone();
+                        self.project.group(&s);
+                        ui.close();
+                    }
+                    if it.as_ref().is_some_and(|i| i.group.is_some()) && widgets::menu_item(ui, icons::UNLINK, "Desagrupar    Ctrl + Shift + G").clicked() {
+                        let s = self.sel.clone();
+                        self.project.ungroup(&s);
+                        ui.close();
+                    }
+                    ui.separator();
+                    if widgets::menu_item(ui, icons::TRASH, "Excluir    Delete").clicked() {
+                        self.delete_selected();
+                        ui.close();
+                    }
+                }
+                Hit::Gap { track, a, b } => {
+                    if widgets::menu_item(ui, icons::ARROW_BAR_TO_LEFT, &format!("Remover este vão ({})", fmt_len(b - a))).clicked() {
+                        self.project.close_gap(track, a);
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, icons::BROOM, "Remover os vãos do vídeo").clicked() {
+                        self.close_all_gaps();
+                        ui.close();
+                    }
+                    if widgets::menu_item_enabled(ui, icons::CLIPBOARD_TEXT, "Colar aqui    Ctrl + V", !self.clipboard.is_empty()).clicked() {
+                        self.playhead = at;
+                        self.paste();
+                        ui.close();
+                    }
+                }
+                Hit::Empty => {
+                    if widgets::menu_item_enabled(ui, icons::CLIPBOARD_TEXT, "Colar aqui    Ctrl + V", !self.clipboard.is_empty()).clicked() {
+                        self.seek(at);
+                        self.paste();
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, icons::BROOM, "Remover os vãos do vídeo").clicked() {
+                        self.close_all_gaps();
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, icons::SELECT_ALL, "Selecionar tudo    Ctrl + A").clicked() {
+                        self.select_all();
+                        ui.close();
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Início e fim do conjunto de itens.
+fn span(p: &Project, ids: &[u64]) -> (i64, i64) {
+    let its: Vec<&Item> = ids.iter().filter_map(|id| p.item(*id)).collect();
+    (its.iter().map(|i| i.start).min().unwrap_or(0), its.iter().map(|i| i.end()).max().unwrap_or(0))
+}
+
+/// Pontos onde dá para grudar: bordas dos outros itens, o cursor e o zero.
+fn candidates(p: &Project, skip: &[u64], playhead: i64) -> Vec<i64> {
+    let mut v = vec![0, playhead];
+    for t in &p.tracks {
+        for i in &t.items {
+            if !skip.contains(&i.id) {
+                v.push(i.start);
+                v.push(i.end());
+            }
+        }
+    }
+    v
+}
+
+/// Ajusta o deslocamento para uma das `edges` (+dt) cair num ponto de encaixe.
+fn snap_delta(p: &Project, ids: &[u64], edges: &[i64], dt: i64, playhead: i64, pps: f64) -> Option<(i64, i64)> {
+    let mut best: Option<(f32, i64, i64)> = None;
+    for c in candidates(p, ids, playhead) {
+        for e in edges {
+            let d = ((c - (e + dt)) as f64 / SEC as f64 * pps).abs() as f32;
+            if d < SNAP_PX && best.is_none_or(|b| d < b.0) {
+                best = Some((d, c - e, c));
+            }
+        }
+    }
+    best.map(|(_, d, at)| (d, at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_and_snap() {
+        assert_eq!(ruler_step(100.0), 1.0);
+        assert_eq!(ruler_step(10.0), 10.0);
+        let mut p = Project::new("t");
+        let id = p.id();
+        p.place(Item::new(id, 0, ItemKind::Text { text: "a".into(), style: Default::default(), duration: 2 * SEC }), 0);
+        let id2 = p.id();
+        p.place(Item::new(id2, 3 * SEC, ItemKind::Text { text: "b".into(), style: Default::default(), duration: SEC }), 0);
+        // arrastando o segundo para 2,05 s: gruda no fim do primeiro (2 s)
+        let r = snap_delta(&p, &[id2], &[3 * SEC], -(SEC - 50_000), 10 * SEC, 100.0);
+        assert_eq!(r, Some((-SEC, 2 * SEC)));
+        assert_eq!(span(&p, &[id, id2]), (0, 4 * SEC));
+    }
+}

@@ -1,0 +1,196 @@
+//! Testes de ponta a ponta do motor do editor (precisam do FFmpeg:
+//! FILUME_FFMPEG=<pasta das bibliotecas>; sem ele, os testes só avisam).
+
+use filume_core::vedit::media::{AudioReader, Reader, Writer, WriterOptions};
+use filume_core::vedit::project::{Background, Item, ItemKind, Project, TextStyle, SEC};
+use filume_core::vedit::render::{export, ExportOptions};
+use std::f32::consts::PI;
+use std::path::{Path, PathBuf};
+
+const W: u32 = 320;
+const H: u32 = 180;
+const FPS: u32 = 30;
+const FRAMES: u32 = 90; // 3 s
+
+fn ready() -> bool {
+    match filume_core::vedit::engine() {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("motor de vídeo indisponível ({e}); teste ignorado");
+            false
+        }
+    }
+}
+
+fn dir() -> PathBuf {
+    let d = std::env::temp_dir().join(format!("fimotion-vedit-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Cor que identifica o quadro `i` (tolerante à compressão).
+fn color(i: u32) -> [u8; 3] {
+    [((i * 37) % 200 + 20) as u8, ((i * 11) % 200 + 30) as u8, ((i / 10) * 20 + 20) as u8]
+}
+
+fn which(c: &[u8]) -> Option<u32> {
+    (0..FRAMES).min_by_key(|&i| {
+        let k = color(i);
+        (0..3).map(|j| (k[j] as i32 - c[j] as i32).abs()).sum::<i32>()
+    })
+}
+
+fn tone(s: i64) -> f32 {
+    (2.0 * PI * 440.0 * s as f32 / 48000.0).sin() * 0.5
+}
+
+/// Vídeo de teste: quadros de cor única numerada + tom de 440 Hz.
+fn make_source(path: &Path) {
+    let mut w = Writer::create(
+        path,
+        &WriterOptions { width: W, height: H, fps_num: FPS, fps_den: 1, hevc: false, crf: 4, speed: 0, audio_kbps: 192 },
+    )
+    .unwrap();
+    let spf = 48000 / FPS as i64;
+    for i in 0..FRAMES {
+        let c = color(i);
+        let mut px = Vec::with_capacity((W * H * 4) as usize);
+        for _ in 0..W * H {
+            px.extend_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+        w.video(&px).unwrap();
+        let pcm: Vec<f32> = (0..spf).flat_map(|k| {
+            let v = tone(i as i64 * spf + k);
+            [v, v]
+        }).collect();
+        w.audio(&pcm).unwrap();
+    }
+    w.finish().unwrap();
+}
+
+fn center(f: &filume_core::vedit::Frame) -> Vec<u8> {
+    let i = ((f.h / 2 * f.w + f.w / 2) * 4) as usize;
+    f.px[i..i + 3].to_vec()
+}
+
+#[test]
+fn engine_end_to_end() {
+    if !ready() {
+        return;
+    }
+    let d = dir();
+    let src = d.join("fonte.mp4");
+    make_source(&src);
+
+    // ---- leitura quadro a quadro, em ordem embaralhada (busca exata)
+    let mut r = Reader::open(&src).unwrap();
+    assert_eq!((r.info.width, r.info.height), (W, H));
+    assert!(r.info.has_audio && r.info.has_video);
+    assert!((r.info.duration_us - 3 * SEC).abs() < 100_000, "{}", r.info.duration_us);
+    let order = [0u32, 1, 2, 45, 44, 89, 10, 11, 12, 60, 3, 88, 30, 31, 29, 0];
+    for &i in &order {
+        // meio do quadro
+        let t = (i as i64 * SEC + SEC / 60) / FPS as i64;
+        let (f, _) = r.frame(t, 160, 160, false).unwrap();
+        assert_eq!((f.w, f.h), (160, 90));
+        assert_eq!(which(&center(&f)), Some(i), "quadro {i} em {t} µs: {:?}", center(&f));
+    }
+
+    // ---- áudio: posição exata em leituras soltas e seguidas
+    let mut a = AudioReader::open(&src).unwrap();
+    let mut buf = vec![0f32; 2048 * 2];
+    for &start in &[48000i64, 1000, 100_000, 100_000 + 2048, 5000, 47_999] {
+        a.read_samples(start, &mut buf);
+        let err: f32 = (0..2048).map(|k| (buf[k * 2] - tone(start + k as i64)).abs()).sum::<f32>() / 2048.0;
+        assert!(err < 0.05, "início {start}: erro médio {err}");
+    }
+
+    // ---- projeto: [1 s..2 s] + [0..2 s a 2×] + texto, exportado
+    let mut p = Project::new("teste");
+    p.canvas.width = W;
+    p.canvas.height = H;
+    p.canvas.background = Background::Color([0, 0, 0, 255]);
+    let asset = p.import(&src).unwrap();
+    let mut c1 = p.item_for_asset(asset, 0).unwrap();
+    if let ItemKind::Media { src_in, src_out, .. } = &mut c1.kind {
+        *src_in = SEC;
+        *src_out = 2 * SEC;
+    }
+    let mut c2 = p.item_for_asset(asset, SEC).unwrap();
+    if let ItemKind::Media { src_out, .. } = &mut c2.kind {
+        *src_out = 2 * SEC;
+    }
+    c2.speed = 2.0;
+    p.place(c1, 0);
+    p.place(c2, 0);
+    assert_eq!(p.duration(), 2 * SEC);
+    let tid = p.id();
+    let st = TextStyle { size: 0.1, ..Default::default() };
+    let mut txt = Item::new(tid, 0, ItemKind::Text { text: "Olá".into(), style: st, duration: SEC / 2 });
+    txt.tf.y = 0.35;
+    p.place(txt, 0);
+
+    let out = d.join("saida.mp4");
+    let ok = export(
+        &p,
+        &ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 4, speed: 0, audio_kbps: 192, audio_only: false },
+        |_| true,
+    )
+    .unwrap();
+    assert!(ok);
+    let mut r = Reader::open(&out).unwrap();
+    assert!((r.info.duration_us - 2 * SEC).abs() < 100_000, "{}", r.info.duration_us);
+    assert!(r.info.has_audio);
+    // quadro k da saída mostra: k < 30 → fonte 30 + k; depois → fonte 2·(k − 30)
+    for &k in &[0u32, 5, 29, 30, 31, 45, 59] {
+        let t = (k as i64 * SEC + SEC / 60) / FPS as i64;
+        let (f, _) = r.frame(t, W, H, false).unwrap();
+        let want = if k < 30 { 30 + k } else { 2 * (k - 30) };
+        assert_eq!(which(&center(&f)), Some(want), "saída quadro {k}: {:?}", center(&f));
+    }
+    // o texto aparece só no começo (parte de baixo da tela)
+    let (f0, _) = r.frame(SEC / 60, W, H, false).unwrap();
+    let (f1, _) = r.frame(SEC, W, H, false).unwrap();
+    let bright = |f: &filume_core::vedit::Frame| {
+        let y0 = (f.h as f32 * 0.75) as u32;
+        (y0..f.h.min(y0 + 30)).flat_map(|y| (0..f.w).map(move |x| (y, x))).filter(|(y, x)| {
+            let i = ((y * f.w + x) * 4) as usize;
+            f.px[i] > 235 && f.px[i + 1] > 235 && f.px[i + 2] > 235
+        }).count()
+    };
+    assert!(bright(&f0) > 10, "texto ausente: {}", bright(&f0));
+    assert_eq!(bright(&f1), 0);
+
+    // áudio da saída: o primeiro trecho é o tom a partir de 1 s da fonte
+    let mut a = AudioReader::open(&out).unwrap();
+    let mut buf = vec![0f32; 1024 * 2];
+    a.read_samples(4800, &mut buf);
+    let err: f32 = (0..1024).map(|k| (buf[k * 2] - tone(48000 + 4800 + k as i64)).abs()).sum::<f32>() / 1024.0;
+    assert!(err < 0.08, "áudio exportado fora de posição: {err}");
+
+    // ---- só áudio
+    let m4a = d.join("audio.m4a");
+    assert!(export(
+        &p,
+        &ExportOptions { path: m4a.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: true },
+        |_| true
+    )
+    .unwrap());
+    let a = AudioReader::open(&m4a).unwrap();
+    assert!((a.duration_us - 2 * SEC).abs() < 100_000, "{}", a.duration_us);
+
+    // ---- cancelar não deixa arquivo
+    let cancel = d.join("cancelado.mp4");
+    let r = export(
+        &p,
+        &ExportOptions { path: cancel.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: false },
+        |f| f < 0.3,
+    )
+    .unwrap();
+    assert!(!r);
+    assert!(!cancel.exists());
+    let leftovers: Vec<_> = std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().contains("tmp")).collect();
+    assert!(leftovers.is_empty());
+
+    let _ = std::fs::remove_dir_all(&d);
+}

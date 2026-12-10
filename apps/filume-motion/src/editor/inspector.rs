@@ -1,0 +1,487 @@
+//! Inspetor: propriedades do item selecionado ou, sem seleção, do projeto.
+
+use super::stage::aspect_label;
+use super::{fmt_len, Editor};
+use egui::{Color32, CornerRadius, RichText, Sense, Vec2};
+use filume_core::vedit::project::{fps_fraction, ASPECTS};
+use filume_core::vedit::{Background, Fit, Item, ItemKind, TextAlign, Transform, SEC};
+use filume_ui::widgets::{self, BtnKind};
+use filume_ui::{icons, panel, theme, theme::font, theme::font_semibold};
+
+const SWATCHES: [[u8; 4]; 10] = [
+    [255, 255, 255, 255],
+    [0, 0, 0, 255],
+    [255, 214, 10, 255],
+    [255, 69, 58, 255],
+    [255, 159, 10, 255],
+    [48, 209, 88, 255],
+    [10, 132, 255, 255],
+    [191, 90, 242, 255],
+    [255, 55, 95, 255],
+    [142, 142, 147, 255],
+];
+
+fn c32(c: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+/// Linha "rótulo ........ valor" seguida de um controle deslizante.
+fn slider_row(ui: &mut egui::Ui, p: &theme::Palette, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, shown: impl Fn(f32) -> String) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).font(font(12.5)).color(p.text_muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(shown(*value)).font(font_semibold(12.5)).color(p.text));
+        });
+    });
+    let w = ui.available_width();
+    widgets::slider(ui, value, range, w)
+}
+
+/// Cores prontas + seletor livre. Devolve `true` se mudou.
+fn color_row(ui: &mut egui::Ui, p: &theme::Palette, value: &mut [u8; 4], salt: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+        for s in SWATCHES {
+            let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+            let on = value[..3] == s[..3];
+            ui.painter().circle_filled(r.center(), 10.0, c32(s));
+            ui.painter().circle_stroke(r.center(), 10.0, egui::Stroke::new(if on { 2.5_f32 } else { 1.0 }, if on { p.primary } else { p.outline }));
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                *value = [s[0], s[1], s[2], value[3].max(1)];
+                changed = true;
+            }
+        }
+        let mut c = c32(*value);
+        ui.push_id(salt, |ui| {
+            if egui::widgets::color_picker::color_edit_button_srgba(ui, &mut c, egui::widgets::color_picker::Alpha::OnlyBlend).changed() {
+                *value = c.to_srgba_unmultiplied();
+                changed = true;
+            }
+        });
+    });
+    changed
+}
+
+/// Ficha pequena de escolha.
+fn chip(ui: &mut egui::Ui, p: &theme::Palette, label: &str, on: bool) -> egui::Response {
+    let g = ui.painter().layout_no_wrap(label.to_owned(), font_semibold(12.5), p.text);
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 20.0, 28.0), Sense::click());
+    let bg = if on {
+        p.secondary_container
+    } else if resp.hovered() {
+        p.surface_highest
+    } else {
+        p.surface_high
+    };
+    ui.painter().rect_filled(r, CornerRadius::same(8), bg);
+    let fg = if on { p.on_secondary_container } else { p.text };
+    ui.painter().galley_with_override_text_color(r.center() - g.size() / 2.0, g, fg);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn section(ui: &mut egui::Ui, p: &theme::Palette, icon: &str, title: &str) {
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(icon).font(font(16.0)).color(p.primary));
+        ui.label(RichText::new(title).font(font_semibold(14.0)).color(p.text));
+    });
+    ui.add_space(2.0);
+}
+
+fn speed_text(s: f64) -> String {
+    let t = format!("{:.2}", s);
+    let t = t.trim_end_matches('0').trim_end_matches('.');
+    format!("{}×", t.replace('.', ","))
+}
+
+impl Editor {
+    pub(super) fn inspector(&mut self, ui: &mut egui::Ui) {
+        let p = theme::palette(ui.ctx());
+        panel::frame(&p).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_width(ui.available_width() - 10.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                if let Some(it) = self.single().cloned() {
+                    self.item_props(ui, &p, it);
+                } else if !self.sel.is_empty() {
+                    self.multi_props(ui, &p);
+                } else {
+                    self.project_props(ui, &p);
+                }
+            });
+        });
+    }
+
+    fn multi_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        ui.label(widgets::title(&format!("{} itens selecionados", self.sel.len()), 18.0));
+        ui.add_space(8.0);
+        let grouped = self.sel.iter().filter_map(|id| self.project.item(*id)).all(|i| i.group.is_some());
+        ui.horizontal_wrapped(|ui| {
+            if !grouped && widgets::button_small(ui, BtnKind::Tonal, Some(icons::LINK), "Agrupar").on_hover_text("Ctrl + G: movem-se juntos").clicked() {
+                let s = self.sel.clone();
+                self.project.group(&s);
+            }
+            if grouped && widgets::button_small(ui, BtnKind::Tonal, Some(icons::UNLINK), "Desagrupar").clicked() {
+                let s = self.sel.clone();
+                self.project.ungroup(&s);
+            }
+            if widgets::button_small(ui, BtnKind::Tonal, Some(icons::COPY_PLUS), "Duplicar").clicked() {
+                self.duplicate();
+            }
+            if widgets::button_small(ui, BtnKind::Danger, Some(icons::TRASH), "Excluir").clicked() {
+                self.delete_selected();
+            }
+        });
+        let audio: Vec<u64> = self.sel.iter().filter(|id| self.project.item(**id).is_some_and(|i| i.has_audio_part())).copied().collect();
+        if !audio.is_empty() {
+            section(ui, p, icons::VOLUME, "Áudio");
+            let first = self.project.item(audio[0]).map(|i| i.volume).unwrap_or(1.0);
+            let mut v = first * 100.0;
+            if slider_row(ui, p, "Volume de todos", &mut v, 0.0..=200.0, |v| format!("{:.0}%", v)).changed() {
+                for id in &audio {
+                    if let Some(i) = self.project.item_mut(*id) {
+                        i.volume = (v / 100.0).clamp(0.0, 2.0);
+                    }
+                }
+            }
+        }
+    }
+
+    fn item_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette, orig: Item) {
+        let mut it = orig.clone();
+        let id = it.id;
+        let (icon, kind) = match &it.kind {
+            ItemKind::Media { video: true, .. } => (icons::MOVIE, "Vídeo"),
+            ItemKind::Media { .. } => (icons::MUSIC, "Áudio"),
+            ItemKind::Image { .. } => (icons::IMAGE, "Imagem"),
+            ItemKind::Text { .. } => (icons::TYPOGRAPHY, "Texto"),
+        };
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+            ui.painter().rect_filled(r, CornerRadius::same(10), p.secondary_container);
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, icon, font(18.0), p.on_secondary_container);
+            ui.vertical(|ui| {
+                ui.add(egui::Label::new(RichText::new(it.label(&self.project)).font(font_semibold(14.0))).truncate());
+                ui.label(RichText::new(format!("{kind} · {}", fmt_len(it.duration()))).font(font(12.0)).color(p.text_muted));
+            });
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let inside = it.start < self.playhead && self.playhead < it.end();
+            if widgets::toolbar_button(ui, icons::SCISSORS, "Dividir", p.text, inside, false).clicked() {
+                self.split_at_playhead();
+            }
+            if widgets::toolbar_button(ui, icons::COPY_PLUS, "Duplicar", p.text, true, false).clicked() {
+                self.duplicate();
+            }
+            if widgets::toolbar_button(ui, icons::TRASH, "Excluir", p.danger, true, false).clicked() {
+                self.delete_selected();
+            }
+        });
+        if self.project.item(id).is_none() {
+            return;
+        }
+
+        // ---------------------------------------------------- texto
+        if let ItemKind::Text { text, style, .. } = &mut it.kind {
+            section(ui, p, icons::TYPOGRAPHY, "Texto");
+            let te = egui::TextEdit::multiline(text).desired_rows(3).desired_width(f32::INFINITY).font(font(14.0)).hint_text("Digite o texto");
+            let r = ui.add(te);
+            if self.focus_text {
+                r.request_focus();
+                self.focus_text = false;
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("Fonte").font(font(12.5)).color(p.text_muted));
+            let fonts = self.fonts.clone();
+            egui::ComboBox::from_id_salt(("font", id)).width(ui.available_width()).selected_text(style.font.clone()).show_ui(ui, |ui| {
+                for f in &fonts {
+                    ui.selectable_value(&mut style.font, f.clone(), f.as_str());
+                }
+            });
+            let mut size = style.size * 100.0;
+            if slider_row(ui, p, "Tamanho", &mut size, 2.0..=30.0, |size| format!("{:.0}", size * 10.0)).changed() {
+                style.size = size / 100.0;
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let bcol = if style.bold { Some(p.primary) } else { None };
+                if widgets::icon_button_sized(ui, icons::BOLD, "Negrito", 34.0, bcol).clicked() {
+                    style.bold = !style.bold;
+                }
+                ui.add_space(6.0);
+                let mut al = style.align;
+                widgets::segmented_icons(ui, &mut al, &[(TextAlign::Left, icons::ALIGN_LEFT, ""), (TextAlign::Center, icons::ALIGN_CENTER, ""), (TextAlign::Right, icons::ALIGN_RIGHT, "")]);
+                style.align = al;
+            });
+            ui.label(RichText::new("Cor").font(font(12.5)).color(p.text_muted));
+            color_row(ui, p, &mut style.color, "tcol");
+            let mut has_bg = style.background.is_some();
+            if panel::toggle_row(ui, p, &mut has_bg, "Caixa atrás do texto", "Ajuda a ler sobre imagens claras") {
+                style.background = if has_bg { Some([0, 0, 0, 170]) } else { None };
+            }
+            if let Some(bg) = &mut style.background {
+                color_row(ui, p, bg, "tbg");
+                let mut a = bg[3] as f32 / 2.55;
+                if slider_row(ui, p, "Opacidade da caixa", &mut a, 0.0..=100.0, |a| format!("{:.0}%", a)).changed() {
+                    bg[3] = (a * 2.55).round() as u8;
+                }
+            }
+        }
+
+        // ---------------------------------------------------- velocidade
+        if matches!(it.kind, ItemKind::Media { .. }) {
+            section(ui, p, icons::GAUGE, "Velocidade");
+            let mut lv = it.speed.log2() as f32;
+            let r = slider_row(ui, p, "Velocidade", &mut lv, -3.32..=4.0, |lv| speed_text(2f64.powf(lv as f64)));
+            if r.changed() {
+                let mut s = 2f64.powf(lv as f64);
+                for snap in [0.25, 0.5, 1.0, 1.5, 2.0, 4.0, 8.0, 16.0] {
+                    if (s / snap - 1.0).abs() < 0.04 {
+                        s = snap;
+                    }
+                }
+                it.speed = s.clamp(0.1, 16.0);
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for s in [0.5, 1.0, 1.5, 2.0, 4.0] {
+                    let on = (it.speed - s).abs() < 1e-6;
+                    if chip(ui, p, &speed_text(s), on).clicked() {
+                        it.speed = s;
+                    }
+                }
+            });
+            if it.has_audio_part() && (it.speed - 1.0).abs() > 0.01 {
+                ui.label(RichText::new("O som acompanha a velocidade (fica mais agudo ou mais grave).").font(font(11.5)).color(p.text_muted));
+            }
+        }
+
+        // ---------------------------------------------------- áudio
+        if it.has_audio_part() {
+            section(ui, p, icons::VOLUME, "Áudio");
+            let mut v = it.volume * 100.0;
+            if slider_row(ui, p, "Volume", &mut v, 0.0..=200.0, |v| if it.muted { "mudo".into() } else { format!("{:.0}%", v) }).changed() {
+                it.volume = (v / 100.0).clamp(0.0, 2.0);
+                it.muted = false;
+            }
+            let mut detach = false;
+            ui.horizontal_wrapped(|ui| {
+                let (ic, lbl) = if it.muted { (icons::VOLUME, "Ligar o som") } else { (icons::VOLUME_OFF, "Silenciar") };
+                if widgets::button_small(ui, BtnKind::Tonal, Some(ic), lbl).clicked() {
+                    it.muted = !it.muted;
+                }
+                if matches!(it.kind, ItemKind::Media { video: true, audio: true, .. })
+                    && widgets::button_small(ui, BtnKind::Tonal, Some(icons::MUSIC), "Separar o áudio").on_hover_text("O som vira um clipe próprio numa trilha abaixo").clicked()
+                {
+                    detach = true;
+                }
+            });
+            if detach {
+                // aplica o que já mudou e separa (o resto do painel vem no próximo quadro)
+                if it != orig {
+                    if let Some(x) = self.project.item_mut(id) {
+                        *x = it;
+                    }
+                }
+                if let Some(nid) = self.project.detach_audio(id) {
+                    self.sel = vec![nid];
+                }
+                return;
+            }
+        }
+
+        // ---------------------------------------------------- entrada/saída
+        {
+            section(ui, p, icons::CIRCLE_HALF, "Aparecer e sumir aos poucos");
+            let max = (it.duration() as f32 / SEC as f32 / 2.0).min(5.0).max(0.1);
+            let mut fi = it.fade_in as f32 / SEC as f32;
+            if slider_row(ui, p, "Entrada", &mut fi, 0.0..=max, |fi| format!("{:.1} s", fi).replace('.', ",")).changed() {
+                it.fade_in = (fi * SEC as f32).round() as i64;
+            }
+            let mut fo = it.fade_out as f32 / SEC as f32;
+            if slider_row(ui, p, "Saída", &mut fo, 0.0..=max, |fo| format!("{:.1} s", fo).replace('.', ",")).changed() {
+                it.fade_out = (fo * SEC as f32).round() as i64;
+            }
+        }
+
+        // ---------------------------------------------------- imagem
+        if it.is_visual() {
+            section(ui, p, icons::LAYERS, "Posição e tamanho");
+            if !matches!(it.kind, ItemKind::Text { .. }) {
+                let mut fit = it.tf.fit;
+                ui.horizontal(|ui| {
+                    super::seg_labeled(ui, &mut fit, &[(Fit::Fit, icons::ASPECT_RATIO, "Caber"), (Fit::Fill, icons::FULLSCREEN, "Preencher")]);
+                });
+                if fit != it.tf.fit {
+                    it.tf.fit = fit;
+                    it.tf.scale = 1.0;
+                    it.tf.x = 0.0;
+                    it.tf.y = 0.0;
+                }
+            }
+            let mut sc = it.tf.scale * 100.0;
+            if slider_row(ui, p, "Tamanho", &mut sc, 5.0..=400.0, |sc| format!("{:.0}%", sc)).changed() {
+                it.tf.scale = sc / 100.0;
+            }
+            let mut x = it.tf.x * 100.0;
+            if slider_row(ui, p, "Horizontal", &mut x, -100.0..=100.0, |x| format!("{:.0}", x)).changed() {
+                it.tf.x = x / 100.0;
+            }
+            let mut y = it.tf.y * 100.0;
+            if slider_row(ui, p, "Vertical", &mut y, -100.0..=100.0, |y| format!("{:.0}", y)).changed() {
+                it.tf.y = y / 100.0;
+            }
+            let mut rot = it.tf.rotation;
+            if slider_row(ui, p, "Girar", &mut rot, -180.0..=180.0, |rot| format!("{:.0}°", rot)).changed() {
+                it.tf.rotation = rot.round();
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if widgets::icon_button_sized(ui, icons::ARROW_COUNTER_CLOCKWISE, "Girar 90° à esquerda", 34.0, None).clicked() {
+                    it.tf.rotation = ((it.tf.rotation - 90.0 + 180.0).rem_euclid(360.0) - 180.0).round();
+                }
+                if widgets::icon_button_sized(ui, icons::ARROW_CLOCKWISE, "Girar 90° à direita", 34.0, None).clicked() {
+                    it.tf.rotation = ((it.tf.rotation + 90.0 + 180.0).rem_euclid(360.0) - 180.0).round();
+                }
+                let hc = if it.tf.flip_h { Some(p.primary) } else { None };
+                if widgets::icon_button_sized(ui, icons::FLIP_HORIZONTAL, "Espelhar na horizontal", 34.0, hc).clicked() {
+                    it.tf.flip_h = !it.tf.flip_h;
+                }
+                let vc = if it.tf.flip_v { Some(p.primary) } else { None };
+                if widgets::icon_button_sized(ui, icons::FLIP_VERTICAL, "Espelhar na vertical", 34.0, vc).clicked() {
+                    it.tf.flip_v = !it.tf.flip_v;
+                }
+                if widgets::icon_button_sized(ui, icons::ARROWS_CLOCKWISE, "Voltar ao original", 34.0, None).clicked() {
+                    let fit = if matches!(it.kind, ItemKind::Text { .. }) { it.tf.fit } else { Fit::Fit };
+                    let keep_y = if matches!(it.kind, ItemKind::Text { .. }) { it.tf.y } else { 0.0 };
+                    it.tf = Transform { fit, y: keep_y, ..Transform::default() };
+                }
+            });
+            let mut op = it.opacity * 100.0;
+            if slider_row(ui, p, "Opacidade", &mut op, 0.0..=100.0, |op| format!("{:.0}%", op)).changed() {
+                it.opacity = op / 100.0;
+            }
+            if !matches!(it.kind, ItemKind::Text { .. }) {
+                section(ui, p, icons::CROP, "Recortar");
+                let names = ["Esquerda", "Em cima", "Direita", "Embaixo"];
+                for (i, n) in names.iter().enumerate() {
+                    let mut c = it.tf.crop[i] * 100.0;
+                    if slider_row(ui, p, n, &mut c, 0.0..=45.0, |c| format!("{:.0}%", c)).changed() {
+                        it.tf.crop[i] = c / 100.0;
+                    }
+                }
+            }
+        }
+
+        // aplica
+        if it != orig {
+            let speed = it.speed;
+            if let Some(x) = self.project.item_mut(id) {
+                let keep_speed = x.speed;
+                *x = it;
+                x.speed = keep_speed;
+            }
+            if (speed - orig.speed).abs() > 1e-9 {
+                self.project.set_speed(id, speed);
+            }
+        }
+    }
+
+    fn project_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        ui.label(widgets::title("Projeto", 20.0));
+        ui.label(RichText::new("Selecione um clipe para ver as propriedades dele.").font(font(12.5)).color(p.text_muted));
+
+        section(ui, p, icons::ASPECT_RATIO, "Proporção");
+        let (cw, chh) = (self.project.canvas.width, self.project.canvas.height);
+        let cur = aspect_label(cw, chh);
+        let mut pick = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            for (w, h, name) in ASPECTS {
+                let on = cur == name;
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(78.0, 64.0), Sense::click());
+                let painter = ui.painter_at(r);
+                painter.rect_filled(r, CornerRadius::same(12), if on { p.secondary_container } else if resp.hovered() { p.surface_highest } else { p.surface_high });
+                let k = 28.0 / (w.max(h) as f32);
+                let box_r = egui::Rect::from_center_size(r.center() - Vec2::new(0.0, 8.0), Vec2::new(w as f32 * k, h as f32 * k));
+                painter.rect_stroke(box_r, CornerRadius::same(3), egui::Stroke::new(1.5_f32, if on { p.on_secondary_container } else { p.text_muted }), egui::StrokeKind::Inside);
+                painter.text(r.center_bottom() - Vec2::new(0.0, 8.0), egui::Align2::CENTER_BOTTOM, name, font_semibold(12.0), if on { p.on_secondary_container } else { p.text });
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    pick = Some((w, h));
+                }
+            }
+        });
+        if let Some((w, h)) = pick {
+            self.set_aspect(w, h);
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Tamanho").font(font(12.5)).color(p.text_muted));
+            let mut w = self.project.canvas.width as i32;
+            let mut h = self.project.canvas.height as i32;
+            let rw = ui.add(egui::DragValue::new(&mut w).range(16..=7680).speed(2.0).suffix(" px"));
+            ui.label("×");
+            let rh = ui.add(egui::DragValue::new(&mut h).range(16..=7680).speed(2.0).suffix(" px"));
+            if rw.changed() || rh.changed() {
+                self.project.canvas.width = filume_core::vedit::project::even(w as u32);
+                self.project.canvas.height = filume_core::vedit::project::even(h as u32);
+            }
+        });
+
+        section(ui, p, icons::BACKGROUND, "Fundo");
+        ui.label(RichText::new("Aparece onde o vídeo não cobre a tela.").font(font(12.0)).color(p.text_muted));
+        let mut blur = matches!(self.project.canvas.background, Background::Blur);
+        ui.horizontal(|ui| {
+            super::seg_labeled(ui, &mut blur, &[(false, icons::PALETTE, "Cor"), (true, icons::DROP, "Desfoque")]);
+        });
+        if blur && !matches!(self.project.canvas.background, Background::Blur) {
+            self.project.canvas.background = Background::Blur;
+        }
+        if !blur {
+            let mut c = match self.project.canvas.background {
+                Background::Color(c) => c,
+                Background::Blur => [0, 0, 0, 255],
+            };
+            color_row(ui, p, &mut c, "bg");
+            c[3] = 255;
+            self.project.canvas.background = Background::Color(c);
+        }
+
+        section(ui, p, icons::MOVIE, "Quadros por segundo");
+        let cur_fps = self.project.canvas.fps();
+        let mut sel = [24.0, 25.0, 30.0, 50.0, 60.0].iter().copied().find(|f| (cur_fps - *f).abs() < 0.05).unwrap_or(cur_fps);
+        let before = sel;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for f in [24.0, 25.0, 30.0, 50.0, 60.0] {
+                let on = (sel - f).abs() < 0.05;
+                if chip(ui, p, &format!("{}", f as i32), on).clicked() {
+                    sel = f;
+                }
+            }
+        });
+        if (sel - before).abs() > 0.001 {
+            let (n, d) = fps_fraction(sel);
+            self.project.canvas.fps_num = n;
+            self.project.canvas.fps_den = d;
+        }
+        ui.label(RichText::new(format!("Atual: {:.3}", cur_fps).trim_end_matches('0').trim_end_matches('.').replace('.', ",")).font(font(12.0)).color(p.text_muted));
+
+        section(ui, p, icons::INFO, "Resumo");
+        let n_items: usize = self.project.tracks.iter().map(|t| t.items.len()).sum();
+        let info = format!(
+            "{} × {} · {} trilha(s) · {} clipe(s)\nDuração: {}\nArquivo: {}",
+            self.project.canvas.width,
+            self.project.canvas.height,
+            self.project.tracks.len(),
+            n_items,
+            fmt_len(self.project.duration()),
+            self.path.display()
+        );
+        ui.label(RichText::new(info).font(font(12.0)).color(p.text_muted));
+    }
+}
