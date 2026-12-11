@@ -651,7 +651,7 @@ impl Enhance {
         widgets::tonal_frame(&p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(icons::DOWNLOAD_SIMPLE).font(font(22.0)).color(p.primary));
-            ui.add(egui::Label::new(RichText::new("Para melhorar imagens, o FiIMG precisa do componente de ampliação com IA (cerca de 60 MB). Ele é baixado uma vez e fica instalado.").font(font(13.0))).wrap());
+            ui.add(egui::Label::new(RichText::new("Para melhorar imagens, o FiIMG precisa do motor de IA e dos modelos de ampliação (cerca de 55 MB). Ele é baixado uma vez e fica instalado.").font(font(13.0))).wrap());
             if let Some(m) = &self.install_msg {
                 ui.add_space(4.0);
                 ui.label(RichText::new(m).font(font(12.5)).color(p.warning));

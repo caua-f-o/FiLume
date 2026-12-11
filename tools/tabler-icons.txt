@@ -200,3 +200,5 @@ RADIO_BUTTON circle
 RADIO_BUTTON_CHECKED circle-dot
 CPU cpu
 ARROWS_HORIZONTAL arrows-horizontal
+ERASER eraser
+FOCUS_CENTERED focus-centered

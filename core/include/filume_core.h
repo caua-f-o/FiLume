@@ -937,7 +937,7 @@ int fl_aout_device(FlAOut* o);      /* 1: placa de som · 0: só relógio */
 void fl_aout_close(FlAOut* o);
 
 /* ------------------------------------------------------------ ampliar imagem (IA)
- * Super-resolução local (ncnn em engines/upscale, carregado só quando usado;
+ * Super-resolução local (Motor de IA em engines/ai, carregado só quando usado;
  * placa de vídeo via Vulkan, ou CPU). A imagem é processada em blocos com
  * margem (sem emendas visíveis); a escala final pode ser qualquer uma entre 1×
  * (só melhora) e a escala do modelo, reduzida com Lanczos a partir dela. */
@@ -975,6 +975,33 @@ int fl_upscale_rgba(const uint8_t* rgba, int32_t w, int32_t h, const FlUpscaleOp
                     FlUpscaleProgress progress, void* user, FlUpscaleInfo* info);
 /* Libera o modelo guardado entre chamadas (memória da placa). */
 void fl_upscale_release(void);
+
+/* ------------------------------------------------------------ remover fundo (IA)
+ * Recorte do assunto principal (BiRefNet no Motor de IA, engines/ai). A
+ * máscara sai do modelo em 1024×1024 e é refinada na resolução da foto com um
+ * filtro guiado pelas cores (cabelo, pelos, bordas finas). */
+typedef struct FlMatteOptions {
+  const char* param;     /* modelo ncnn (.param) */
+  const char* bin;       /* pesos (.bin) */
+  int32_t gpu;           /* -1 = automático · -2 = só CPU · >= 0 = placa */
+  int32_t threads;       /* CPU (0 = automático) */
+} FlMatteOptions;
+
+/* 1 se o Motor de IA instalado roda o recorte. */
+int fl_matte_available(void);
+/* alpha: w×h (0 = fundo, 255 = assunto). device: onde rodou (opcional).
+ * 0 ok · < 0 erro (fl_last_error; -3 = motor ausente). Bloqueia. */
+int fl_matte_predict(const uint8_t* rgba, int32_t w, int32_t h, const FlMatteOptions* opts, uint8_t* alpha,
+                     char* device, int32_t device_len);
+/* Refina a borda da máscara (filtro guiado) no retângulo x,y,rw,rh. radius em
+ * pixels da foto; strength 0..1 (quanto a borda pode mudar). sel: opcional,
+ * rw×rh, 0..255 — onde aplicar (traço do pincel); NULL = retângulo todo. */
+int fl_matte_refine(const uint8_t* rgba, int32_t w, int32_t h, uint8_t* alpha, int32_t x, int32_t y, int32_t rw,
+                    int32_t rh, int32_t radius, float strength, const uint8_t* sel);
+/* Cores do assunto sem o reflexo do fundo nas bordas semitransparentes
+ * (blur fusion). out: w×h×4 com o alfa da máscara. */
+int fl_matte_foreground(const uint8_t* rgba, int32_t w, int32_t h, const uint8_t* alpha, uint8_t* out);
+void fl_matte_release(void);
 
 #ifdef __cplusplus
 }

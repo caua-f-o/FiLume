@@ -1,15 +1,15 @@
 //! Testes do motor de ampliação com IA. Precisam do motor e dos modelos
-//! (tools/build_upscale.sh): FILUME_UPSCALE=dist-extra/upscale/<alvo> e
-//! FILUME_UPSCALE_MODELS=dist-extra/upscale/models. Sem eles, são pulados.
+//! (tools/build_ai.sh): FILUME_AI=dist-extra/ai/<alvo> e
+//! FILUME_UPSCALE_MODELS=dist-extra/ai/upscale. Sem eles, são pulados.
 use filume_core::upscale::{self, Device, Model, Options};
 
 fn ready() -> bool {
-    if std::env::var_os("FILUME_UPSCALE").is_none() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist-extra/upscale");
+    if std::env::var_os("FILUME_AI").is_none() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist-extra/ai");
         let eng = root.join(if cfg!(windows) { "windows" } else { "linux" });
-        if eng.is_dir() && root.join("models/foto.param").is_file() {
-            std::env::set_var("FILUME_UPSCALE", eng);
-            std::env::set_var("FILUME_UPSCALE_MODELS", root.join("models"));
+        if eng.is_dir() && root.join("upscale/foto.param").is_file() {
+            std::env::set_var("FILUME_AI", eng);
+            std::env::set_var("FILUME_UPSCALE_MODELS", root.join("upscale"));
         }
     }
     let ok = upscale::available();

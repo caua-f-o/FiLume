@@ -9,6 +9,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod canvas;
+mod cutout;
 mod enhance;
 mod thumbs;
 
@@ -146,6 +147,7 @@ struct ImgApp {
     thumbs: thumbs::Thumbs,
     info_open: bool,
     enhance: enhance::Enhance,
+    cutout: cutout::Cutout,
     options_open: bool,
     keys_open: bool,
     fullscreen: bool,
@@ -172,6 +174,7 @@ impl ImgApp {
             thumbs: thumbs::Thumbs::new(ctx),
             info_open: core::settings::get_bool("img.info", true),
             enhance: enhance::Enhance::default(),
+            cutout: cutout::Cutout::default(),
             options_open: false,
             keys_open: false,
             fullscreen: false,
@@ -339,7 +342,11 @@ impl ImgApp {
                 if has {
                     let col = if self.enhance.open { Some(p.primary) } else { None };
                     if widgets::icon_button_sized(ui, icons::SPARKLE, "Melhorar resolução com IA (E)", 36.0, col).clicked() {
-                        self.enhance.toggle();
+                        self.toggle_enhance();
+                    }
+                    let col = if self.cutout.open { Some(p.primary) } else { None };
+                    if widgets::icon_button_sized(ui, icons::SCISSORS, "Remover fundo com IA (B)", 36.0, col).clicked() {
+                        self.toggle_cutout();
                     }
                     let col = if self.info_open { Some(p.primary) } else { None };
                     if widgets::icon_button_sized(ui, icons::INFO, "Informações (I)", 36.0, col).clicked() {
@@ -576,7 +583,7 @@ impl ImgApp {
         }
         let p = theme::palette(ctx);
         let mut open = true;
-        let rows: [(&str, &str); 13] = [
+        let rows: [(&str, &str); 14] = [
             ("← / →", "Imagem anterior / próxima da pasta"),
             ("Home / End", "Primeira / última imagem"),
             ("Roda do mouse", "Aproximar e afastar no ponteiro"),
@@ -589,6 +596,7 @@ impl ImgApp {
             ("Ctrl + C", "Copiar a imagem"),
             ("I", "Mostrar/ocultar informações"),
             ("E", "Melhorar resolução com IA"),
+            ("B", "Remover fundo com IA (Ctrl+Z desfaz, [ ] pincel)"),
             ("Ctrl + O", "Abrir imagem"),
         ];
         egui::Modal::new(egui::Id::new("keys")).frame(widgets::dialog_frame(&p)).show(ctx, |ui| {
@@ -745,21 +753,29 @@ impl ImgApp {
         if ctx.wants_keyboard_input() {
             return;
         }
-        let (open, close, info, keys, enh) = ctx.input(|i| {
+        let (open, close, info, keys, enh, cut) = ctx.input(|i| {
             (
                 i.modifiers.command && i.key_pressed(egui::Key::O),
                 i.modifiers.command && i.key_pressed(egui::Key::W),
                 !i.modifiers.command && i.key_pressed(egui::Key::I),
                 i.key_pressed(egui::Key::F1),
                 !i.modifiers.command && i.key_pressed(egui::Key::E),
+                !i.modifiers.command && i.key_pressed(egui::Key::B),
             )
         });
         if self.simple {
-            if enh && self.gallery.is_some() {
+            if (enh || cut) && self.gallery.is_some() {
                 self.leave_simple();
-                self.enhance.open = true;
+                if enh {
+                    self.toggle_enhance();
+                } else {
+                    self.toggle_cutout();
+                }
             }
             return;
+        }
+        if self.cutout.open {
+            self.cutout.shortcuts(ctx);
         }
         if open {
             self.pick_files(ctx);
@@ -768,15 +784,34 @@ impl ImgApp {
             self.close_image();
         }
         if enh && self.gallery.is_some() {
-            self.enhance.toggle();
+            self.toggle_enhance();
+        }
+        if cut && self.gallery.is_some() {
+            self.toggle_cutout();
         }
         if info && self.gallery.is_some() {
             self.enhance.close();
+            self.cutout.close();
             self.toggle_info();
         }
         if keys {
             self.keys_open = true;
         }
+    }
+
+    /// Um painel de ferramenta por vez.
+    fn toggle_enhance(&mut self) {
+        if !self.enhance.open {
+            self.cutout.close();
+        }
+        self.enhance.toggle();
+    }
+
+    fn toggle_cutout(&mut self) {
+        if !self.cutout.open {
+            self.enhance.close();
+        }
+        self.cutout.toggle();
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
@@ -834,6 +869,7 @@ impl eframe::App for ImgApp {
         self.poll_copy();
         let cur = if self.simple { None } else { self.gallery.as_ref().map(|g| g.path().to_path_buf()) };
         self.enhance.poll(ctx, cur.as_deref(), &mut self.toasts);
+        self.cutout.poll(ctx, cur.as_deref(), &mut self.toasts);
         // sem imagem não há o que visualizar: mostra o FiIMG completo
         if self.simple && self.gallery.is_none() {
             self.leave_simple();
@@ -868,7 +904,19 @@ impl eframe::App for ImgApp {
             let clear = egui::Frame::new().fill(Color32::TRANSPARENT);
             egui::TopBottomPanel::top("caption").exact_height(CAPTION_H).show_separator_line(false).frame(clear).show(ctx, |ui| self.caption(ui, ctx));
             let full = !self.simple && self.gallery.is_some();
-            if full && self.enhance.open {
+            if full && self.cutout.open {
+                let mut cact = None;
+                egui::SidePanel::right("cutout")
+                    .exact_width(cutout::PANEL_W)
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 12 }))
+                    .show(ctx, |ui| cact = self.cutout.panel(ui));
+                if let Some(cutout::CutAct::Open(path)) = cact {
+                    self.cutout.close();
+                    self.open(ctx, vec![path]);
+                }
+            } else if full && self.enhance.open {
                 let view = self.gallery.as_ref().map(|g| g.view_region()).unwrap_or((0.5, 0.5, 1.0, 1.0));
                 let mut eact = None;
                 egui::SidePanel::right("enhance")
@@ -889,7 +937,7 @@ impl eframe::App for ImgApp {
                     .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 12 }))
                     .show(ctx, |ui| self.info_panel(ui));
             }
-            if full && self.gallery.as_ref().is_some_and(|g| g.files.len() > 1) {
+            if full && !self.cutout.open && self.gallery.as_ref().is_some_and(|g| g.files.len() > 1) {
                 egui::TopBottomPanel::bottom("strip")
                     .exact_height(STRIP_H)
                     .show_separator_line(false)
@@ -899,7 +947,10 @@ impl eframe::App for ImgApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: if full { 4 } else { 12 } }))
                 .show(ctx, |ui| {
-                    if self.enhance.has_compare() && !self.simple {
+                    if self.cutout.has_canvas() && !self.simple {
+                        let area = ui.max_rect();
+                        self.cutout.canvas(ui, area);
+                    } else if self.enhance.has_compare() && !self.simple {
                         let area = ui.max_rect();
                         self.enhance.compare(ui, area);
                     } else if let Some(g) = &mut self.gallery {
@@ -928,6 +979,7 @@ impl eframe::App for ImgApp {
         self.keys_dialog(ctx);
         filume_ui::drop_overlay_ex(ctx, "Solte para ver", "Uma imagem abre com as outras da mesma pasta; uma pasta abre a primeira imagem dela.");
         self.enhance.show_installer(ctx);
+        self.cutout.show_installer(ctx);
         self.toasts.show(ctx);
         self.update_title(ctx);
     }

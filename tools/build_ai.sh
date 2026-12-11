@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
-# Motor de ampliação com IA do FiIMG ("engine-upscale"):
+# Motor de IA do FiIMG e seus modelos:
 #   1. ncnn 20250503 (Tencent, BSD-3) compilado como biblioteca estática, com
 #      Vulkan (placa de vídeo de qualquer marca) carregado em tempo de execução
 #      pelo próprio ncnn (NCNN_SIMPLEVK): sem driver Vulkan, usa só a CPU.
-#   2. core/upscale/engine.cpp ligado a ele numa DLL pequena
-#      (filume_upscale.dll / libfilume_upscale.so) que o núcleo abre só quando o
-#      usuário amplia uma imagem (como o whisper e o libmpv).
-#   3. modelos Real-ESRGAN (BSD-3) convertidos para o ncnn por
-#      tools/upscale/to_ncnn.py (requer python3 com torch e numpy).
+#   2. core/upscale/engine.cpp ligado a ele numa DLL pequena ("engine-ai":
+#      filume_ai.dll / libfilume_ai.so) que o núcleo abre só quando uma
+#      ferramenta de IA é usada (como o whisper e o libmpv).
+#   3. "ampliacao" (engine-upscale): modelos Real-ESRGAN (BSD-3) convertidos
+#      para o ncnn por tools/upscale/to_ncnn.py (python3 com torch e numpy).
+#   4. "recorte" (engine-matte): BiRefNet_lite (MIT) convertido por
+#      tools/matte/export.py + pnnx + tools/matte/packbin.py (python3 com
+#      torch, torchvision, timm, kornia, einops, transformers, safetensors e o
+#      pnnx 20261020 do pip).
 # Fonte do ncnn: o zip "full-source" da versão (inclui o glslang).
-# Saída: dist-extra/upscale/{linux,windows}/ e dist-extra/upscale/models/
-# Uso: tools/build_upscale.sh <pasta de trabalho> [linux|windows|todos|modelos]
+# Saída: dist-extra/ai/{linux,windows}/ (motor), dist-extra/ai/upscale/ e
+# dist-extra/ai/matte/ (modelos)
+# Uso: tools/build_ai.sh <pasta de trabalho> [linux|windows|todos|ampliacao|recorte]
 set -euo pipefail
 WORK=$(realpath -m "${1:?pasta de trabalho}")
 WHICH=${2:-todos}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NCNN_VER=20250503
 mkdir -p "$WORK"
-OUTROOT="$ROOT/dist-extra/upscale"
+OUTROOT="$ROOT/dist-extra/ai"
 
 fetch() { # url destino
   [ -s "$2" ] && return 0
@@ -25,7 +30,7 @@ fetch() { # url destino
 }
 
 SRC="$WORK/ncnn-$NCNN_VER"
-if [[ $WHICH != modelos && ! -d $SRC ]]; then
+if [[ ($WHICH == linux || $WHICH == windows || $WHICH == todos) && ! -d $SRC ]]; then
   fetch "https://github.com/Tencent/ncnn/releases/download/$NCNN_VER/ncnn-$NCNN_VER-full-source.zip" "$WORK/ncnn.zip"
   mkdir -p "$SRC" && (cd "$SRC" && unzip -q "$WORK/ncnn.zip")
 fi
@@ -54,8 +59,8 @@ if [[ $WHICH == linux || $WHICH == todos ]]; then
     cmake --build "$B/build" -j"$(nproc)" && cmake --install "$B/build" >/dev/null
   }
   mkdir -p "$OUTROOT/linux"
-  engine linux g++ "$OUTROOT/linux/libfilume_upscale.so" -fPIC -fopenmp -lpthread -ldl
-  strip --strip-unneeded "$OUTROOT/linux/libfilume_upscale.so"
+  engine linux g++ "$OUTROOT/linux/libfilume_ai.so" -fPIC -fopenmp -lpthread -ldl
+  strip --strip-unneeded "$OUTROOT/linux/libfilume_ai.so"
 fi
 
 if [[ $WHICH == windows || $WHICH == todos ]]; then
@@ -77,14 +82,14 @@ T
   }
   mkdir -p "$OUTROOT/windows"
   # runtime do GCC e pthreads embutidos: a DLL só depende do Windows
-  engine windows x86_64-w64-mingw32-g++-posix "$OUTROOT/windows/filume_upscale.dll" \
+  engine windows x86_64-w64-mingw32-g++-posix "$OUTROOT/windows/filume_ai.dll" \
     -fopenmp -static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL \
     -Wl,-Bstatic -lgomp -lwinpthread -Wl,-Bdynamic
-  x86_64-w64-mingw32-strip --strip-unneeded "$OUTROOT/windows/filume_upscale.dll"
+  x86_64-w64-mingw32-strip --strip-unneeded "$OUTROOT/windows/filume_ai.dll"
 fi
 
-if [[ $WHICH == modelos || $WHICH == todos ]]; then
-  M="$OUTROOT/models" R=https://github.com/xinntao/Real-ESRGAN/releases/download
+if [[ $WHICH == ampliacao || $WHICH == todos ]]; then
+  M="$OUTROOT/upscale" R=https://github.com/xinntao/Real-ESRGAN/releases/download
   mkdir -p "$M" "$WORK/pth"
   fetch "$R/v0.1.0/RealESRGAN_x4plus.pth" "$WORK/pth/RealESRGAN_x4plus.pth"
   fetch "$R/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth" "$WORK/pth/RealESRGAN_x4plus_anime_6B.pth"
@@ -98,12 +103,38 @@ if [[ $WHICH == modelos || $WHICH == todos ]]; then
   python3 "$T" general "$WORK/pth/realesr-general-wdn-x4v3.pth" "$M/rapido-ruido"
   rm -f "$M/rapido-ruido.param"   # mesma estrutura do rápido
 fi
+
+if [[ $WHICH == recorte || $WHICH == todos ]]; then
+  # BiRefNet_lite (ZhengPeng7, MIT), versão fixa do repositório no Hugging Face
+  REV=aa62cd87eafb9cc43056d08ef3615a14628b831d
+  H="https://huggingface.co/ZhengPeng7/BiRefNet_lite/resolve/$REV"
+  D="$WORK/birefnet_lite"
+  mkdir -p "$D" "$OUTROOT/matte"
+  for f in birefnet.py BiRefNet_config.py model.safetensors; do fetch "$H/$f" "$D/$f"; done
+  echo "4417d89795250e698c3cb0ae8df15743810065f646f48a694fdfa7ca052d0815  $D/model.safetensors" | sha256sum -c --quiet
+  # o código do repositório é um pacote do transformers: import relativo
+  sed -i 's/^from \.BiRefNet_config import/from BiRefNet_config import/' "$D/birefnet.py"
+  C="$WORK/recorte-conv"
+  mkdir -p "$C"
+  python3 "$ROOT/tools/matte/export.py" "$D" "$C/birefnet.pt" 1024
+  (cd "$C" && pnnx birefnet.pt inputshape=[1,3,1024,1024] fp16=1 >pnnx.log 2>&1)
+  if grep -q "^ignore" "$C/pnnx.log"; then echo "erro: operações sem conversão para o ncnn (veja $C/pnnx.log)" >&2; exit 1; fi
+  # o ncnn do motor (20250503) não avalia "0n" em expressões de Reshape; a
+  # entrada é fixa (1024²), então esses tamanhos viram constantes
+  sed -E 's/6="1,1,\/\/\(([0-9]+),0n\),0n"/0=1 1=1 2=\1/' "$C/birefnet.ncnn.param" > "$OUTROOT/matte/recorte.param"
+  if grep -q '0n' "$OUTROOT/matte/recorte.param"; then echo "erro: expressão de Reshape não suportada" >&2; exit 1; fi
+  python3 "$ROOT/tools/matte/packbin.py" "$C/birefnet.ncnn.param" "$C/birefnet.ncnn.bin" "$OUTROOT/matte/recorte.bin"
+fi
+
 # licenças: ncnn (BSD-3, com os componentes de terceiros listados nele),
-# glslang (compila os shaders Vulkan; BSD/MIT/Apache-2.0) e Real-ESRGAN (BSD-3)
+# glslang (compila os shaders Vulkan; BSD/MIT/Apache-2.0), Real-ESRGAN (BSD-3)
+# e BiRefNet (MIT)
 if [[ -d $SRC ]]; then
   cp "$SRC/LICENSE.txt" "$OUTROOT/LICENCA-ncnn.txt"
   cp "$SRC/glslang/LICENSE.txt" "$OUTROOT/LICENCA-glslang.txt"
 fi
 fetch https://raw.githubusercontent.com/xinntao/Real-ESRGAN/master/LICENSE "$WORK/RealESRGAN-LICENSE.txt"
 cp "$WORK/RealESRGAN-LICENSE.txt" "$OUTROOT/LICENCA-Real-ESRGAN.txt"
-echo "upscale: $(cd "$OUTROOT" 2>/dev/null && find . -type f | sort | tr '\n' ' ')"
+fetch https://raw.githubusercontent.com/ZhengPeng7/BiRefNet/main/LICENSE "$WORK/BiRefNet-LICENSE.txt"
+cp "$WORK/BiRefNet-LICENSE.txt" "$OUTROOT/LICENCA-BiRefNet.txt"
+echo "dist-extra/ai: $(cd "$OUTROOT" && find . -type f | sort | tr '\n' ' ')"

@@ -47,8 +47,12 @@ MODULES = [
      ["engines/whisper/", "licenses/LICENCA-whisper.cpp.txt", "licenses/LICENCA-winpthreads.txt", "licenses/LICENCA-Silero-VAD.txt"]),
     ("engine-ffmpeg", "Motor de edição de vídeo", "engine", "FFmpeg com x264/x265: dividir vídeos com corte exato no FiMotion.", [], "", [],
      ["engines/ffmpeg/", "licenses/LICENCA-FFmpeg", "licenses/LICENCA-x264", "licenses/LICENCA-x265"]),
-    ("engine-upscale", "Ampliação com IA", "engine", "Real-ESRGAN no ncnn: aumenta a resolução de fotos e ilustrações com nitidez real no FiIMG, no próprio computador.", [], "", [],
-     ["engines/upscale/", "licenses/LICENCA-ncnn.txt", "licenses/LICENCA-glslang.txt", "licenses/LICENCA-Real-ESRGAN.txt"]),
+    ("engine-ai", "Motor de IA", "engine", "ncnn: roda as ferramentas de IA do FiIMG no próprio computador, pela placa de vídeo (Vulkan) ou pela CPU.", [], "", [],
+     ["engines/ai/", "licenses/LICENCA-ncnn.txt", "licenses/LICENCA-glslang.txt"]),
+    ("engine-upscale", "Ampliação com IA", "engine", "Real-ESRGAN: aumenta a resolução de fotos e ilustrações com nitidez real no FiIMG.", ["engine-ai"], "", [],
+     ["engines/ai/upscale/", "licenses/LICENCA-Real-ESRGAN.txt"]),
+    ("engine-matte", "Remoção de fundo com IA", "engine", "BiRefNet: recorta o assunto da foto com precisão (cabelo e bordas finas) no FiIMG.", ["engine-ai"], "", [],
+     ["engines/ai/matte/", "licenses/LICENCA-BiRefNet.txt"]),
 ]
 
 

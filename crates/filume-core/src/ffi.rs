@@ -991,3 +991,39 @@ extern "C" {
     ) -> c_int;
     pub fn fl_upscale_release();
 }
+
+#[repr(C)]
+pub struct FlMatteOptions {
+    pub param: *const c_char,
+    pub bin: *const c_char,
+    pub gpu: i32,
+    pub threads: i32,
+}
+
+extern "C" {
+    pub fn fl_matte_available() -> c_int;
+    pub fn fl_matte_predict(
+        rgba: *const u8,
+        w: i32,
+        h: i32,
+        opts: *const FlMatteOptions,
+        alpha: *mut u8,
+        device: *mut c_char,
+        device_len: i32,
+    ) -> c_int;
+    pub fn fl_matte_refine(
+        rgba: *const u8,
+        w: i32,
+        h: i32,
+        alpha: *mut u8,
+        x: i32,
+        y: i32,
+        rw: i32,
+        rh: i32,
+        radius: i32,
+        strength: f32,
+        sel: *const u8,
+    ) -> c_int;
+    pub fn fl_matte_foreground(rgba: *const u8, w: i32, h: i32, alpha: *const u8, out: *mut u8) -> c_int;
+    pub fn fl_matte_release();
+}

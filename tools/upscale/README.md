@@ -16,11 +16,11 @@ CodeFormer etc.) **não** podem entrar.
 
 ## Como é gerado
 
-`tools/build_upscale.sh <pasta> [linux|windows|todos|modelos]`
+`tools/build_ai.sh <pasta> [linux|windows|todos|ampliacao|recorte]`
 
-- ncnn estático + `core/upscale/engine.cpp` → `filume_upscale.dll` (Windows: só
+- ncnn estático + `core/upscale/engine.cpp` → `filume_ai.dll` (motor de IA compartilhado com a remoção de fundo, em `engines/ai/`) (Windows: só
   KERNEL32 e msvcrt; runtime do GCC e libgomp embutidos) ou
-  `libfilume_upscale.so` (testes no Linux).
+  `libfilume_ai.so` (testes no Linux).
 - `to_ncnn.py` escreve o grafo do ncnn direto dos pesos PyTorch (o pnnx estoura
   a memória no x4plus). `foto` e `ilustracao` em fp16 (metade do tamanho);
   `rapido` em fp32 porque o grau de ruído mistura os dois pesos ao abrir.

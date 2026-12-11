@@ -1,6 +1,6 @@
 // Ampliação de imagens com IA (super-resolução).
 //
-// A rede neural roda no motor engine-upscale (core/upscale/engine.cpp, ncnn),
+// A rede neural roda no Motor de IA (engine-ai: core/upscale/engine.cpp, ncnn),
 // carregado só quando usado. Aqui fica o resto do trabalho:
 //  * divisão em blocos com margem: cada bloco é processado com alguns pixels
 //    de contexto a mais de cada lado, que são descartados — sem emendas;
@@ -21,131 +21,16 @@
 #include <thread>
 #include <vector>
 
+#include "ai.hpp"
 #include "common.hpp"
 #include "filume_core.h"
 
-#ifndef _WIN32
-#include <dlfcn.h>
-#endif
-
 namespace {
 
-struct Api {
-  int (*version)() = nullptr;
-  int (*gpu_count)() = nullptr;
-  int (*gpu_info)(int, char*, int, uint32_t*, int*) = nullptr;
-  int (*cpu_threads)() = nullptr;
-  void (*gpu_disable)() = nullptr;
-  void* (*open)(const char*, const char*, const char*, float, int, int) = nullptr;
-  int (*run)(void*, const float*, int, int, float*, int) = nullptr;
-  void (*close)(void*) = nullptr;
-} E;
-
-std::mutex g_load;
-bool g_ready = false;
-std::string g_dir, g_why;
-
-#ifdef _WIN32
-const char* kLib = "filume_upscale.dll";
-#else
-const char* kLib = "libfilume_upscale.so";
-#endif
-
-void* open_lib(const std::string& path) {
-#ifdef _WIN32
-  std::wstring w = fl::widen(path);
-  return (void*)LoadLibraryExW(w.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-#else
-  return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-#endif
-}
-void* sym(void* lib, const char* name) {
-#ifdef _WIN32
-  return (void*)GetProcAddress((HMODULE)lib, name);
-#else
-  return dlsym(lib, name);
-#endif
-}
-
-std::vector<std::string> dirs() {
-  std::vector<std::string> d;
-  if (const char* env = std::getenv("FILUME_UPSCALE")) d.emplace_back(env);
-  d.push_back(fl::join(fl::join(fl::exe_dir(), "engines"), "upscale"));
-  d.push_back(fl::exe_dir());
-  return d;
-}
-
-bool load_library() {
-  std::lock_guard<std::mutex> lk(g_load);
-  if (g_ready) return true;  // só o sucesso fica guardado: o motor pode ser instalado com o app aberto
-  g_why = "o motor de ampliação (engine-upscale) não está instalado";
-  for (const auto& dir : dirs()) {
-    std::string path = fl::join(dir, kLib);
-    if (!fl::file_exists(path)) continue;
-    void* lib = open_lib(path);
-    if (!lib) {
-#ifdef _WIN32
-      g_why = "não foi possível carregar " + path + " (erro " + std::to_string(GetLastError()) + ")";
-#else
-      g_why = std::string("não foi possível carregar ") + path + ": " + dlerror();
-#endif
-      continue;
-    }
-    bool ok = true;
-    auto get = [&](auto& fn, const char* name) {
-      fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(sym(lib, name));
-      if (!fn) ok = false;
-    };
-    get(E.version, "flu_version");
-    get(E.gpu_count, "flu_gpu_count");
-    get(E.gpu_info, "flu_gpu_info");
-    get(E.cpu_threads, "flu_cpu_threads");
-    get(E.open, "flu_open");
-    get(E.run, "flu_run");
-    get(E.close, "flu_close");
-    get(E.gpu_disable, "flu_gpu_disable");
-    if (!ok || E.version() != 1) {
-      g_why = "o motor " + path + " não é compatível com esta versão";
-      continue;
-    }
-    g_dir = dir;
-    g_ready = true;
-    return true;
-  }
-  return false;
-}
-
-struct Device {
-  int index, type;
-  uint32_t heap_mb;
-  std::string name;
-};
-
-std::vector<Device> devices() {
-  std::vector<Device> v;
-  int n = E.gpu_count();
-  for (int i = 0; i < n; ++i) {
-    char name[256] = {0};
-    uint32_t heap = 0;
-    int type = 3;
-    if (E.gpu_info(i, name, sizeof name, &heap, &type) == 0) v.push_back({i, type, heap, name});
-  }
-  return v;
-}
-
-// Placa automática: dedicada > integrada > virtual; Vulkan por software
-// (llvmpipe/SwiftShader) é mais lento que o ncnn direto na CPU.
-int pick_gpu(const std::vector<Device>& ds) {
-  int best = -1, score = 0;
-  for (const auto& d : ds) {
-    int s = d.type == 0 ? 3 : d.type == 1 ? 2 : d.type == 2 ? 1 : 0;
-    if (s > score) score = s, best = d.index;
-  }
-  return best;
-}
+using fl::ai::Device;
+using fl::ai::E;
 
 // Modelo aberto, guardado entre chamadas (a prévia chama várias vezes).
-std::mutex g_run;
 struct Cached {
   void* h = nullptr;
   std::string key;
@@ -451,30 +336,30 @@ int run_tiles(const Job& j, void* model, int tile, int pad, int overlap, int* nt
 
 }  // namespace
 
-int fl_upscale_available(void) { return load_library() ? 1 : 0; }
+int fl_upscale_available(void) { return fl::ai::load() ? 1 : 0; }
 
 char* fl_upscale_engine(void) {
-  if (!load_library()) {
-    fl::set_error(g_why);
+  if (!fl::ai::load()) {
+    fl::set_error(fl::ai::why());
     return nullptr;
   }
-  return fl::dup_cstr(g_dir);
+  return fl::dup_cstr(fl::ai::dir());
 }
 
 char* fl_upscale_devices(void) {
-  if (!load_library()) {
-    fl::set_error(g_why);
+  if (!fl::ai::load()) {
+    fl::set_error(fl::ai::why());
     return nullptr;
   }
   std::string s;
-  for (const auto& d : devices())
+  for (const auto& d : fl::ai::devices())
     s += std::to_string(d.index) + "\t" + std::to_string(d.type) + "\t" + std::to_string(d.heap_mb) + "\t" + d.name + "\n";
   return fl::dup_cstr(s);
 }
 
 void fl_upscale_release(void) {
-  if (!g_ready) return;
-  std::lock_guard<std::mutex> lk(g_run);
+  if (fl::ai::dir().empty()) return;
+  std::lock_guard<std::mutex> lk(fl::ai::run_lock);
   drop_model();
 }
 
@@ -489,15 +374,15 @@ int fl_upscale_rgba(const uint8_t* rgba, int32_t w, int32_t h, const FlUpscaleOp
     fl::set_error("tamanho final fora do alcance do modelo (de 1× a " + std::to_string(s) + "×)");
     return -1;
   }
-  if (!load_library()) {
-    fl::set_error(g_why);
+  if (!fl::ai::load()) {
+    fl::set_error(fl::ai::why());
     return -3;
   }
-  std::lock_guard<std::mutex> lk(g_run);
+  std::lock_guard<std::mutex> lk(fl::ai::run_lock);
   if (o->gpu == -2) E.gpu_disable();  // só CPU: nem inicia o Vulkan
-  std::vector<Device> ds = devices();
-  int gpu = o->gpu == -2 ? -1 : o->gpu >= 0 ? o->gpu : pick_gpu(ds);
-  if (gpu >= (int)ds.size()) gpu = pick_gpu(ds);
+  std::vector<Device> ds = fl::ai::devices();
+  int gpu = o->gpu == -2 ? -1 : o->gpu >= 0 ? o->gpu : fl::ai::pick_gpu(ds);
+  if (gpu >= (int)ds.size()) gpu = fl::ai::pick_gpu(ds);
   int threads = o->threads > 0 ? o->threads : 0;
   bool heavy = heavy_model(o->bin);
   int tile = o->tile > 0 ? o->tile : auto_tile(heavy, gpu, ds);
@@ -560,14 +445,7 @@ int fl_upscale_rgba(const uint8_t* rgba, int32_t w, int32_t h, const FlUpscaleOp
   if (alpha) upscale_channel(rgba + 3, w, h, w * 4, out + 3, o->out_w, o->out_h, o->out_w * 4);
 
   if (info) {
-    std::string dev;
-    if (gpu >= 0) {
-      for (const auto& d : ds)
-        if (d.index == gpu) dev = d.name;
-    } else {
-      int n = E.cpu_threads();
-      dev = "CPU (" + std::to_string(threads > 0 ? threads : n) + " núcleos)";
-    }
+    std::string dev = fl::ai::device_name(gpu, ds, threads);
     fl::copy_str(info->device, sizeof info->device, dev);
     info->gpu = gpu;
     info->tile = tile;

@@ -50,9 +50,11 @@ Instalados pela central (Apps › Componentes):
                     digitalização, OCR e e-mail.
   engines\heif\     Fotos HEIC/HEIF do iPhone no FiPDF e no FiIMG (libheif,
                     LGPL-3.0).
-  engines\upscale\  "Melhorar resolução" do FiIMG: ampliação com IA
-                    (Real-ESRGAN no ncnn, cerca de 60 MB). Opcional: o FiIMG
-                    oferece baixar quando você abre a ferramenta pela 1ª vez.
+  engines\ai\       Motor de IA do FiIMG (ncnn; usa a placa de vídeo pelo
+                    Vulkan, ou o processador). Opcional: o FiIMG oferece
+                    baixar quando você abre uma ferramenta de IA pela 1ª vez.
+    upscale\        "Melhorar resolução": modelos Real-ESRGAN (~50 MB; download ~55 MB com o motor).
+    matte\          "Remover fundo": modelo BiRefNet lite (~105 MB; download ~90 MB com o motor).
   fonts\           Fontes de métricas compatíveis do editor de texto do FiPDF.
   data\             Criada no primeiro uso: configurações, recentes e
                     downloads em andamento (modo portátil). Se a pasta não
@@ -350,7 +352,7 @@ MELHORAR RESOLUÇÃO (FiIMG)
   a IA reconstrói contornos e texturas e remove ruído, borrão e os blocos da
   compressão JPEG, deixando a imagem visivelmente mais nítida.
   * Abra com o botão de brilho na barra superior ou a tecla E. Na 1ª vez, o
-    FiIMG baixa o componente engines\upscale (cerca de 60 MB).
+    FiIMG baixa o motor de IA e os modelos de ampliação (engines\ai).
   * Tipo de imagem (o FiIMG sugere um, pelo conteúdo):
       - Foto: fotos reais; o melhor resultado, o mais lento.
       - Ilustração: desenhos, anime, logotipos e capturas de tela.
@@ -374,6 +376,34 @@ MELHORAR RESOLUÇÃO (FiIMG)
     salva; GIFs e WebPs animados são ampliados só no primeiro quadro. Em
     fotos já nítidas, o tipo Foto pode alisar texturas muito finas: compare
     na prévia e, se preferir, use Rápido com menos remoção de ruído.
+
+REMOVER FUNDO (FiIMG)
+---------------------
+  Separa o assunto da foto (pessoa, animal, produto, objeto) do fundo, com
+  inteligência artificial no próprio computador (nada vai para a internet).
+  * Abra com o botão de tesoura na barra superior ou a tecla B. Na 1ª vez, o
+    FiIMG baixa o motor de IA e o modelo de recorte (engines\ai\matte).
+  * A seleção é automática: em alguns segundos a IA encontra o assunto,
+    inclusive cabelo e contornos finos, e tira do contorno a cor do fundo
+    antigo (sem "halo" colorido em volta).
+  * Pincéis, para corrigir o que a IA errou:
+      - Manter: pinta de volta partes do assunto que sumiram.
+      - Apagar (borracha): remove sobras do fundo.
+      - Refinar: passe sobre bordas difíceis (cabelo, pelo, folhagem) e o
+        FiIMG recalcula só aquela borda, separando fios e transparências.
+    Tamanho e Dureza ajustam o pincel; [ e ] mudam o tamanho. Roda do mouse
+    aproxima, botão do meio ou espaço + arrastar move a imagem.
+  * Ctrl+Z desfaz, Ctrl+Y refaz; "Voltar ao recorte da IA" descarta as
+    correções.
+  * Ver: Resultado, Destaque (o fundo removido em vermelho) ou Máscara (preto
+    e branco). "Mostrar o fundo removido (fraco)" ajuda a ver o que sobrou.
+  * Fundo: Nenhum (transparente), Branco, Preto ou uma cor à escolha.
+  * "Salvar como…" grava em PNG (com transparência) ou, com fundo de cor, em
+    JPEG, com um nome novo, por exemplo "foto (sem fundo).png": o original
+    nunca é substituído. "Recortar nas bordas do assunto" tira as sobras
+    vazias em volta.
+  * Placa de vídeo: com Vulkan, o recorte leva 1 a 2 segundos; só com o
+    processador, cerca de 8 a 20 segundos por foto.
 
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------
@@ -816,9 +846,11 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   ou posterior), em engines\ffmpeg: motor do Dividir e do Comprimir do
   FiMotion (inclui o codificador AAC e a libswresample do FFmpeg).
   ncnn (BSD-3-Clause, Tencent) e glslang (BSD-3/Apache-2.0 e outras,
-  Khronos), em engines\upscale: motor da ampliação com IA.
+  Khronos), em engines\ai: motor de IA do FiIMG.
   Modelos Real-ESRGAN (BSD-3-Clause, Xintao Wang): RealESRGAN_x4plus,
   RealESRGAN_x4plus_anime_6B e realesr-general-x4v3, convertidos para o
-  ncnn pelo FiLume (tools/upscale).
+  ncnn pelo FiLume (tools/upscale), em engines\ai\upscale.
+  Modelo BiRefNet lite (MIT, ZhengPeng7), convertido para o ncnn pelo
+  FiLume, em engines\ai\matte: remoção de fundo.
   Onde obter o código-fonte dos componentes GPL/LGPL:
   CODIGO-FONTE-GPL-LGPL.txt

@@ -1,7 +1,7 @@
-// Motor de ampliação com IA (engine-upscale): uma DLL pequena em volta do
-// ncnn (Tencent, BSD-3), aberta pelo núcleo só quando o usuário amplia uma
-// imagem. Roda UM bloco por chamada; o núcleo (core/src/upscale.cpp) cuida
-// de dividir a imagem, emendar, transparência, escala final e cancelamento.
+// Motor de IA do FiLume (engine-ai): uma DLL pequena em volta do ncnn
+// (Tencent, BSD-3), aberta pelo núcleo só quando uma ferramenta de IA é usada
+// (ampliação, remoção de fundo). Roda UMA inferência por chamada; o núcleo
+// (core/src/upscale.cpp, core/src/matte.cpp) prepara a entrada e trata a saída.
 //
 // Placa de vídeo: Vulkan carregado em tempo de execução pelo ncnn
 // (NCNN_SIMPLEVK). Sem driver Vulkan, tudo roda na CPU.
@@ -36,7 +36,7 @@ int g_gpu_count = 0;
 
 int gpus() {
   std::lock_guard<std::mutex> lk(g_gpu_mx);
-  if (!g_gpu_init && (g_gpu_off || std::getenv("FILUME_UPSCALE_NO_GPU"))) return 0;
+  if (!g_gpu_init && (g_gpu_off || std::getenv("FILUME_AI_NO_GPU") || std::getenv("FILUME_UPSCALE_NO_GPU"))) return 0;
   if (!g_gpu_init) {
     g_gpu_init = true;
     // create_gpu_instance devolve != 0 quando não há Vulkan (sem driver, sem
@@ -76,6 +76,54 @@ bool read_file(const char* path, std::vector<float>& out, size_t& bytes) {
   return ok;
 }
 
+// Pesos empacotados por tools/matte/packbin.py ("FLUWDDP1": blocos repetidos
+// guardados uma vez). Reconstrói o .bin do ncnn em `out`. false: formato inválido.
+bool unpack_weights(const std::vector<float>& file, size_t bytes, std::vector<float>& out) {
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(file.data());
+  auto u64 = [&](size_t at) {
+    uint64_t v;
+    std::memcpy(&v, p + at, 8);
+    return v;
+  };
+  if (bytes < 16) return false;
+  uint64_t total = u64(8);
+  if (total == 0 || total > (uint64_t)4 << 30) return false;
+  out.assign((size_t)((total + 3) / 4), 0.f);
+  unsigned char* o = reinterpret_cast<unsigned char*>(out.data());
+  size_t at = 16, w = 0;
+  while (at < bytes) {
+    if (at + 9 > bytes) return false;
+    unsigned char kind = p[at];
+    uint64_t n = u64(at + 1);
+    at += 9;
+    if (n > total - w) return false;
+    if (kind == 0) {
+      if (n > bytes - at) return false;
+      std::memcpy(o + w, p + at, (size_t)n);
+      at += (size_t)n;
+    } else if (kind == 1) {
+      if (at + 8 > bytes) return false;
+      uint64_t from = u64(at);
+      at += 8;
+      if (from + n > w) return false;
+      std::memcpy(o + w, o + from, (size_t)n);
+    } else {
+      return false;
+    }
+    w += (size_t)n;
+  }
+  return w == total;
+}
+
+bool is_packed(const char* path) {
+  FILE* f = open_utf8(path);
+  if (!f) return false;
+  char magic[8] = {0};
+  bool ok = std::fread(magic, 1, 8, f) == 8 && std::memcmp(magic, "FLUWDDP1", 8) == 0;
+  std::fclose(f);
+  return ok;
+}
+
 struct Model {
   ncnn::Net net;
   std::vector<float> weights;  // o ncnn referencia esta memória: fica viva
@@ -85,7 +133,8 @@ struct Model {
 
 }  // namespace
 
-FLU_API int flu_version() { return 1; }
+// 1: flu_run · 2: + flu_run_ex
+FLU_API int flu_version() { return 2; }
 
 FLU_API int flu_gpu_count() { return gpus(); }
 
@@ -134,6 +183,13 @@ FLU_API void* flu_open(const char* param, const char* bin, const char* bin2, flo
   if (!read_file(param, text, bytes)) return nullptr;
   m->param.assign(reinterpret_cast<const char*>(text.data()), bytes);
   if (m->net.load_param_mem(m->param.c_str()) != 0) return nullptr;
+  if (is_packed(bin)) {
+    std::vector<float> file;
+    if (!read_file(bin, file, bytes) || !unpack_weights(file, bytes, m->weights)) return nullptr;
+    file = std::vector<float>();
+    int used = m->net.load_model(reinterpret_cast<const unsigned char*>(m->weights.data()));
+    return used > 0 ? m.release() : nullptr;
+  }
   if (!(bin2 && *bin2 && mix > 0.f)) {
     FILE* f = open_utf8(bin);
     if (!f) return nullptr;
@@ -167,6 +223,25 @@ FLU_API int flu_run(void* h, const float* in, int w, int hgt, float* out, int sc
   if (y.w != w * scale || y.h != hgt * scale || y.c != 3) return -1;
   size_t plane = (size_t)y.w * y.h;
   for (int c = 0; c < 3; ++c) std::memcpy(out + c * plane, y.channel(c), sizeof(float) * plane);
+  return 0;
+}
+
+// Genérica: entrada planar float de cin canais (w×h), saída planar de cout
+// canais (ow×oh), como o modelo devolve. 0 ok · -1 erro · -2 falta de memória.
+FLU_API int flu_run_ex(void* h, const float* in, int w, int hgt, int cin, float* out, int ow, int oh, int cout) {
+  auto* m = static_cast<Model*>(h);
+  if (!m || w <= 0 || hgt <= 0 || cin <= 0 || !in || !out) return -1;
+  ncnn::Mat x(w, hgt, cin);
+  if (x.empty()) return -2;
+  for (int c = 0; c < cin; ++c) std::memcpy(x.channel(c), in + (size_t)c * w * hgt, sizeof(float) * w * hgt);
+  ncnn::Extractor ex = m->net.create_extractor();
+  if (ex.input("in0", x) != 0) return -1;
+  ncnn::Mat y;
+  if (ex.extract("out0", y) != 0 || y.empty()) return -2;
+  int yc = y.dims == 3 ? y.c : 1;
+  if (y.w != ow || y.h != oh || yc != cout) return -1;
+  size_t plane = (size_t)ow * oh;
+  for (int c = 0; c < cout; ++c) std::memcpy(out + c * plane, y.dims == 3 ? (const float*)y.channel(c) : (const float*)y, sizeof(float) * plane);
   return 0;
 }
 

@@ -5,14 +5,17 @@
 //! reconstrói contornos e texturas e remove ruído e artefatos de compressão.
 //! Tudo roda no computador: nada é enviado.
 //!
-//! O motor (`engine-upscale`) traz a biblioteca e os modelos em
-//! `engines/upscale/`. A escala final pode ser qualquer uma entre 1× (só
+//! A biblioteca é o Motor de IA (`engine-ai`, `engines/ai/`), compartilhado
+//! com a remoção de fundo; os modelos vêm no `engine-upscale`
+//! (`engines/ai/upscale/`). A escala final pode ser qualquer uma entre 1× (só
 //! melhorar) e 4×.
 
 use crate::{ffi, last_error, path_c, take_cstr, Result};
 
-/// Módulo que traz o motor e os modelos.
+/// Módulo que traz os modelos (depende do `engine-ai`, instalado junto).
 pub const ENGINE_MODULE: &str = "engine-upscale";
+/// Módulo do Motor de IA (biblioteca ncnn compartilhada).
+pub const AI_MODULE: &str = "engine-ai";
 use std::ffi::{c_void, CStr};
 use std::path::{Path, PathBuf};
 
@@ -116,25 +119,25 @@ pub struct Info {
     pub tiles: u32,
 }
 
-/// Pastas onde o motor pode estar.
-fn engine_dirs() -> Vec<PathBuf> {
+/// Pastas onde o Motor de IA pode estar (mesma ordem do núcleo C++).
+pub(crate) fn engine_dirs() -> Vec<PathBuf> {
     let mut d = Vec::new();
-    if let Some(e) = std::env::var_os("FILUME_UPSCALE") {
+    if let Some(e) = std::env::var_os("FILUME_AI") {
         d.push(PathBuf::from(e));
     }
     if let Some(exe) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
-        d.push(exe.join("engines").join("upscale"));
+        d.push(exe.join("engines").join("ai"));
         d.push(exe);
     }
     d
 }
 
-/// Pasta dos modelos (`models/` ao lado do motor), se instalada.
+/// Pasta dos modelos (`upscale/` ao lado do motor), se instalada.
 pub fn models_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("FILUME_UPSCALE_MODELS") {
         return Some(PathBuf::from(d));
     }
-    engine_dirs().into_iter().map(|d| d.join("models")).find(|d| d.join("foto.param").is_file())
+    engine_dirs().into_iter().map(|d| d.join("upscale")).find(|d| d.join("foto.param").is_file())
 }
 
 /// Arquivos (.param, .bin) de um modelo.

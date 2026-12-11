@@ -405,3 +405,7 @@ pub const RADIO_BUTTON_CHECKED: &str = "\u{efb1}";
 pub const CPU: &str = "\u{ef8e}";
 /// ti-arrows-horizontal
 pub const ARROWS_HORIZONTAL: &str = "\u{eb59}";
+/// ti-eraser
+pub const ERASER: &str = "\u{eb8b}";
+/// ti-focus-centered
+pub const FOCUS_CENTERED: &str = "\u{f02a}";
