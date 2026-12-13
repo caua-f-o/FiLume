@@ -63,7 +63,7 @@ impl PdfApp {
             return;
         }
         let by_ip = p.driver == "escl" && !p.host.trim().is_empty() && p.device.trim().is_empty();
-        if !by_ip && self.naps2.is_none() {
+        if !by_ip && self.naps2.is_none() && !core::scan::supported(&p.driver) {
             self.toasts.error("Motor de digitalização (NAPS2) não encontrado. Mantenha a pasta engines\\naps2 ao lado do FiPDF.");
             return;
         }
@@ -84,22 +84,76 @@ impl PdfApp {
             count: 1,
             deskew: p.deskew,
         };
-        self.start(ctx, &title, move || {
-            let tmp = jobs::temp_pdf("scan");
-            core::naps2::scan(&opts, &tmp)?;
-            match jobs::import(vec![tmp], None)? {
-                Output::Imported { pages, errors, .. } => {
-                    if pages.is_empty() {
-                        Err(errors.join("\n"))
-                    } else {
-                        Ok(Output::Scanned { pages })
+        if core::scan::supported(&p.driver) {
+            let live = crate::ScanLive::default();
+            let (pages, cancel, received) = (live.pages.clone(), live.cancel.clone(), live.received.clone());
+            let has_naps2 = self.naps2.is_some();
+            let req = core::scan::Request {
+                driver: opts.driver.clone(),
+                device: opts.device.clone(),
+                source: opts.source.clone(),
+                bitdepth: opts.bitdepth.clone(),
+                pagesize: opts.pagesize.clone(),
+                dpi: opts.dpi,
+                deskew: opts.deskew,
+                jpeg_quality: 0,
+                out_dir: core::temp_dir().join(format!("scan-{}-{}", std::process::id(), crate::doc::next_id())),
+            };
+            let repaint = ctx.clone();
+            self.scan_live = Some(live);
+            self.start(ctx, &title, move || {
+                let r = core::scan::run(&req, &cancel, |e| {
+                    if let core::scan::Event::Page(sp) = e {
+                        match core::PdfDoc::open(&sp.pdf, None) {
+                            Ok(doc) => {
+                                let n = received.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                                let page = crate::doc::Page::new(
+                                    crate::doc::Source::Pdf { doc: std::sync::Arc::new(doc), index: 0 },
+                                    format!("Digitalização · pág. {n}"),
+                                );
+                                if let Ok(mut v) = pages.lock() {
+                                    v.push(page);
+                                }
+                                repaint.request_repaint();
+                            }
+                            Err(e) => eprintln!("página digitalizada ilegível: {}", e.message),
+                        }
                     }
+                });
+                let got = received.load(std::sync::atomic::Ordering::SeqCst);
+                match r {
+                    Ok(_) => Ok(Output::Scanned { pages: Vec::new() }),
+                    Err(e) if got > 0 => Err(format!("{} ({} página(s) mantida(s))", e.message, got)),
+                    Err(e) if e.should_fallback() && has_naps2 => {
+                        eprintln!("digitalização direta indisponível ({}); usando o NAPS2", e.message);
+                        naps2_scan(&opts)
+                    }
+                    Err(e) => Err(e.message),
                 }
-                _ => Err("Resultado inesperado".into()),
-            }
-        });
+            });
+            return;
+        }
+        self.start(ctx, &title, move || naps2_scan(&opts));
     }
+}
 
+/// Digitalização pelo NAPS2.Console (caminho antigo e reserva).
+fn naps2_scan(opts: &ScanOptions) -> Result<Output, String> {
+    let tmp = jobs::temp_pdf("scan");
+    core::naps2::scan(opts, &tmp)?;
+    match jobs::import(vec![tmp], None)? {
+        Output::Imported { pages, errors, .. } => {
+            if pages.is_empty() {
+                Err(errors.join("\n"))
+            } else {
+                Ok(Output::Scanned { pages })
+            }
+        }
+        _ => Err("Resultado inesperado".into()),
+    }
+}
+
+impl PdfApp {
     pub(crate) fn new_scan_profile(&mut self, back: bool) {
         let name = self.profiles.unique_name(if self.profiles.scan.is_empty() { "Meu scanner" } else { "Scanner" }, true);
         let p = ScanProfile { name, ..Default::default() };

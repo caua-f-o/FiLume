@@ -79,6 +79,43 @@ pub struct FlScanOptions {
     pub deskew: i32,
 }
 
+#[repr(C)]
+pub struct FlScanRequest {
+    pub driver: [c_char; 16],
+    pub device: [c_char; 512],
+    pub source: [c_char; 16],
+    pub bitdepth: [c_char; 16],
+    pub pagesize: [c_char; 16],
+    pub dpi: i32,
+    pub deskew: i32,
+    pub jpeg_quality: i32,
+    pub out_dir: [c_char; 1024],
+}
+
+#[repr(C)]
+pub struct FlScanPage {
+    pub index: i32,
+    pub pdf_path: *const c_char,
+    pub width: i32,
+    pub height: i32,
+    pub dpi: f64,
+    pub passthrough: i32,
+    pub skew: f64,
+}
+
+#[repr(C)]
+pub struct FlScanCallbacks {
+    pub user: *mut std::ffi::c_void,
+    pub page_start: Option<unsafe extern "C" fn(*mut std::ffi::c_void, i32)>,
+    pub progress: Option<unsafe extern "C" fn(*mut std::ffi::c_void, i32, f32)>,
+    pub page: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const FlScanPage)>,
+}
+
+extern "C" {
+    pub fn fl_scan_run(req: *const FlScanRequest, cb: *const FlScanCallbacks, cancel: *const i32) -> c_int;
+    pub fn fl_scan_devices(driver: *const c_char) -> *mut c_char;
+}
+
 extern "C" {
     pub fn fl_compress_defaults(level: i32, out: *mut FlCompressOptions);
     pub fn fl_pdf_compress(

@@ -274,6 +274,63 @@ int fl_naps2_install(const char* component, char** output);
 int fl_naps2_email(const char* in_pdf, const char* attachment_name, char** output);
 int fl_naps2_open_gui(void);
 
+/* ------------------------------------- digitalização direta (sem NAPS2) */
+/* Motor nativo: WIA (Windows) e um scanner de teste ("fake"). Cada página sai
+   do scanner, é processada em paralelo (endireitar, comprimir) e gravada como
+   um PDF de uma página em `out_dir`; os JPEG do scanner vão sem recompressão. */
+typedef struct FlScanRequest {
+  char driver[16];     /* wia | fake */
+  char device[512];    /* id ou nome (vazio = o primeiro) */
+  char source[16];     /* auto | glass | feeder | duplex */
+  char bitdepth[16];   /* color | gray | bw */
+  char pagesize[16];   /* a3 | a4 | a5 | b5 | letter | legal | max */
+  int32_t dpi;
+  int32_t deskew;
+  int32_t jpeg_quality; /* 0 = padrão (85) */
+  char out_dir[1024];
+} FlScanRequest;
+
+typedef struct FlScanPage {
+  int32_t index;       /* 0, 1, 2… na ordem do scanner */
+  const char* pdf_path;
+  int32_t width, height;
+  double dpi;
+  int32_t passthrough; /* 1 = JPEG do scanner copiado sem recompressão */
+  double skew;         /* ângulo corrigido (graus) */
+} FlScanPage;
+
+/* page_start(user, index) ao começar cada página; progress(user, index, 0..1);
+   page(user, página pronta), sempre na ordem e numa thread de fundo. */
+typedef void (*FlScanPageStartFn)(void* user, int32_t index);
+typedef void (*FlScanProgressFn)(void* user, int32_t index, float fraction);
+typedef void (*FlScanPageFn)(void* user, const FlScanPage* page);
+typedef struct FlScanCallbacks {
+  void* user;
+  FlScanPageStartFn page_start;
+  FlScanProgressFn progress;
+  FlScanPageFn page;
+} FlScanCallbacks;
+
+/* Erros de fl_scan_run (fl_last_error tem a mensagem em português). */
+#define FL_SCAN_UNAVAILABLE   -100 /* motor/driver indisponível: use o NAPS2 */
+#define FL_SCAN_NOT_FOUND     -101
+#define FL_SCAN_FEEDER_EMPTY  -102
+#define FL_SCAN_PAPER_JAM     -103
+#define FL_SCAN_BUSY          -104
+#define FL_SCAN_OFFLINE       -105
+#define FL_SCAN_COVER_OPEN    -106
+#define FL_SCAN_WARMING_UP    -107
+#define FL_SCAN_COMMUNICATION -108
+#define FL_SCAN_NO_FEEDER     -109
+#define FL_SCAN_NO_DUPLEX     -110
+#define FL_SCAN_FAILED        -111
+
+/* Bloqueia até o fim. `cancel` (opcional): ponha 1 para parar. Retorna o nº de
+   páginas (>= 0) ou um FL_SCAN_*. Páginas entregues antes de um erro valem. */
+int fl_scan_run(const FlScanRequest* req, const FlScanCallbacks* cb, const volatile int32_t* cancel);
+/* Dispositivos: linhas "id\tnome" (fl_free). NULL em erro. */
+char* fl_scan_devices(const char* driver);
+
 /* --------------------------------- scanners de rede (eSCL/AirScan) pelo IP */
 /* `info` = "modelo\nhost:porta/caminho\nrecursos" (fl_free). Bloqueia. */
 int fl_escl_probe(const char* host, char** info);

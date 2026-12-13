@@ -209,6 +209,14 @@ struct ScanState {
     searched: std::collections::HashSet<String>,
 }
 
+/// Digitalização direta em andamento: as páginas chegam aos poucos.
+#[derive(Default)]
+pub(crate) struct ScanLive {
+    pub pages: Arc<std::sync::Mutex<Vec<doc::Page>>>,
+    pub cancel: Arc<std::sync::atomic::AtomicI32>,
+    pub received: Arc<std::sync::atomic::AtomicUsize>,
+}
+
 /// Busca de scanners/conexão em segundo plano (não bloqueia a janela).
 struct Search {
     job: Job,
@@ -233,6 +241,7 @@ struct PdfApp {
     view: ViewMode,
     sidebar_open: bool,
     job: Option<Job>,
+    scan_live: Option<ScanLive>,
     search: Option<Search>,
     close_after_save: bool,
     dialog: Dialog,
@@ -305,6 +314,7 @@ impl PdfApp {
             view: if setting_or("pdf.view", "grid") == "list" { ViewMode::List } else { ViewMode::Grid },
             sidebar_open: core::settings::get_bool("pdf.sidebar_open", true),
             job: None,
+            scan_live: None,
             search: None,
             close_after_save: false,
             dialog: Dialog::None,
@@ -616,10 +626,42 @@ impl PdfApp {
         }
     }
 
+    /// Leva para a bandeja as páginas digitalizadas que já ficaram prontas.
+    fn drain_scan(&mut self) -> usize {
+        let Some(live) = &self.scan_live else { return 0 };
+        let new: Vec<doc::Page> = live.pages.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+        if !new.is_empty() {
+            if self.doc_name.is_none() {
+                self.doc_name = Some("Digitalização".into());
+            }
+            self.ws.append(new);
+        }
+        live.received.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn handle_job(&mut self, ctx: &egui::Context) {
+        self.drain_scan();
         let Some(job) = &self.job else { return };
         let Some(result) = job.poll() else { return };
         self.job = None;
+        let live_total = self.scan_live.take().map(|l| {
+            let n = l.received.load(std::sync::atomic::Ordering::SeqCst);
+            let cancelled = l.cancel.load(std::sync::atomic::Ordering::SeqCst) != 0;
+            (n, cancelled)
+        });
+        let result = match (result, live_total) {
+            (Ok(Output::Scanned { pages }), Some((n, cancelled))) if pages.is_empty() => {
+                if cancelled {
+                    self.toasts.info(format!("Digitalização cancelada: {n} página(s) mantida(s)"));
+                } else if n == 0 {
+                    self.toasts.warning("Nenhuma página foi digitalizada");
+                } else {
+                    self.toasts.success(format!("{n} página(s) digitalizada(s)"));
+                }
+                return;
+            }
+            (r, _) => r,
+        };
         match result {
             Err(e) => {
                 self.close_after_save = false;
@@ -2287,6 +2329,7 @@ impl PdfApp {
         let p = theme::palette(ctx);
         let title = job.title.clone();
         let secs = job.started.elapsed().as_secs();
+        let live = self.scan_live.as_ref().map(|l| (l.received.load(std::sync::atomic::Ordering::SeqCst), l.cancel.clone()));
         egui::Modal::new(egui::Id::new("busy")).frame(widgets::dialog_frame(&p)).backdrop_color(Color32::from_black_alpha(100)).show(ctx, |ui| {
             ui.set_width(widgets::modal_width(ctx, 380.0));
             ui.horizontal(|ui| {
@@ -2296,8 +2339,23 @@ impl PdfApp {
                     ui.add_space(4.0);
                     ui.label(RichText::new(&title).font(font(17.0)));
                     ui.label(widgets::muted(ui, &if secs >= 2 { format!("{secs} s") } else { "Aguarde…".into() }));
+                    if let Some((n, _)) = &live {
+                        if *n > 0 {
+                            ui.label(widgets::muted(ui, &format!("{n} página(s) já na bandeja")));
+                        }
+                    }
                 });
             });
+            if let Some((_, cancel)) = &live {
+                let stopping = cancel.load(std::sync::atomic::Ordering::SeqCst) != 0;
+                widgets::dialog_actions(ui, |ui| {
+                    let label = if stopping { "Parando…" } else { "Cancelar" };
+                    if widgets::button(ui, BtnKind::Text, None, label).clicked() {
+                        cancel.store(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                });
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
         });
     }
 

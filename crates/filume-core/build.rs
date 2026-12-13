@@ -13,7 +13,7 @@ fn main() {
         "faltam as bibliotecas do motor de compressão: rode tools/build_deps.sh <pasta>"
     );
 
-    let sources = ["common", "filetype", "registry", "storage", "image", "pdf", "naps2", "deskew", "escl", "winchrome", "winassoc", "print", "compress", "merge", "split", "protect", "redact", "compare", "edit", "edit_fonts", "extract", "clipboard", "video", "speech", "download", "ffapi", "vsplit", "vcompress", "vedit", "ai", "upscale", "matte"];
+    let sources = ["common", "filetype", "registry", "storage", "image", "pdf", "naps2", "deskew", "escl", "winchrome", "winassoc", "print", "compress", "merge", "split", "protect", "redact", "compare", "edit", "edit_fonts", "extract", "clipboard", "video", "speech", "download", "ffapi", "vsplit", "vcompress", "vedit", "ai", "upscale", "matte", "scan", "scan_wia"];
     let mut build = cc::Build::new();
     build
         .cpp(true)
@@ -70,13 +70,13 @@ fn main() {
         }
         println!("cargo:rustc-link-lib=static=stdc++");
         println!("cargo:rustc-link-lib=static=winpthread");
-        for l in ["windowscodecs", "ole32", "shell32", "user32", "uuid", "dwmapi", "ws2_32", "advapi32", "winspool", "gdi32", "winhttp"] {
+        for l in ["windowscodecs", "ole32", "oleaut32", "shell32", "user32", "uuid", "dwmapi", "ws2_32", "advapi32", "winspool", "gdi32", "winhttp"] {
             println!("cargo:rustc-link-lib=dylib={l}");
         }
     } else if windows {
         build.compile("filume_core");
         link_deps();
-        for l in ["windowscodecs", "ole32", "shell32", "user32", "dwmapi", "ws2_32", "advapi32", "winspool", "gdi32", "winhttp"] {
+        for l in ["windowscodecs", "ole32", "oleaut32", "shell32", "user32", "dwmapi", "ws2_32", "advapi32", "winspool", "gdi32", "winhttp"] {
             println!("cargo:rustc-link-lib=dylib={l}");
         }
     } else {

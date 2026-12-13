@@ -1380,6 +1380,19 @@ bool jpeg(const uint8_t* px, int w, int h, int ch, int quality, std::string& out
   return jpeg_encode(p, quality, out);
 }
 std::string ccitt(const std::vector<uint8_t>& black, int w, int h) { return ccitt_g4(black, w, h); }
+bool jpeg_decode(const uint8_t* data, size_t n, std::vector<uint8_t>& px, int& w, int& h, int& ch) {
+  Pixels p;
+  bool adobe = false;
+  int q = 0;
+  if (!::jpeg_decode(data, n, p, adobe, q)) return false;
+  if (p.ch == 4 && adobe)
+    for (auto& v : p.px) v = (uint8_t)(255 - v);
+  w = p.w;
+  h = p.h;
+  ch = p.ch;
+  px = std::move(p.px);
+  return true;
+}
 }  // namespace fl::codec
 
 extern "C" {
