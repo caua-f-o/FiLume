@@ -1,6 +1,7 @@
 //! Mixer de áudio do editor: soma o áudio dos itens ativos (volume, entrada
 //! e saída graduais, velocidade) em PCM estéreo a 48 kHz.
 
+use super::props::Prop;
 use super::media::{AudioReader, RATE};
 use super::project::{ItemKind, Project};
 use std::collections::HashMap;
@@ -49,7 +50,8 @@ pub fn mix(p: &Project, start: i64, out: &mut [f32], src: &mut AudioSources) {
         }
         for it in &tr.items {
             let ItemKind::Media { asset, src_in, audio: true, .. } = &it.kind else { continue };
-            if it.muted || it.volume <= 0.0 {
+            let vol_anim = it.is_animated(Prop::Volume);
+            if it.muted || (it.volume <= 0.0 && !vol_anim) {
                 continue;
             }
             let (s0, s1) = (sample_of(it.start), sample_of(it.end()));
@@ -87,7 +89,8 @@ pub fn mix(p: &Project, start: i64, out: &mut [f32], src: &mut AudioSources) {
             for j in a..b {
                 let o = ((j - start) * 2) as usize;
                 let t_us = us_of(j);
-                let g = it.volume * it.fade(t_us);
+                let vol = if vol_anim { it.value_at(Prop::Volume, t_us - it.start) } else { it.volume };
+                let g = vol * it.fade(t_us);
                 let (l, r) = if exact {
                     let k = ((pos(j) as i64 - first).max(0) as usize).min(count - 1);
                     (buf[k * 2], buf[k * 2 + 1])

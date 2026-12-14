@@ -6,6 +6,7 @@ use super::{fmt_time, Editor};
 use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use filume_core::vedit::compose::{geometry, visible_at, Geo};
 use filume_core::vedit::project::ASPECTS;
+use filume_core::vedit::props::Prop;
 use filume_core::vedit::{Item, ItemKind, Transform};
 use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{icons, theme, theme::font, theme::font_semibold};
@@ -138,6 +139,23 @@ impl State {
     }
 }
 
+/// Grava uma propriedade mexida no palco: com keyframes, vira chave no
+/// cursor `t`; sem, muda o valor fixo (sem o limite do registro, como antes).
+fn put(it: &mut Item, prop: Prop, t: i64, v: f32) {
+    if it.is_animated(prop) {
+        let rel = (t - it.start).clamp(0, it.duration());
+        it.set_value(prop, rel, v);
+        return;
+    }
+    match prop {
+        Prop::X => it.tf.x = v,
+        Prop::Y => it.tf.y = v,
+        Prop::Scale => it.tf.scale = v,
+        Prop::Rotation => it.tf.rotation = v,
+        _ => prop.set(it, v),
+    }
+}
+
 impl Editor {
     /// Geometria (px da saída) do item, se ele for visível em `t`.
     fn item_geo(&mut self, it: &Item) -> Option<Geo> {
@@ -222,7 +240,8 @@ impl Editor {
         let s = canvas.width() / cw;
         let to_screen = |x: f32, y: f32| Pos2::new(canvas.left() + x * s, canvas.top() + y * s);
         let t = self.playhead;
-        let sel_item = self.single().cloned().filter(|i| i.is_visual() && i.start <= t && t < i.end());
+        // com keyframes, o item como aparece neste instante
+        let sel_item = self.single().filter(|i| i.is_visual() && i.start <= t && t < i.end()).map(|i| i.at(t).into_owned());
         let sel_geo = sel_item.as_ref().and_then(|i| self.item_geo(i));
         let resp = ui.interact(canvas.expand(40.0).intersect(outer), ui.id().with("stage"), Sense::click_and_drag());
         let handles = sel_geo.map(|g| {
@@ -239,7 +258,7 @@ impl Editor {
         let pick = |ed: &mut Editor, pos: Pos2| -> Option<u64> {
             let x = (pos.x - canvas.left()) / s;
             let y = (pos.y - canvas.top()) / s;
-            let items: Vec<Item> = visible_at(&ed.project, t).into_iter().cloned().collect();
+            let items: Vec<Item> = visible_at(&ed.project, t).into_iter().map(|i| i.at(t).into_owned()).collect();
             for it in items.iter().rev() {
                 if ed.project.is_locked(it.id) {
                     continue;
@@ -313,7 +332,7 @@ impl Editor {
                 if let Some(id) = pick(self, origin) {
                     self.select(id, false);
                     if let Some(it) = self.project.item(id) {
-                        self.stage.drag = Some(SDrag::Move { id, start: it.tf, origin });
+                        self.stage.drag = Some(SDrag::Move { id, start: it.at(t).tf, origin });
                     }
                 }
             }
@@ -355,8 +374,8 @@ impl Editor {
                         self.stage.guides.1 = true;
                     }
                     if let Some(it) = self.project.item_mut(id) {
-                        it.tf.x = x;
-                        it.tf.y = y;
+                        put(it, Prop::X, t, x);
+                        put(it, Prop::Y, t, y);
                     }
                     ctx.set_cursor_icon(CursorIcon::Move);
                 }
@@ -366,7 +385,7 @@ impl Editor {
                         sc = 1.0;
                     }
                     if let Some(it) = self.project.item_mut(id) {
-                        it.tf.scale = sc;
+                        put(it, Prop::Scale, t, sc);
                     }
                     ctx.set_cursor_icon(CursorIcon::ResizeNwSe);
                 }
@@ -383,7 +402,7 @@ impl Editor {
                         r += 360.0;
                     }
                     if let Some(it) = self.project.item_mut(id) {
-                        it.tf.rotation = r;
+                        put(it, Prop::Rotation, t, r);
                     }
                     ctx.set_cursor_icon(CursorIcon::Alias);
                 }
@@ -402,7 +421,7 @@ impl Editor {
         if self.stage.guides.1 {
             canvas_painter.line_segment([Pos2::new(canvas.left(), canvas.center().y), Pos2::new(canvas.right(), canvas.center().y)], Stroke::new(1.0_f32, p.warning));
         }
-        let cur = self.single().cloned().filter(|i| i.is_visual() && i.start <= t && t < i.end());
+        let cur = self.single().filter(|i| i.is_visual() && i.start <= t && t < i.end()).map(|i| i.at(t).into_owned());
         if let Some(g) = cur.as_ref().and_then(|i| self.item_geo(i)) {
             let c = g.corners().map(|(x, y)| to_screen(x, y));
             let center = to_screen(g.cx, g.cy);
@@ -422,7 +441,7 @@ impl Editor {
             // outros selecionados (vários): só o contorno
             let ids = self.sel.clone();
             for id in ids {
-                let Some(it) = self.project.item(id).cloned() else { continue };
+                let Some(it) = self.project.item(id).map(|i| i.at(t).into_owned()) else { continue };
                 if !(it.is_visual() && it.start <= t && t < it.end()) {
                     continue;
                 }

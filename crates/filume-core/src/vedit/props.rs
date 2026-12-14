@@ -2,11 +2,14 @@
 //!
 //! Cada propriedade tem um caminho estável (`"transform.x"`, `"opacity"`…),
 //! faixa, valor padrão, como aparece na tela e onde fica no `Item`. O
-//! inspetor desenha a partir daqui e os keyframes (fase F3) vão usar o
-//! caminho como chave do canal, no mesmo modelo do OpenCut
+//! inspetor desenha a partir daqui e os keyframes usam o caminho como chave
+//! do canal (`Item::channels`), no mesmo modelo do OpenCut
 //! (`animations.channels[caminho]`).
 
-use super::project::Item;
+use super::keyframe::{Channel, Ease, SAME};
+use super::project::{EffectKind, Item};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 /// Como o valor aparece para o usuário.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -52,6 +55,10 @@ pub enum Prop {
     CropTop,
     CropRight,
     CropBottom,
+    /// Intensidade do filtro.
+    Filter,
+    /// Intensidade de um efeito.
+    Effect(EffectKind),
 }
 
 impl Prop {
@@ -94,11 +101,46 @@ impl Prop {
             Prop::CropTop => i("transform.crop.top", "Em cima", 0.0, 0.45, 0.0, Percent, false),
             Prop::CropRight => i("transform.crop.right", "Direita", 0.0, 0.45, 0.0, Percent, false),
             Prop::CropBottom => i("transform.crop.bottom", "Embaixo", 0.0, 0.45, 0.0, Percent, false),
+            Prop::Filter => i("filter.amount", "Filtro", 0.0, 1.0, 0.0, Percent, true),
+            Prop::Effect(k) => {
+                let path = match k {
+                    EffectKind::Blur => "effects.blur",
+                    EffectKind::Vignette => "effects.vignette",
+                    EffectKind::BlackWhite => "effects.blackwhite",
+                    EffectKind::Sepia => "effects.sepia",
+                    EffectKind::Vhs => "effects.vhs",
+                    EffectKind::Glitch => "effects.glitch",
+                    EffectKind::Glow => "effects.glow",
+                    EffectKind::ZoomIn => "effects.zoomin",
+                    EffectKind::ZoomOut => "effects.zoomout",
+                    EffectKind::Roll => "effects.roll",
+                };
+                i(path, k.name(), 0.0, 1.0, 0.0, Percent, true)
+            }
         }
     }
 
     pub fn from_path(path: &str) -> Option<Prop> {
-        Prop::ALL.into_iter().find(|p| p.info().path == path)
+        Prop::ALL
+            .into_iter()
+            .chain([Prop::Filter])
+            .chain(EffectKind::ALL.into_iter().map(Prop::Effect))
+            .find(|p| p.info().path == path)
+    }
+
+    /// Propriedades animáveis deste item, na ordem do inspetor.
+    pub fn animatable_for(it: &Item) -> Vec<Prop> {
+        let mut v: Vec<Prop> = Prop::ALL.into_iter().filter(|p| p.info().animatable && p.applies(it)).collect();
+        if it.filter.is_some() {
+            v.push(Prop::Filter);
+        }
+        for e in &it.effects {
+            let p = Prop::Effect(e.kind);
+            if !v.contains(&p) {
+                v.push(p);
+            }
+        }
+        v
     }
 
     /// A propriedade faz sentido para este item?
@@ -106,6 +148,8 @@ impl Prop {
         match self {
             Prop::Volume => it.has_audio_part(),
             Prop::CropLeft | Prop::CropTop | Prop::CropRight | Prop::CropBottom => it.is_visual() && !it.is_generated(),
+            Prop::Filter => it.is_visual() && it.filter.is_some(),
+            Prop::Effect(k) => it.effects.iter().any(|e| e.kind == k),
             _ => it.is_visual(),
         }
     }
@@ -128,6 +172,8 @@ impl Prop {
             Prop::CropTop => it.tf.crop[1],
             Prop::CropRight => it.tf.crop[2],
             Prop::CropBottom => it.tf.crop[3],
+            Prop::Filter => it.filter.map(|f| f.1).unwrap_or(0.0),
+            Prop::Effect(k) => it.effects.iter().find(|e| e.kind == k).map(|e| e.amount).unwrap_or(0.0),
         }
     }
 
@@ -136,6 +182,14 @@ impl Prop {
         let inf = self.info();
         let v = if v.is_finite() { v.clamp(inf.min, inf.max) } else { inf.default };
         let slot = match self {
+            Prop::Filter => match &mut it.filter {
+                Some(f) => &mut f.1,
+                None => return,
+            },
+            Prop::Effect(k) => match it.effects.iter_mut().find(|e| e.kind == k) {
+                Some(e) => &mut e.amount,
+                None => return,
+            },
             Prop::X => &mut it.tf.x,
             Prop::Y => &mut it.tf.y,
             Prop::Scale => &mut it.tf.scale,
@@ -182,6 +236,159 @@ impl Prop {
     }
 }
 
+/// Keyframes no item. Os tempos `t` são relativos ao início do item.
+impl Item {
+    pub fn channel(&self, p: Prop) -> Option<&Channel> {
+        self.channels.get(p.info().path).filter(|c| !c.is_empty())
+    }
+
+    pub fn is_animated(&self, p: Prop) -> bool {
+        self.channel(p).is_some()
+    }
+
+    pub fn has_keys(&self) -> bool {
+        self.channels.values().any(|c| !c.is_empty())
+    }
+
+    /// Valor da propriedade em `t` (o do canal, ou o fixo).
+    pub fn value_at(&self, p: Prop, t: i64) -> f32 {
+        self.channel(p).and_then(|c| c.value_at(t)).unwrap_or_else(|| p.get(self))
+    }
+
+    /// O item como aparece no instante `t` da timeline (valores animados aplicados).
+    pub fn at(&self, t: i64) -> Cow<'_, Item> {
+        if !self.has_keys() {
+            return Cow::Borrowed(self);
+        }
+        let mut c = self.clone();
+        let rel = t - self.start;
+        for (path, ch) in &self.channels {
+            if let (Some(p), Some(v)) = (Prop::from_path(path), ch.value_at(rel)) {
+                p.set(&mut c, v);
+            }
+        }
+        Cow::Owned(c)
+    }
+
+    /// Grava um valor em `t`: com canal, põe/atualiza a chave; sem, muda o valor fixo.
+    pub fn set_value(&mut self, p: Prop, t: i64, v: f32) {
+        if self.is_animated(p) {
+            let inf = p.info();
+            let v = if v.is_finite() { v.clamp(inf.min, inf.max) } else { inf.default };
+            self.channels.get_mut(inf.path).unwrap().set(t, v);
+        } else {
+            p.set(self, v);
+        }
+    }
+
+    /// ◆: põe uma chave em `t` com o valor atual, ou tira a que está lá.
+    /// Ao tirar a última, o valor fixo fica o daquele instante. Devolve se
+    /// ficou uma chave em `t`.
+    pub fn toggle_key(&mut self, p: Prop, t: i64) -> bool {
+        let path = p.info().path;
+        let cur = self.value_at(p, t);
+        let ch = self.channels.entry(path.to_string()).or_default();
+        if ch.key_at(t).is_some() {
+            ch.remove_at(t);
+            if ch.is_empty() {
+                self.channels.remove(path);
+                p.set(self, cur);
+            }
+            false
+        } else {
+            ch.set(t, cur);
+            true
+        }
+    }
+
+    /// Tira a animação da propriedade (fica o valor em `t`).
+    pub fn clear_channel(&mut self, p: Prop, t: i64) {
+        let cur = self.value_at(p, t);
+        if self.channels.remove(p.info().path).is_some() {
+            p.set(self, cur);
+        }
+    }
+
+    /// Instantes com chave (de todos os canais), em ordem, sem repetir.
+    pub fn key_times(&self) -> Vec<i64> {
+        let mut v: Vec<i64> = self.channels.values().flat_map(|c| c.keys.iter().map(|k| k.t)).collect();
+        v.sort();
+        v.dedup_by(|a, b| (*a - *b).abs() <= SAME);
+        v
+    }
+
+    /// Chaves de todos os canais perto de `t` → curva da primeira (para o menu).
+    pub fn ease_near(&self, t: i64) -> Option<Ease> {
+        self.channels.values().find_map(|c| c.key_at(t).map(|i| c.keys[i].ease))
+    }
+
+    /// Muda a curva das chaves em `t` (todas as propriedades, ou só `only`).
+    pub fn set_ease(&mut self, t: i64, ease: Ease, only: Option<Prop>) {
+        for (path, c) in &mut self.channels {
+            if only.is_some_and(|p| p.info().path != path) {
+                continue;
+            }
+            if let Some(i) = c.key_at(t) {
+                c.keys[i].ease = ease;
+            }
+        }
+    }
+
+    /// Move as chaves em `t` (todas, ou só de `only`) por `d`.
+    pub fn move_keys(&mut self, t: i64, d: i64, only: Option<Prop>) {
+        for (path, c) in &mut self.channels {
+            if only.is_some_and(|p| p.info().path != path) {
+                continue;
+            }
+            if let Some(i) = c.key_at(t) {
+                let at = c.keys[i].t;
+                c.move_keys(&[at], d);
+            }
+        }
+    }
+
+    /// Tira as chaves em `t` (todas, ou só de `only`).
+    pub fn remove_keys(&mut self, t: i64, only: Option<Prop>) {
+        let paths: Vec<String> = self.channels.keys().filter(|k| only.is_none_or(|p| p.info().path == k.as_str())).cloned().collect();
+        for path in paths {
+            let Some(p) = Prop::from_path(&path) else { continue };
+            let cur = self.value_at(p, t);
+            let c = self.channels.get_mut(&path).unwrap();
+            c.remove_at(t);
+            if c.is_empty() {
+                self.channels.remove(&path);
+                p.set(self, cur);
+            }
+        }
+    }
+
+    pub fn shift_keys(&mut self, d: i64) {
+        if d != 0 {
+            self.channels.values_mut().for_each(|c| c.shift(d));
+        }
+    }
+
+    pub fn scale_keys(&mut self, f: f64) {
+        if (f - 1.0).abs() > 1e-9 {
+            self.channels.values_mut().for_each(|c| c.scale_time(f));
+        }
+    }
+
+    /// Canais das duas partes ao dividir em `at` (relativo ao item).
+    pub fn split_channels(&self, at: i64) -> (BTreeMap<String, Channel>, BTreeMap<String, Channel>) {
+        let (mut a, mut b) = (BTreeMap::new(), BTreeMap::new());
+        for (path, c) in &self.channels {
+            if c.is_empty() {
+                continue;
+            }
+            let (x, y) = c.split(at);
+            a.insert(path.clone(), x);
+            b.insert(path.clone(), y);
+        }
+        (a, b)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +424,41 @@ mod tests {
             p.set(&mut it, f32::NAN);
             assert_eq!(p.get(&it), inf.default);
         }
+    }
+
+    #[test]
+    fn keys_on_items() {
+        let mut it = video();
+        it.effects.push(crate::vedit::project::Effect { kind: EffectKind::Blur, amount: 0.2 });
+        assert!(Prop::animatable_for(&it).contains(&Prop::Effect(EffectKind::Blur)));
+        assert_eq!(Prop::from_path("effects.blur"), Some(Prop::Effect(EffectKind::Blur)));
+        // sem canal: grava o fixo
+        it.set_value(Prop::Opacity, 0, 0.5);
+        assert_eq!(it.opacity, 0.5);
+        // ◆ em 0 e em 1 s com valores diferentes
+        assert!(it.toggle_key(Prop::Opacity, 0));
+        it.set_value(Prop::Opacity, SEC, 1.0);
+        assert_eq!(it.opacity, 0.5, "com canal, o fixo não muda");
+        assert!((it.value_at(Prop::Opacity, SEC / 2) - 0.75).abs() < 1e-5);
+        assert!((it.at(it.start + SEC / 4).opacity - 0.625).abs() < 1e-5);
+        it.toggle_key(Prop::Effect(EffectKind::Blur), 0);
+        it.set_value(Prop::Effect(EffectKind::Blur), SEC, 1.0);
+        assert!((it.at(SEC / 2).effects[0].amount - 0.6).abs() < 1e-5);
+        assert_eq!(it.key_times(), vec![0, SEC]);
+        // mover e tirar
+        it.move_keys(SEC, SEC / 2, Some(Prop::Opacity));
+        assert_eq!(it.channel(Prop::Opacity).unwrap().keys[1].t, SEC + SEC / 2);
+        it.remove_keys(0, None);
+        assert_eq!(it.key_times(), vec![SEC, SEC + SEC / 2]);
+        // tirar a última chave deixa o valor daquele instante fixo
+        assert!(!it.toggle_key(Prop::Opacity, SEC + SEC / 2));
+        assert!(!it.is_animated(Prop::Opacity) && it.opacity == 1.0);
+        // serde: some quando vazio
+        let mut plain = video();
+        assert!(!serde_json::to_string(&plain).unwrap().contains("channels"));
+        plain.toggle_key(Prop::X, 0);
+        let back: Item = serde_json::from_str(&serde_json::to_string(&plain).unwrap()).unwrap();
+        assert!(back.is_animated(Prop::X));
     }
 
     #[test]

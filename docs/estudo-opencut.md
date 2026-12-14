@@ -162,15 +162,23 @@ Como ficou a F2:
 - Marcadores (`Marker{time, duration, note, color}`) gravados no `.fimotion` sem mudar a versão (campos opcionais). Viram capítulos no MP4/MKV: `FlVWriterOptions` ganhou `chapters` (C++ cria `AVChapter` antes do cabeçalho); a exportação também aceita só o trecho entre I e O. Teste com ffprobe.
 - Reverso: `render::reverse_clip` decodifica em blocos de até ~256 MB do fim para o começo e grava H.264 com o áudio invertido (o decodificador só busca para trás pelo quadro-chave anterior, então inverter na prévia seria lento demais). Congelar usa `render::save_frame` (PNG). Teste de ouro confere os quadros 74−k.
 - Interface: ferramentas Seleção/Navalha/Roll/Slip/Slide na barra, botão Ripple, J/K/L com 1×-8× (para trás por busca manual), I/O na régua, inserir/sobrescrever pela aba Mídia, marcadores na régua com janelinha de nota/cor/duração, 25 ações novas no registro (duas categorias novas: Ferramentas e Marcas).
-- Encaixe: bordas, agulha, marcadores (início e fim) e I/O, com limiar em pixels. Keyframes entram no encaixe com a F3.
+- Encaixe: bordas, agulha, marcadores (início e fim) e I/O, com limiar em pixels. Keyframes entraram no encaixe na F3.
 - Tira de quadros (`editor/strip.rs`): uma thread decodifica quadros de 64 px por posição (cache LRU de 900 texturas, só os pedidos mais novos); outra lê os picos de áudio a cada 10 ms para a forma de onda real (com ganho e fades desenhados por cima).
 - Sem teste no Windows; o Slide foi testado no núcleo, não arrastando na interface.
 
-### F3. Keyframes
+### F3. Keyframes — feita (dez/2026)
 - Canais por propriedade (posição, escala, rotação, opacidade, volume, cor, parâmetros de efeito) com linear, *hold* e bezier.
 - ◆ no inspetor, keyframes no clipe da timeline, e mini-timeline no inspetor (estilo Controle de Efeitos do Premiere).
 - Editor de curvas com predefinições de suavização (as do CapCut).
 - Divisão e aparo preservando os canais.
+
+Como ficou a F3:
+- Núcleo (`vedit/keyframe.rs`): `Channel { keys: [Key { t, v, ease }] }` por caminho de propriedade em `Item::channels` (gravado no `.fimotion` sem mudar a versão; some quando vazio). Tempo relativo ao início do item; extrapolação "hold". Curvas: `Hold`, `Linear` e `Bezier([x1, y1, x2, y2])` no formato do CSS `cubic-bezier` (Newton com bisseção), que aceita y fora de 0..1 para ricochete. Em vez das alças/tangentes por chave do OpenCut, cada chave guarda a curva até a próxima: o editor fica simples (duas alças) e cobre as curvas prontas do CapCut.
+- Registro (`props.rs`): entraram `filter.amount` e `effects.<tipo>` (intensidade de cada efeito); `Item::at(t)` devolve o item com os valores do instante (`Cow`, sem cópia quando não há chaves), usado pelo compositor, pela geometria do palco e pelo mixer (volume por amostra). `set_value` grava chave quando a propriedade é animada; `toggle_key`, `move_keys`, `set_ease`, `remove_keys`, `split_channels`.
+- Edição: dividir corta os canais com uma chave na fronteira (`Channel::split`), aparar o começo e o roll/slide deslocam as chaves (ficam presas ao conteúdo), a velocidade escala os tempos, e congelar grava os valores do instante sem canais.
+- Interface: ◆ ‹ › em cada propriedade do inspetor (Geral, Cor, Efeitos); mexer no valor ou no palco com a propriedade animada cria a chave no cursor. Aba Animar com a mini-linha do tempo (linha "Todas" + uma por propriedade; clicar, arrastar sem passar das vizinhas, menu com as curvas e excluir) e o editor de curvas. Losangos no clipe escolhido da linha do tempo (clicar leva o cursor, arrastar move todas as chaves daquele instante) e no encaixe. Ações Alt+K, Alt+←/→.
+- Testes: canal (interpolação, bezier, set/remove/move/split), item (chaves, serde), projeto (dividir, aparar, velocidade, congelar), compositor (opacidade e posição animadas) e áudio real (volume animado no mixer).
+- Pendente: a curva de um trecho cortado pela divisão é aproximada (a mesma nos dois lados, como no OpenCut); a mini-linha do tempo não tem zoom próprio; nada testado no Windows.
 
 ### F4. Máscaras, camadas de ajuste e mesclagem
 - Máscaras prontas e livre (bezier), com *feather*, expandir e inverter; keyframes na máscara.

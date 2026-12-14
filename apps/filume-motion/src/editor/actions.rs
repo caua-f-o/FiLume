@@ -73,6 +73,9 @@ pub enum Action {
     FreezeFrame,
     Reverse,
     RestoreAudio,
+    ToggleKeyframe,
+    NextKeyframe,
+    PrevKeyframe,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -188,6 +191,9 @@ pub const DEFS: &[Def] = &[
     d(A::AddMarker, "marcas.marcador", "Adicionar marcador", C::Marks, &["M"]),
     d(A::NextMarker, "marcas.proximo", "Próximo marcador", C::Marks, &["Shift+M"]),
     d(A::PrevMarker, "marcas.anterior", "Marcador anterior", C::Marks, &["Ctrl+Shift+M"]),
+    d(A::ToggleKeyframe, "keyframe.alternar", "Pôr/tirar keyframe no cursor (propriedades animadas)", C::Timeline, &["Alt+K"]),
+    rep(d(A::NextKeyframe, "keyframe.proximo", "Próximo keyframe do clipe", C::Timeline, &["Alt+ArrowRight"])),
+    rep(d(A::PrevKeyframe, "keyframe.anterior", "Keyframe anterior do clipe", C::Timeline, &["Alt+ArrowLeft"])),
     d(A::ShuttleBack, "play.j", "Tocar para trás (J; repita para acelerar)", C::Playback, &["J"]),
     d(A::ShuttleStop, "play.k", "Parar (K)", C::Playback, &["K"]),
     d(A::ShuttleForward, "play.l", "Tocar para a frente (L; repita para acelerar)", C::Playback, &["L"]),

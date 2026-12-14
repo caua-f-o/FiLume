@@ -15,6 +15,7 @@ mod export;
 pub mod home;
 mod inspector;
 mod keys_ui;
+mod kframes;
 mod ops;
 mod strip;
 mod library;
@@ -140,6 +141,10 @@ pub struct Editor {
     reverse_job: Option<ops::ReverseJob>,
     /// Quadros por posição e formas de onda da linha do tempo.
     strips: strip::Strips,
+    /// Keyframes: chave escolhida, arraste e editor de curvas.
+    kstate: kframes::KState,
+    /// Contexto ◆ das linhas do inspetor (do quadro atual).
+    kfc: kframes::Kf,
 }
 
 /// Pasta onde ficam os projetos gravados sozinhos.
@@ -251,6 +256,8 @@ impl Editor {
             shuttle_t: None,
             reverse_job: None,
             strips: strip::Strips::default(),
+            kstate: Default::default(),
+            kfc: Default::default(),
         };
         e.start_engine(ctx);
         e
@@ -899,6 +906,7 @@ impl Editor {
             .show(ctx, |ui| self.stage(ui));
 
         self.export_ui(ctx);
+        self.curve_window(ctx);
         self.shortcuts_window(ctx);
         self.installer.show(ctx);
         self.track_changes(ctx);
@@ -1182,6 +1190,9 @@ impl Editor {
             Action::Insert => self.insert_asset(false),
             Action::Overwrite => self.insert_asset(true),
             Action::AddMarker => self.add_marker(),
+            Action::ToggleKeyframe => self.toggle_keyframe(),
+            Action::NextKeyframe => self.jump_key(true),
+            Action::PrevKeyframe => self.jump_key(false),
             Action::NextMarker => self.jump_marker(true),
             Action::PrevMarker => self.jump_marker(false),
             Action::FreezeFrame => self.freeze_frame(),
@@ -1207,7 +1218,7 @@ impl Editor {
     /// Teclas apertadas neste quadro viram ações, pelo mapa de atalhos.
     fn shortcuts(&mut self, ctx: &egui::Context) {
         // com um menu (ou a janelinha do marcador) aberto, Esc e as setas são dele
-        if ctx.wants_keyboard_input() || self.export.modal_open() || self.keys_ui.blocks_keys() || egui::Popup::is_any_open(ctx) || self.tl.marker_edit.is_some() {
+        if ctx.wants_keyboard_input() || self.export.modal_open() || self.keys_ui.blocks_keys() || egui::Popup::is_any_open(ctx) || self.tl.marker_edit.is_some() || self.kstate.curve.is_some() {
             return;
         }
         let pressed: Vec<(egui::Key, egui::Modifiers, bool)> = ctx.input(|i| {

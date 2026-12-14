@@ -2,6 +2,8 @@
 //! cursor de reprodução, vãos e zoom.
 
 use super::actions::Action;
+use super::kframes;
+use filume_core::vedit::keyframe::SAME;
 use super::ops::Tool;
 use super::strip;
 use super::{fmt_len, fmt_time, Editor};
@@ -20,6 +22,8 @@ const HEAD_W: f32 = 92.0;
 /// Distância (px) para grudar nas bordas.
 const SNAP_PX: f32 = 9.0;
 const EDGE_PX: f32 = 7.0;
+/// Altura dos losangos de keyframe acima da base do clipe.
+const KEY_DY: f32 = 8.0;
 
 /// Arquivo da biblioteca sendo arrastado para a linha do tempo.
 #[derive(Clone, Copy)]
@@ -42,6 +46,8 @@ enum Drag {
     Roll { left: u64, origin: Pos2, before: Project },
     Slip { id: u64, origin: Pos2, before: Project },
     Slide { id: u64, origin: Pos2, before: Project },
+    /// Keyframes (todas as propriedades) de um clipe, num instante relativo.
+    Key { id: u64, origin: Pos2, t0: i64, cur: i64 },
 }
 
 #[derive(Clone, Copy)]
@@ -560,6 +566,32 @@ impl Editor {
             }
             ed.project.canvas.frame_time(ed.project.canvas.frame_at(t))
         };
+        // losango de keyframe sob o ponteiro (só nos clipes escolhidos)
+        let key_hit = |ed: &Editor, pos: Pos2| -> Option<(u64, i64)> {
+            for id in &ed.sel {
+                let Some((ti, _)) = ed.project.find(*id) else { continue };
+                let it = ed.project.item(*id)?;
+                let y = y_of(ti) + th - KEY_DY;
+                if (pos.y - y).abs() > 7.0 {
+                    continue;
+                }
+                if let Some(k) = it.key_times().into_iter().filter(|k| *k >= 0 && *k <= it.duration()).min_by(|a, b| {
+                    (x_of(it.start + a) - pos.x).abs().total_cmp(&(x_of(it.start + b) - pos.x).abs())
+                }) {
+                    if (x_of(it.start + k) - pos.x).abs() <= 6.0 {
+                        return Some((*id, k));
+                    }
+                }
+            }
+            None
+        };
+        if self.tool == Tool::Select && self.tl.drag.is_none() {
+            if let Some(h) = hover.filter(|h| lanes.contains(*h)) {
+                if key_hit(self, h).is_some() {
+                    ctx.set_cursor_icon(CursorIcon::PointingHand);
+                }
+            }
+        }
         let snap_on = self.magnet && !ctx.input(|i| i.modifiers.alt);
         // linhas desenhadas por cima dos clipes (navalha, roll)
         let mut overlay: Vec<([Pos2; 2], Stroke)> = Vec::new();
@@ -659,7 +691,15 @@ impl Editor {
         }
 
         let shift_or_ctrl = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
-        if resp.drag_started() && self.tool == Tool::Select {
+        let press_key = if resp.drag_started() && self.tool == Tool::Select {
+            ctx.input(|i| i.pointer.press_origin()).and_then(|o| key_hit(self, o).map(|k| (o, k)))
+        } else {
+            None
+        };
+        if let Some((origin, (id, k))) = press_key {
+            self.pause();
+            self.tl.drag = Some(Drag::Key { id, origin, t0: k, cur: k });
+        } else if resp.drag_started() && self.tool == Tool::Select {
             let origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or_default();
             match hit_at(self, origin) {
                 Hit::Item { id, edge: Some(left) } => {
@@ -688,7 +728,15 @@ impl Editor {
                 }
             }
         }
-        if resp.clicked() && self.tool != Tool::Razor {
+        let click_key = if resp.clicked() && self.tool != Tool::Razor { resp.interact_pointer_pos().and_then(|pos| key_hit(self, pos)) } else { None };
+        if let Some((id, k)) = click_key {
+            if let Some(it) = self.project.item(id) {
+                let t = it.start + k;
+                self.kstate.sel = Some((id, None, k));
+                self.pause();
+                self.seek(t);
+            }
+        } else if resp.clicked() && self.tool != Tool::Razor {
             if let Some(pos) = resp.interact_pointer_pos() {
                 match hit_at(self, pos) {
                     Hit::Item { id, .. } => self.select(id, shift_or_ctrl),
@@ -832,6 +880,41 @@ impl Editor {
                 }
                 if !released {
                     self.tl.drag = Some(Drag::TransLen { id, origin, d0, left });
+                }
+            }
+            Some(Drag::Key { id, origin, t0, cur }) => {
+                let mut cur = cur;
+                if let (Some(pos), Some(it)) = (pointer, self.project.item(id).cloned()) {
+                    let mut t = it.start + t0 + ((pos.x - origin.x) as f64 / pps * SEC as f64).round() as i64;
+                    if snap {
+                        if let Some(c) = candidates(&self.project, &[id], playhead).into_iter().min_by_key(|c| (c - t).abs()) {
+                            if ((c - t) as f64 / SEC as f64 * pps).abs() < SNAP_PX as f64 {
+                                t = c;
+                                self.tl.snap_line = Some(c);
+                            }
+                        }
+                    }
+                    let mut nt = (t - it.start).clamp(0, it.duration());
+                    // não passa por cima das vizinhas
+                    let others: Vec<i64> = it.key_times().into_iter().filter(|x| (x - cur).abs() > SAME).collect();
+                    if let Some(lo) = others.iter().copied().filter(|x| *x < cur).max() {
+                        nt = nt.max(lo + SAME + 1);
+                    }
+                    if let Some(hi) = others.iter().copied().filter(|x| *x > cur).min() {
+                        nt = nt.min(hi - SAME - 1);
+                    }
+                    if nt != cur {
+                        if let Some(x) = self.project.item_mut(id) {
+                            x.move_keys(cur, nt - cur, None);
+                        }
+                        cur = nt;
+                        self.kstate.sel = Some((id, None, nt));
+                        self.seek(it.start + nt);
+                    }
+                    ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                }
+                if !released {
+                    self.tl.drag = Some(Drag::Key { id, origin, t0, cur });
                 }
             }
             Some(Drag::Marker { id, origin, t0, moved }) => {
@@ -1079,6 +1162,23 @@ impl Editor {
                         clip.line_segment([Pos2::new(x, r.bottom()), Pos2::new(x + r.height(), r.top())], Stroke::new(1.0_f32, theme::state_layer(Color32::BLACK, 0.18)));
                         x += 9.0;
                     }
+                }
+                if self.sel.contains(&it.id) && it.has_keys() {
+                    // keyframes do clipe escolhido, na parte de baixo
+                    let y = r.bottom() - KEY_DY;
+                    let kc = lane_painter.with_clip_rect(r.intersect(lanes));
+                    let rel_ph = self.playhead - it.start;
+                    for k in it.key_times() {
+                        if k < 0 || k > it.duration() {
+                            continue;
+                        }
+                        let c = Pos2::new(x_of(it.start + k), y);
+                        let on = (k - rel_ph).abs() <= SAME || self.kstate.sel.is_some_and(|(sid, _, st)| sid == it.id && (st - k).abs() <= SAME);
+                        kframes::diamond(&kc, c, 5.0, Some(if on { p.primary } else { Color32::WHITE }), Color32::from_gray(30));
+                    }
+                } else if it.has_keys() && r.width() > 30.0 {
+                    // sem seleção: só um sinal de que há animação
+                    lane_painter.text(Pos2::new(r.right() - 6.0, r.bottom() - 6.0), Align2::RIGHT_BOTTOM, icons::KEYFRAME, font(10.0), Color32::from_white_alpha(200));
                 }
                 if self.sel.contains(&it.id) {
                     lane_painter.rect_stroke(r, CornerRadius::same(8), Stroke::new(2.0_f32, p.primary), StrokeKind::Inside);
@@ -1601,6 +1701,8 @@ fn candidates(p: &Project, skip: &[u64], playhead: i64) -> Vec<i64> {
             if !skip.contains(&i.id) {
                 v.push(i.start);
                 v.push(i.end());
+                // keyframes dos outros clipes
+                v.extend(i.key_times().into_iter().filter(|k| *k > 0 && *k < i.duration()).map(|k| i.start + k));
             }
         }
     }

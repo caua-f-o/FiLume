@@ -756,6 +756,8 @@ fn finish_geo(mut g: Geo, it: &Item, t: i64, m: &Mods, w: f32, h: f32) -> Geo {
 
 /// Geometria de um item como aparece em `t` (para a prévia e os testes).
 pub fn geometry_at(p: &Project, it: &Item, t: i64, w: f32, h: f32) -> Option<Geo> {
+    let itc = it.at(t);
+    let it: &Item = &itc;
     let g = match &it.kind {
         ItemKind::Text { .. } => text_geometry(p, it, w, h)?,
         ItemKind::Shape { .. } => shape_geometry(p, it, w, h)?,
@@ -776,6 +778,8 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
             let mut base = Frame::filled(w, h, [0, 0, 0, 255]);
             // o vídeo/foto de baixo, ampliado e desfocado
             if let Some((it, _)) = layers.iter().find(|(i, _)| i.is_base()) {
+                let itc = it.at(t);
+                let it: &Item = &itc;
                 let (sw, sh) = ((w / 8).max(8), (h / 8).max(8));
                 let mut small = Frame::filled(sw, sh, [0, 0, 0, 255]);
                 let mut bg_item = (*it).clone();
@@ -810,7 +814,10 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
             base
         }
     };
-    for (it, roles) in layers {
+    for (it0, roles) in layers {
+        // keyframes: o item com os valores deste instante
+        let itc = it0.at(t);
+        let it: &Item = &itc;
         let m = mods_at(it, roles, t, wf, hf);
         if m.skip {
             continue;
@@ -962,6 +969,35 @@ mod tests {
         // fora do item: só o fundo
         let g = compose(&p, 2_000_000, 320, 180, &mut s);
         assert!(g.px.chunks(4).all(|c| c[..3] == [10, 20, 30]));
+    }
+
+    #[test]
+    fn compose_follows_keyframes() {
+        use crate::vedit::props::Prop;
+        let mut p = Project::new("t");
+        p.canvas.background = Background::Color([0, 0, 0, 255]);
+        let mut it = full_shape(5, 0, [255, 255, 255, 255]);
+        it.toggle_key(Prop::Opacity, 0);
+        it.set_value(Prop::Opacity, 0, 0.0);
+        it.set_value(Prop::Opacity, 1_000_000, 1.0);
+        p.place(it, 0);
+        let mut s = Sources::new(false);
+        let lum = |t| compose(&p, t, 64, 36, &mut Sources::new(false)).px[(18 * 64 + 32) * 4];
+        let _ = &mut s;
+        assert!(lum(0) < 5);
+        let mid = lum(500_000);
+        assert!((110..=145).contains(&mid), "{mid}");
+        assert!(lum(1_500_000) > 250);
+        // geometria animada (posição)
+        let mut q = Project::new("t");
+        let mut it = full_shape(6, 0, [255, 0, 0, 255]);
+        it.toggle_key(Prop::X, 0);
+        it.set_value(Prop::X, 1_000_000, 0.5);
+        q.place(it, 0);
+        let it = q.tracks[0].items[0].clone();
+        let g0 = geometry_at(&q, &it, 0, 100.0, 100.0).unwrap();
+        let g1 = geometry_at(&q, &it, 1_000_000, 100.0, 100.0).unwrap();
+        assert!(g1.cx > g0.cx + 10.0, "{} {}", g0.cx, g1.cx);
     }
 
     fn full_shape(id: u64, start: i64, color: [u8; 4]) -> Item {

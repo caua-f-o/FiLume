@@ -8,6 +8,7 @@ use filume_core::vedit::project::{
 };
 use filume_core::vedit::{Background, Fit, Item, ItemKind, TextAlign, Transform, SEC};
 use filume_core::vedit::props::{Prop, Unit};
+use super::kframes::{key_buttons, Kf};
 use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{icons, panel, theme, theme::font, theme::font_semibold};
 
@@ -40,22 +41,33 @@ fn slider_row(ui: &mut egui::Ui, p: &theme::Palette, label: &str, value: &mut f3
     widgets::slider(ui, value, range, w)
 }
 
-/// Controle de uma propriedade do registro (`vedit::props`): rótulo, valor
-/// e régua; clique duplo no rótulo ou no valor volta ao padrão. Devolve
-/// `true` se mudou.
-fn prop_row(ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item, prop: Prop) -> bool {
+/// Controle de uma propriedade do registro (`vedit::props`): rótulo, ◆ de
+/// keyframe, valor e régua; clique duplo no rótulo ou no valor volta ao
+/// padrão. Com keyframes, mostra e grava o valor no cursor. Devolve `true`
+/// se mudou.
+fn prop_row(ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item, prop: Prop, kf: &mut Kf) -> bool {
+    prop_row_l(ui, p, it, prop, kf, prop.info().label)
+}
+
+fn prop_row_l(ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item, prop: Prop, kf: &mut Kf, label: &str) -> bool {
     let inf = prop.info();
     let k = prop.display_scale();
-    let cur = prop.get(it);
+    let animated = it.is_animated(prop);
+    // com keyframes, o valor mostrado é o do cursor (ou da ponta mais perto)
+    let at = kf.t.unwrap_or(0);
+    let cur = it.value_at(prop, at);
     let mut reset = false;
+    let mut keyed = false;
     let changed_default = (cur - inf.default).abs() > 1e-4;
     ui.horizontal(|ui| {
-        let lr = ui.add(egui::Label::new(RichText::new(inf.label).font(font(12.5)).color(p.text_muted)).sense(Sense::click()));
+        let lr = ui.add(egui::Label::new(RichText::new(label).font(font(12.5)).color(if animated { p.primary } else { p.text_muted })).sense(Sense::click()));
         let shown = if prop == Prop::Volume && it.muted { "mudo".to_string() } else { prop.format(cur) };
         let vr = ui
             .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                keyed = key_buttons(ui, p, it, prop, kf);
+                ui.add_space(4.0);
                 let r = ui.add(egui::Label::new(RichText::new(shown).font(font_semibold(12.5)).color(if changed_default { p.primary } else { p.text })).sense(Sense::click()));
-                if changed_default {
+                if changed_default && !animated {
                     ui.label(RichText::new("•").font(font(12.0)).color(p.primary));
                 }
                 r
@@ -66,8 +78,18 @@ fn prop_row(ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item, prop: Prop) ->
             reset = true;
         }
     });
+    if keyed {
+        return true;
+    }
+    let put = |it: &mut Item, v: f32| {
+        if animated && kf.t.is_some() {
+            it.set_value(prop, kf.t.unwrap(), v);
+        } else if !animated {
+            prop.set(it, v);
+        }
+    };
     if reset {
-        prop.set(it, inf.default);
+        put(it, inf.default);
         if prop == Prop::Volume {
             it.muted = false;
         }
@@ -75,7 +97,10 @@ fn prop_row(ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item, prop: Prop) ->
     }
     let mut v = cur * k;
     let w = ui.available_width();
-    if widgets::slider(ui, &mut v, inf.min * k..=inf.max * k, w).changed() {
+    let resp = ui.add_enabled_ui(!animated || kf.t.is_some(), |ui| widgets::slider(ui, &mut v, inf.min * k..=inf.max * k, w)).inner;
+    if animated && kf.t.is_none() {
+        resp.on_disabled_hover_text("Animado: ponha o cursor sobre o clipe para mudar o valor");
+    } else if resp.changed() {
         let mut nv = v / k;
         match inf.unit {
             // um tiquinho perto do zero vira zero (fácil voltar ao neutro)
@@ -83,7 +108,7 @@ fn prop_row(ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item, prop: Prop) ->
             Unit::Degrees => nv = nv.round(),
             _ => {}
         }
-        prop.set(it, nv);
+        put(it, nv);
         if prop == Prop::Volume {
             it.muted = false;
         }
@@ -278,11 +303,16 @@ impl Editor {
         } else {
             InspTab::General
         };
+        self.kfc = self.kf_for(&it);
         match tab {
             InspTab::General => self.general_props(ui, p, &mut it, &orig),
             InspTab::Color => self.color_props(ui, p, &mut it),
             InspTab::Effects => self.effect_props(ui, p, &mut it),
             InspTab::Animate => self.animate_props(ui, p, &mut it),
+        }
+        if let Some(t) = self.kfc.seek.take() {
+            self.pause();
+            self.seek(t);
         }
         if self.project.item(id).is_none() {
             return;
@@ -446,7 +476,7 @@ impl Editor {
         // ---------------------------------------------------- áudio
         if it.has_audio_part() {
             section(ui, p, icons::VOLUME, "Áudio");
-            prop_row(ui, p, it, Prop::Volume);
+            prop_row(ui, p, it, Prop::Volume, &mut self.kfc);
             let mut detach = false;
             ui.horizontal_wrapped(|ui| {
                 let (ic, lbl) = if it.muted { (icons::VOLUME, "Ligar o som") } else { (icons::VOLUME_OFF, "Silenciar") };
@@ -505,7 +535,7 @@ impl Editor {
                 }
             }
             for prop in [Prop::Scale, Prop::X, Prop::Y, Prop::Rotation] {
-                prop_row(ui, p, it, prop);
+                prop_row(ui, p, it, prop, &mut self.kfc);
             }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -529,7 +559,7 @@ impl Editor {
                     it.tf = Transform { fit, y: keep_y, ..Transform::default() };
                 }
             });
-            prop_row(ui, p, it, Prop::Opacity);
+            prop_row(ui, p, it, Prop::Opacity, &mut self.kfc);
             ui.label(RichText::new("Mesclagem").font(font(12.5)).color(p.text_muted));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
@@ -564,7 +594,7 @@ impl Editor {
             if !it.is_generated() {
                 section(ui, p, icons::CROP, "Recortar");
                 for prop in [Prop::CropLeft, Prop::CropTop, Prop::CropRight, Prop::CropBottom] {
-                    prop_row(ui, p, it, prop);
+                    prop_row(ui, p, it, prop, &mut self.kfc);
                 }
             }
         }
@@ -586,16 +616,13 @@ impl Editor {
                 }
             }
         });
-        if let Some((f, a)) = &mut it.filter {
-            let mut v = *a * 100.0;
-            if slider_row(ui, p, &format!("Intensidade ({})", f.name()), &mut v, 0.0..=100.0, |v| format!("{:.0}%", v)).changed() {
-                *a = v / 100.0;
-            }
+        if let Some((f, _)) = it.filter {
+            prop_row_l(ui, p, it, Prop::Filter, &mut self.kfc, &format!("Intensidade ({})", f.name()));
         }
 
         section(ui, p, icons::ADJUSTMENTS, "Ajustes");
         for prop in [Prop::Exposure, Prop::Contrast, Prop::Saturation, Prop::Vibrance, Prop::Temperature, Prop::Tint] {
-            prop_row(ui, p, it, prop);
+            prop_row(ui, p, it, prop, &mut self.kfc);
         }
         if !it.color.is_identity() && widgets::button_small(ui, BtnKind::Text, Some(icons::ARROWS_CLOCKWISE), "Zerar ajustes").clicked() {
             it.color = Default::default();
@@ -671,15 +698,13 @@ impl Editor {
                 }
             }
         });
-        for e in &mut it.effects {
-            if e.kind == EffectKind::Roll {
+        let kinds: Vec<EffectKind> = it.effects.iter().map(|e| e.kind).collect();
+        for k in kinds {
+            if k == EffectKind::Roll {
                 ui.label(RichText::new("Rolagem: o item sobe pela tela durante toda a duração dele.").font(font(12.0)).color(p.text_muted));
                 continue;
             }
-            let mut v = e.amount * 100.0;
-            if slider_row(ui, p, e.kind.name(), &mut v, 0.0..=100.0, |v| format!("{:.0}%", v)).changed() {
-                e.amount = v / 100.0;
-            }
+            prop_row(ui, p, it, Prop::Effect(k), &mut self.kfc);
         }
 
         if it.is_base() {
@@ -727,6 +752,8 @@ impl Editor {
 
     /// Aba "Animar": entrada, saída e transição.
     fn animate_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item) {
+        section(ui, p, icons::KEYFRAME, "Keyframes");
+        self.keyframes_panel(ui, p, it);
         let is_text = matches!(it.kind, ItemKind::Text { .. });
         let len = it.duration() as f32 / SEC as f32;
         let prev = self.project.prev_adjacent(it.id).map(|x| x.duration());

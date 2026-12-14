@@ -268,6 +268,28 @@ fn reverse_freeze_and_chapters() {
     assert_eq!((img.width(), img.height()), (W, H));
     let c = img.get_pixel(W / 2, H / 2).0;
     assert_eq!(which(&c[..3]), Some(45));
+    // ---- volume com keyframes: 0 no começo, 100% em 2 s
+    {
+        use filume_core::vedit::mix::{mix, sample_of, AudioSources};
+        use filume_core::vedit::props::Prop;
+        let mut p = Project::new("vol");
+        let asset = p.import(&src).unwrap();
+        let mut it = p.item_for_asset(asset, 0).unwrap();
+        it.toggle_key(Prop::Volume, 0);
+        it.set_value(Prop::Volume, 0, 0.0);
+        it.set_value(Prop::Volume, 2 * SEC, 1.0);
+        p.place(it, 0);
+        let mut srcs = AudioSources::default();
+        let peak = |p: &Project, srcs: &mut AudioSources, t: i64| {
+            let mut out = vec![0f32; 960 * 2];
+            mix(p, sample_of(t), &mut out, srcs);
+            out.iter().fold(0f32, |m, v| m.max(v.abs()))
+        };
+        let (a, b, c) = (peak(&p, &mut srcs, SEC / 20), peak(&p, &mut srcs, SEC), peak(&p, &mut srcs, 2 * SEC + SEC / 10));
+        assert!(a < 0.05, "começo quase mudo: {a}");
+        assert!((b - 0.25).abs() < 0.06, "meio: {b}");
+        assert!((c - 0.5).abs() < 0.06, "fim: {c}");
+    }
     // ---- exportar só o trecho entre as marcas, com capítulos
     let mut p = Project::new("cap");
     p.canvas.width = W;

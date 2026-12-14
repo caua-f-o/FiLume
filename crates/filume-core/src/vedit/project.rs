@@ -336,7 +336,7 @@ pub struct Lut {
     pub amount: f32,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum EffectKind {
     Blur,
     Vignette,
@@ -576,6 +576,9 @@ pub struct Item {
     /// Trecho invertido: (arquivo, entrada, saída) originais, para desfazer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverse_of: Option<(u64, i64, i64)>,
+    /// Keyframes: caminho da propriedade (`props::Info::path`) → canal.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub channels: std::collections::BTreeMap<String, super::keyframe::Channel>,
 }
 
 /// Marcador na régua (com nota, cor e duração opcional). Vira capítulo ao exportar.
@@ -627,6 +630,7 @@ impl Item {
             transition: None,
             linked: None,
             reverse_of: None,
+            channels: Default::default(),
         }
     }
     pub fn duration(&self) -> i64 {
@@ -696,6 +700,8 @@ impl Item {
     pub fn resize_start(&mut self, d: i64) {
         let sp = self.speed;
         self.start += d;
+        // as chaves ficam presas ao conteúdo
+        self.shift_keys(-d);
         match &mut self.kind {
             ItemKind::Media { src_in, .. } => *src_in += (d as f64 * sp).round() as i64,
             ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration -= d,
@@ -1121,6 +1127,10 @@ impl Project {
             }
             _ => return None,
         }
+        // keyframes: cada parte fica com as suas, e a fronteira guarda o valor do corte
+        let (ka, kb) = it.split_channels(t - it.start);
+        self.tracks[ti].items[ii].channels = ka;
+        b.channels = kb;
         self.tracks[ti].items.insert(ii + 1, b);
         Some(new_id)
     }
@@ -1152,6 +1162,8 @@ impl Project {
                 item.start = ns;
             }
         }
+        let ds = ns - it.start;
+        self.tracks[ti].items[ii].shift_keys(-ds);
         if free {
             // na principal magnética o começo fica e o resto anda
             self.tracks[ti].items[ii].start = it.start;
@@ -1392,8 +1404,12 @@ impl Project {
         let next_start = self.tracks[ti].items.iter().filter(|o| o.id != id && o.start >= it.end()).map(|o| o.start).min().unwrap_or(i64::MAX);
         let mut c = it.clone();
         c.speed = speed;
+        // as chaves acompanham o conteúdo (mais rápido = mais perto)
+        let f = it.speed / speed;
+        c.scale_keys(f);
         if self.on_magnetic_main(id) {
             self.tracks[ti].items[ii].speed = speed;
+            self.tracks[ti].items[ii].scale_keys(f);
             self.settle();
         } else if c.end() > next_start {
             // não cabe: vai para uma trilha nova
@@ -1402,6 +1418,7 @@ impl Project {
             self.tidy();
         } else {
             self.tracks[ti].items[ii].speed = speed;
+            self.tracks[ti].items[ii].scale_keys(f);
         }
     }
 
@@ -1660,7 +1677,9 @@ impl Project {
         }
         self.open_space(ti, t, len);
         let nid = self.id();
-        let mut f = it.clone();
+        // o quadro parado fica com os valores animados daquele instante
+        let mut f = it.at(t).into_owned();
+        f.channels.clear();
         f.id = nid;
         f.start = t;
         f.kind = ItemKind::Image { asset: image, duration: len };
@@ -2336,5 +2355,47 @@ mod tests {
         // intervalo: relativos ao começo
         let ch = p.chapters(10 * SEC, 40 * SEC);
         assert_eq!(ch[0], (0, 20 * SEC, "Abertura".into()));
+    }
+
+    #[test]
+    fn keyframes_follow_edits() {
+        use crate::vedit::props::Prop;
+        let mut p = proj();
+        let mut a = media(&mut p, 0, 10 * SEC);
+        // opacidade 0 → 1 de 0 a 4 s
+        a.toggle_key(Prop::Opacity, 0);
+        a.set_value(Prop::Opacity, 0, 0.0);
+        a.toggle_key(Prop::Opacity, 4 * SEC);
+        a.set_value(Prop::Opacity, 4 * SEC, 1.0);
+        let id = a.id;
+        p.place(a, 0);
+        let op = |p: &Project, id: u64, t: i64| p.item(id).unwrap().at(t).opacity;
+        let before: Vec<f32> = (0..9).map(|k| op(&p, id, k * SEC / 2)).collect();
+        // dividir em 1 s: as duas partes dão o mesmo valor que antes
+        let b = p.split(id, SEC).unwrap();
+        for k in 0..9 {
+            let t = k * SEC / 2;
+            let who = if t < SEC { id } else { b };
+            assert!((op(&p, who, t) - before[k as usize]).abs() < 1e-4, "t={t}");
+        }
+        // aparar o começo da segunda parte: o valor no mesmo ponto do conteúdo fica
+        p.trim_start(b, 2 * SEC);
+        assert!((op(&p, b, 3 * SEC) - 0.75).abs() < 1e-4);
+        assert_eq!(p.item(b).unwrap().channel(Prop::Opacity).unwrap().keys[0].t, -SEC);
+        // velocidade 2x: as chaves ficam na metade do tempo
+        p.set_speed(b, 2.0);
+        let it = p.item(b).unwrap();
+        assert_eq!(it.channel(Prop::Opacity).unwrap().keys.last().unwrap().t, SEC);
+        // congelar grava o valor do instante e sem canais
+        let mut q = proj();
+        let mut c = media(&mut q, 0, 10 * SEC);
+        c.toggle_key(Prop::Scale, 0);
+        c.set_value(Prop::Scale, 2 * SEC, 2.0);
+        let cid = c.id;
+        q.place(c, 0);
+        q.assets.push(Asset { id: 2, kind: AssetKind::Image, path: "/x/q.png".into(), ..q.assets[0].clone() });
+        let f = q.freeze(cid, SEC, 2, SEC).unwrap();
+        let fi = q.item(f).unwrap();
+        assert!(fi.channels.is_empty() && (fi.tf.scale - 1.5).abs() < 1e-4);
     }
 }

@@ -316,6 +316,23 @@ FIMOTION (EDITOR DE VÍDEO)
       separado). As cópias ficam em data\Projetos\.quadros e .reversos.
     - Os clipes de vídeo mostram os quadros de cada trecho e os de áudio a
       forma de onda real (carregam aos poucos, em segundo plano).
+    - Keyframes (animar qualquer ajuste ao longo do clipe): ponha o cursor
+      sobre o clipe e clique no losango ao lado de uma propriedade (posição,
+      tamanho, giro, opacidade, volume, ajustes de cor, intensidade do
+      filtro e de cada efeito). Leve o cursor a outro ponto e mude o valor
+      (no painel ou arrastando no palco): outro keyframe é criado e o
+      FiMotion faz a passagem. As setinhas ‹ › ao lado do losango pulam
+      entre eles; Alt+K põe/tira keyframes no cursor (sem nenhum, começa
+      pela posição e tamanho); Alt+← e Alt+→ pulam entre eles.
+      Na aba Animar, "Keyframes" mostra uma linha por propriedade: clique
+      num losango para ir até ele, arraste para mudar o tempo, botão
+      direito para a curva (Linear, Suave, Acelerar, Desacelerar, Rápido e
+      suave, Lento no meio, Passar e voltar, Recuar e ir, Manter) ou
+      "Editar a curva…", que abre um gráfico com duas alças para ajustar a
+      aceleração. No clipe escolhido, os losangos aparecem na linha do
+      tempo (arraste para mover todos daquele instante; eles também
+      servem de ponto de encaixe). Dividir, aparar e mudar a velocidade
+      mantêm a animação no mesmo ponto do vídeo.
     - Palco: clique num item para selecionar; arraste para mover (gruda no
       centro), cantos para o tamanho, a alça de cima para girar (gruda em
       90°; com Shift, de 15 em 15°). Espaço toca/pausa, ← → andam um quadro

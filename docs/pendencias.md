@@ -16,8 +16,7 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 Desde a separação, o FiMotion (`apps/filume-motion`) é só o editor. O player, o Dividir, o Comprimir, a legenda automática e a associação de vídeos ficaram no FiVID (`apps/filume-vid`).
 
-Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0, F1 e F2 estão feitas (tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades; ripple, Navalha/Roll/Slip/Slide, J/K/L, I/O com inserir/sobrescrever/levantar/extrair, marcadores e capítulos, congelar, reverso, recuperar áudio, tira de quadros e forma de onda). Próximas:
-- F3. Keyframes por propriedade (linear, hold, bezier) com editor de curvas.
+Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0, F1, F2 e F3 estão feitas (keyframes por propriedade com curvas e editor de curvas, além de tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades; ripple, Navalha/Roll/Slip/Slide, J/K/L, I/O com inserir/sobrescrever/levantar/extrair, marcadores e capítulos, congelar, reverso, recuperar áudio, tira de quadros e forma de onda). Próximas:
 - F4. Máscaras, camada de ajuste, 17 modos de mesclagem.
 - F5. Compositor na GPU (wgpu) e proxies.
 - F6. Legendas automáticas no editor, SRT/ASS, editar pela transcrição, remover silêncios, áudio (crossfade, LUFS, ducking, RNNoise), sequência aninhada.
@@ -28,11 +27,16 @@ Pendências da F0/F1:
 - No Xvfb (Linux) os atalhos só chegam com a janela focada à força; no Windows não testado.
 
 Pendências da F2:
-- Encaixe em keyframes espera a F3.
 - J/L acima de 1× e J para trás andam por busca (sem som); a prévia pode pular quadros em vídeos pesados.
 - O reverso gera uma cópia H.264 (crf 16) do trecho: ocupa disco e leva alguns segundos por minuto de vídeo; cópias antigas em `.reversos`/`.quadros` não são apagadas sozinhas.
 - Capítulos só em MP4 e MKV (o M4A de "Só áudio" não leva).
 - Slide não foi testado arrastando na interface (só no núcleo); nada da F2 testado no Windows.
+
+Pendências da F3:
+- Ao dividir no meio de um trecho com curva bezier, as duas partes ficam com a mesma curva (a passagem muda um pouco; com linear fica exata).
+- A mini-linha do tempo de keyframes (aba Animar) mostra o clipe inteiro, sem zoom próprio: em clipes longos as chaves próximas ficam juntas (use a linha do tempo principal com zoom).
+- "Voltar ao original" e "Zerar ajustes" mudam o valor fixo; numa propriedade animada valem as chaves.
+- Nada da F3 testado no Windows.
 
 Pendências da E2, que entram nessas fases:
 - O áudio não faz crossfade nas transições (F6).
