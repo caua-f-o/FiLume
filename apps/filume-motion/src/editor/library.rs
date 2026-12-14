@@ -751,7 +751,19 @@ impl Editor {
         ui.label(RichText::new("Formas e molduras para destacar partes do vídeo. Clique para pôr no cursor.").font(font(12.5)).color(p.text_muted));
         ui.add_space(8.0);
         let mut chosen = None;
+        let mut adjust = false;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // camada de ajuste (larga, em cima)
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 8.0, 64.0), Sense::click());
+            let painter = ui.painter_at(r);
+            painter.rect_filled(r, CornerRadius::same(14), if resp.hovered() { p.surface_highest } else { p.surface_high });
+            painter.text(Pos2::new(r.left() + 30.0, r.center().y), Align2::CENTER_CENTER, icons::ADJUSTMENTS, font(24.0), p.primary);
+            painter.text(Pos2::new(r.left() + 56.0, r.center().y - 9.0), Align2::LEFT_CENTER, "Camada de ajuste", theme::font_semibold(13.5), p.text);
+            painter.text(Pos2::new(r.left() + 56.0, r.center().y + 10.0), Align2::LEFT_CENTER, "Cor e efeitos no que está abaixo", font(12.0), p.text_muted);
+            if resp.on_hover_text("Como a camada de ajuste do Premiere: ajuste a cor e os efeitos de vários clipes de uma vez").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                adjust = true;
+            }
+            ui.add_space(10.0);
             let w = ((ui.available_width() - 12.0) / 2.0).floor();
             for row in ShapeKind::ALL.chunks(2) {
                 ui.horizontal(|ui| {
@@ -796,6 +808,12 @@ impl Editor {
             let id = self.project.id();
             let it = Item::new(id, self.insert_time(), ItemKind::Shape { shape: Shape::new(k), duration: 5 * SEC });
             self.place_overlay(it);
+        }
+        if adjust {
+            let id = self.project.id();
+            let it = Item::new(id, self.insert_time(), ItemKind::Adjust { duration: 5 * SEC });
+            self.place_overlay(it);
+            self.insp_tab = super::InspTab::Color;
         }
     }
 

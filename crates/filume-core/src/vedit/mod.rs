@@ -4,6 +4,7 @@
 pub mod compose;
 pub mod fx;
 pub mod keyframe;
+pub mod mask;
 pub mod media;
 pub mod migrate;
 pub mod mix;

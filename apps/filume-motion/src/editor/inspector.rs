@@ -7,6 +7,7 @@ use filume_core::vedit::project::{
     fps_fraction, Anim, AnimKind, Blend, ChromaKey, Effect, EffectKind, Filter, Lut, ShapeKind, TransKind, Transition, ASPECTS,
 };
 use filume_core::vedit::{Background, Fit, Item, ItemKind, TextAlign, Transform, SEC};
+use filume_core::vedit::mask::{Mask, MaskKind};
 use filume_core::vedit::props::{Prop, Unit};
 use super::kframes::{key_buttons, Kf};
 use filume_ui::widgets::{self, BtnKind};
@@ -173,24 +174,71 @@ fn section(ui: &mut egui::Ui, p: &theme::Palette, icon: &str, title: &str) {
 fn tab_row<T: Copy + PartialEq>(ui: &mut egui::Ui, p: &theme::Palette, value: &mut T, items: &[(T, &str)]) {
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::hover());
-    let cell = w / items.len() as f32;
     ui.painter().line_segment([r.left_bottom(), r.right_bottom()], egui::Stroke::new(1.0_f32, p.outline));
+    // largura de cada aba proporcional ao texto (as compridas não encostam nas vizinhas)
+    let fnt = if w / (items.len() as f32) < 62.0 { font_semibold(12.0) } else { font_semibold(13.0) };
+    let tw: Vec<f32> = items.iter().map(|(_, l)| ui.painter().layout_no_wrap(l.to_string(), fnt.clone(), p.text).size().x + 10.0).collect();
+    let total: f32 = tw.iter().sum();
+    let mut x = r.left();
     for (i, (v, label)) in items.iter().enumerate() {
-        let cr = egui::Rect::from_min_size(r.min + Vec2::new(cell * i as f32, 0.0), Vec2::new(cell, 34.0));
+        let cw = tw[i] / total * w;
+        let cr = egui::Rect::from_min_size(egui::pos2(x, r.top()), Vec2::new(cw, 34.0));
+        x += cw;
         let resp = ui.interact(cr, ui.id().with(("tab", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let on = *value == *v;
         if resp.hovered() && !on {
             ui.painter().rect_filled(cr.shrink(2.0), CornerRadius::same(8), p.surface_high);
         }
-        ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, *label, font_semibold(13.0), if on { p.primary } else { p.text_muted });
+        ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, *label, fnt.clone(), if on { p.primary } else { p.text_muted });
         if on {
-            let u = egui::Rect::from_min_max(egui::pos2(cr.left() + 10.0, cr.bottom() - 3.0), egui::pos2(cr.right() - 10.0, cr.bottom()));
+            let m = (cw * 0.15).min(10.0);
+            let u = egui::Rect::from_min_max(egui::pos2(cr.left() + m, cr.bottom() - 3.0), egui::pos2(cr.right() - m, cr.bottom()));
             ui.painter().rect_filled(u, CornerRadius::same(2), p.primary);
         }
         if resp.clicked() {
             *value = *v;
         }
     }
+}
+
+/// Modo de mesclagem: menu com os 17 modos, em grupos.
+fn blend_menu(ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Mesclagem").font(font(12.5)).color(if it.blend != Blend::Normal { p.primary } else { p.text_muted }))
+            .on_hover_text("Como a camada se mistura com o que está embaixo");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            egui::ComboBox::from_id_salt(("blend", it.id)).width(150.0).selected_text(it.blend.name()).height(520.0).show_ui(ui, |ui| {
+                for b in Blend::ALL {
+                    if b.group_start() {
+                        ui.separator();
+                    }
+                    ui.selectable_value(&mut it.blend, b, b.name()).on_hover_text(blend_tip(b));
+                }
+            });
+        });
+    });
+}
+
+fn blend_tip(b: Blend) -> &'static str {
+    match b {
+        Blend::Normal => "Cobre o que está embaixo",
+        Blend::Darken | Blend::Multiply | Blend::ColorBurn => "Escurece: o branco some",
+        Blend::Lighten | Blend::Screen | Blend::ColorDodge | Blend::Add => "Clareia: o preto some (bom para luz, fogo, partículas)",
+        Blend::Overlay | Blend::SoftLight | Blend::HardLight => "Aumenta o contraste: o cinza médio some",
+        Blend::Difference | Blend::Exclusion => "Subtrai as cores",
+        Blend::Hue => "Matiz da camada, com a saturação e o brilho de baixo",
+        Blend::Saturation => "Saturação da camada, com a matiz e o brilho de baixo",
+        Blend::Color => "Cor da camada, com o brilho de baixo (colorir)",
+        Blend::Luminosity => "Brilho da camada, com as cores de baixo",
+    }
+}
+
+/// Rótulo curto de uma propriedade da máscara ("Máscara: largura" → "Largura").
+fn short_label(prop: Prop) -> String {
+    let l = prop.info().label;
+    let s = l.strip_prefix("Máscara: ").unwrap_or(l);
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 /// Segundos com uma casa ("1,5 s").
@@ -267,6 +315,7 @@ impl Editor {
             ItemKind::Image { .. } => (icons::IMAGE, "Imagem"),
             ItemKind::Text { .. } => (icons::TYPOGRAPHY, "Texto"),
             ItemKind::Shape { .. } => (icons::SHAPE, "Forma"),
+            ItemKind::Adjust { .. } => (icons::ADJUSTMENTS, "Camada de ajuste"),
         };
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
@@ -297,7 +346,12 @@ impl Editor {
         let tab = if it.is_visual() {
             ui.add_space(6.0);
             let mut tab = self.insp_tab;
-            tab_row(ui, p, &mut tab, &[(InspTab::General, "Geral"), (InspTab::Color, "Cor"), (InspTab::Effects, "Efeitos"), (InspTab::Animate, "Animar")]);
+            tab_row(
+                ui,
+                p,
+                &mut tab,
+                &[(InspTab::General, "Geral"), (InspTab::Color, "Cor"), (InspTab::Effects, "Efeitos"), (InspTab::Mask, "Máscara"), (InspTab::Animate, "Animar")],
+            );
             self.insp_tab = tab;
             tab
         } else {
@@ -308,6 +362,7 @@ impl Editor {
             InspTab::General => self.general_props(ui, p, &mut it, &orig),
             InspTab::Color => self.color_props(ui, p, &mut it),
             InspTab::Effects => self.effect_props(ui, p, &mut it),
+            InspTab::Mask => self.mask_props(ui, p, &mut it),
             InspTab::Animate => self.animate_props(ui, p, &mut it),
         }
         if let Some(t) = self.kfc.seek.take() {
@@ -335,6 +390,30 @@ impl Editor {
     /// Pode aplicar e devolver mais cedo (separar o áudio).
     fn general_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item, orig: &Item) {
         let id = it.id;
+
+        // ---------------------------------------------------- camada de ajuste
+        if it.is_adjust() {
+            section(ui, p, icons::ADJUSTMENTS, "Camada de ajuste");
+            ui.label(
+                RichText::new("Aplica a cor, o filtro, a LUT e os efeitos dela a tudo o que está nas trilhas abaixo, enquanto durar. Use a máscara para ajustar só uma parte da tela.")
+                    .font(font(12.0))
+                    .color(p.text_muted),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button_small(ui, BtnKind::Tonal, Some(icons::PALETTE), "Cor").clicked() {
+                    self.insp_tab = InspTab::Color;
+                }
+                if widgets::button_small(ui, BtnKind::Tonal, Some(icons::SPARKLE), "Efeitos").clicked() {
+                    self.insp_tab = InspTab::Effects;
+                }
+                if widgets::button_small(ui, BtnKind::Tonal, Some(icons::SHAPE), "Máscara").clicked() {
+                    self.insp_tab = InspTab::Mask;
+                }
+            });
+            prop_row(ui, p, it, Prop::Opacity, &mut self.kfc);
+            blend_menu(ui, p, it);
+        }
+
 
         // ---------------------------------------------------- texto
         if let ItemKind::Text { text, style, .. } = &mut it.kind {
@@ -520,7 +599,7 @@ impl Editor {
         }
 
         // ---------------------------------------------------- imagem
-        if it.is_visual() {
+        if it.is_visual() && !it.is_adjust() {
             section(ui, p, icons::LAYERS, "Posição e tamanho");
             if !it.is_generated() {
                 let mut fit = it.tf.fit;
@@ -560,15 +639,7 @@ impl Editor {
                 }
             });
             prop_row(ui, p, it, Prop::Opacity, &mut self.kfc);
-            ui.label(RichText::new("Mesclagem").font(font(12.5)).color(p.text_muted));
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                for b in Blend::ALL {
-                    if chip(ui, p, b.name(), it.blend == b).clicked() {
-                        it.blend = b;
-                    }
-                }
-            });
+            blend_menu(ui, p, it);
             if it.is_base() {
                 section(ui, p, icons::PIP, "Imagem na imagem");
                 ui.label(RichText::new("Encolhe e põe num canto (use numa trilha acima do vídeo principal).").font(font(12.0)).color(p.text_muted));
@@ -676,6 +747,10 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
             for k in EffectKind::ALL {
+                // movimentos não fazem sentido na camada de ajuste (ela não tem imagem própria)
+                if it.is_adjust() && k.is_motion() {
+                    continue;
+                }
                 let on = it.effects.iter().any(|e| e.kind == k);
                 if chip(ui, p, k.name(), on).clicked() {
                     if on {
@@ -747,6 +822,89 @@ impl Editor {
                     k.spill = spill;
                 }
             }
+        }
+    }
+
+    /// Aba "Máscara": forma, posição, tamanho, suavizar, expandir, inverter.
+    fn mask_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item) {
+        section(ui, p, icons::SHAPE, "Máscara");
+        ui.label(RichText::new("Mostra só uma parte da camada. Ajuste aqui ou arrastando as alças na prévia.").font(font(12.0)).color(p.text_muted));
+        let cur = it.mask.as_ref().map(|m| m.kind);
+        let mut pick: Option<Option<MaskKind>> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+            if chip(ui, p, "Nenhuma", cur.is_none()).clicked() {
+                pick = Some(None);
+            }
+            for k in MaskKind::ALL {
+                if chip(ui, p, k.name(), cur == Some(k)).clicked() && cur != Some(k) {
+                    pick = Some(Some(k));
+                }
+            }
+        });
+        if let Some(choice) = pick {
+            let old = it.mask.take();
+            match choice {
+                None => {
+                    // some com a máscara e com os keyframes dela
+                    it.channels.retain(|k, _| !k.starts_with("mask."));
+                }
+                Some(k) => {
+                    let mut m = Mask::new(k);
+                    if let Some(o) = old {
+                        // mantém onde estava e como estava a borda
+                        (m.x, m.y, m.feather, m.expand, m.invert) = (o.x, o.y, o.feather, o.expand, o.invert);
+                        if k != MaskKind::Split && o.kind != MaskKind::Split {
+                            m.rotation = o.rotation;
+                        }
+                    }
+                    it.mask = Some(m);
+                }
+            }
+        }
+        let Some(kind) = it.mask.as_ref().map(|m| m.kind) else {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Dica: na camada de ajuste, a máscara escolhe onde o ajuste aparece.").font(font(11.5)).color(p.text_muted));
+            return;
+        };
+        for prop in Prop::MASK {
+            if prop.applies(it) {
+                prop_row_l(ui, p, it, prop, &mut self.kfc, &short_label(prop));
+            }
+        }
+        let mut inv = it.mask.as_ref().is_some_and(|m| m.invert);
+        if panel::toggle_row(ui, p, &mut inv, "Inverter", "Mostra o lado de fora da máscara") {
+            if let Some(m) = &mut it.mask {
+                m.invert = inv;
+            }
+        }
+        if kind == MaskKind::Free {
+            section(ui, p, icons::PENCIL, "Pontos");
+            ui.label(
+                RichText::new("Na prévia: arraste os pontos; clique duplo na linha põe um ponto; clique duplo num ponto troca curva/canto; botão direito num ponto tira o ponto.")
+                    .font(font(12.0))
+                    .color(p.text_muted),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button_small(ui, BtnKind::Tonal, None, "Tudo curva").clicked() {
+                    if let Some(m) = &mut it.mask {
+                        m.points.iter_mut().for_each(|q| q.smooth = true);
+                    }
+                }
+                if widgets::button_small(ui, BtnKind::Tonal, None, "Tudo canto").clicked() {
+                    if let Some(m) = &mut it.mask {
+                        m.points.iter_mut().for_each(|q| q.smooth = false);
+                    }
+                }
+            });
+        }
+        ui.add_space(4.0);
+        if widgets::button_small(ui, BtnKind::Text, Some(icons::ARROWS_CLOCKWISE), "Recomeçar a máscara").clicked() {
+            it.channels.retain(|k, _| !k.starts_with("mask."));
+            let inv = it.mask.as_ref().is_some_and(|m| m.invert);
+            let mut m = Mask::new(kind);
+            m.invert = inv;
+            it.mask = Some(m);
         }
     }
 

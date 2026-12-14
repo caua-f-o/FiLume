@@ -121,6 +121,8 @@ pub struct State {
     pub layout: Layout2,
     /// Conta-gotas da cor do fundo verde, para o item.
     pub eyedrop: Option<u64>,
+    /// Arraste de uma alça da máscara.
+    pub mdrag: Option<super::maskui::MDrag>,
 }
 
 /// Proporção atual como texto ("16:9") ou o tamanho.
@@ -141,7 +143,7 @@ impl State {
 
 /// Grava uma propriedade mexida no palco: com keyframes, vira chave no
 /// cursor `t`; sem, muda o valor fixo (sem o limite do registro, como antes).
-fn put(it: &mut Item, prop: Prop, t: i64, v: f32) {
+pub(super) fn put(it: &mut Item, prop: Prop, t: i64, v: f32) {
     if it.is_animated(prop) {
         let rel = (t - it.start).clamp(0, it.duration());
         it.set_value(prop, rel, v);
@@ -158,7 +160,7 @@ fn put(it: &mut Item, prop: Prop, t: i64, v: f32) {
 
 impl Editor {
     /// Geometria (px da saída) do item, se ele for visível em `t`.
-    fn item_geo(&mut self, it: &Item) -> Option<Geo> {
+    pub(super) fn item_geo(&mut self, it: &Item) -> Option<Geo> {
         let (w, h) = (self.project.canvas.width as f32, self.project.canvas.height as f32);
         if it.is_generated() {
             let s = self.text_size(it)?;
@@ -241,9 +243,12 @@ impl Editor {
         let to_screen = |x: f32, y: f32| Pos2::new(canvas.left() + x * s, canvas.top() + y * s);
         let t = self.playhead;
         // com keyframes, o item como aparece neste instante
-        let sel_item = self.single().filter(|i| i.is_visual() && i.start <= t && t < i.end()).map(|i| i.at(t).into_owned());
-        let sel_geo = sel_item.as_ref().and_then(|i| self.item_geo(i));
         let resp = ui.interact(canvas.expand(40.0).intersect(outer), ui.id().with("stage"), Sense::click_and_drag());
+        // aba Máscara: as alças são as da máscara
+        let mask_mode = !self.stage.eyedrop.is_some() && self.mask_stage(&ui.painter_at(canvas.expand(40.0).intersect(outer)), &resp, canvas, t);
+        // a camada de ajuste não tem caixa própria para mover
+        let sel_item = if mask_mode { None } else { self.single().filter(|i| i.is_visual() && !i.is_adjust() && i.start <= t && t < i.end()).map(|i| i.at(t).into_owned()) };
+        let sel_geo = sel_item.as_ref().and_then(|i| self.item_geo(i));
         let handles = sel_geo.map(|g| {
             let c = g.corners().map(|(x, y)| to_screen(x, y));
             let center = to_screen(g.cx, g.cy);
@@ -260,7 +265,7 @@ impl Editor {
             let y = (pos.y - canvas.top()) / s;
             let items: Vec<Item> = visible_at(&ed.project, t).into_iter().map(|i| i.at(t).into_owned()).collect();
             for it in items.iter().rev() {
-                if ed.project.is_locked(it.id) {
+                if ed.project.is_locked(it.id) || it.is_adjust() {
                     continue;
                 }
                 if let Some(g) = ed.item_geo(it) {
@@ -308,8 +313,8 @@ impl Editor {
                 self.stage.eyedrop = None;
             }
         }
-        if eyedropping {
-            // nada de mover/selecionar enquanto escolhe a cor
+        if eyedropping || mask_mode {
+            // nada de mover/selecionar enquanto escolhe a cor ou mexe na máscara
         } else if resp.drag_started() {
             let origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or_default();
             self.pause();
@@ -337,7 +342,7 @@ impl Editor {
                 }
             }
         }
-        if resp.clicked() && !eyedropping {
+        if resp.clicked() && !eyedropping && !mask_mode {
             if let Some(pos) = resp.interact_pointer_pos() {
                 let keep = handles.is_some_and(|h| pos.distance(h.3) < 12.0 || h.0.iter().any(|c| pos.distance(*c) < 12.0));
                 if !keep {
@@ -421,8 +426,10 @@ impl Editor {
         if self.stage.guides.1 {
             canvas_painter.line_segment([Pos2::new(canvas.left(), canvas.center().y), Pos2::new(canvas.right(), canvas.center().y)], Stroke::new(1.0_f32, p.warning));
         }
-        let cur = self.single().filter(|i| i.is_visual() && i.start <= t && t < i.end()).map(|i| i.at(t).into_owned());
-        if let Some(g) = cur.as_ref().and_then(|i| self.item_geo(i)) {
+        let cur = if mask_mode { None } else { self.single().filter(|i| i.is_visual() && !i.is_adjust() && i.start <= t && t < i.end()).map(|i| i.at(t).into_owned()) };
+        if mask_mode {
+            // a máscara já se desenhou
+        } else if let Some(g) = cur.as_ref().and_then(|i| self.item_geo(i)) {
             let c = g.corners().map(|(x, y)| to_screen(x, y));
             let center = to_screen(g.cx, g.cy);
             let outline = Stroke::new(1.5_f32, p.primary);
@@ -442,7 +449,7 @@ impl Editor {
             let ids = self.sel.clone();
             for id in ids {
                 let Some(it) = self.project.item(id).map(|i| i.at(t).into_owned()) else { continue };
-                if !(it.is_visual() && it.start <= t && t < it.end()) {
+                if !(it.is_visual() && !it.is_adjust() && it.start <= t && t < it.end()) {
                     continue;
                 }
                 if let Some(g) = self.item_geo(&it) {

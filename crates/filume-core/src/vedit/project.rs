@@ -420,20 +420,70 @@ impl Default for ChromaKey {
 pub enum Blend {
     #[default]
     Normal,
-    Screen,
+    Darken,
     Multiply,
+    ColorBurn,
+    Lighten,
+    Screen,
+    ColorDodge,
+    Add,
     Overlay,
+    SoftLight,
+    HardLight,
+    Difference,
+    Exclusion,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
 }
 
 impl Blend {
-    pub const ALL: [Blend; 4] = [Blend::Normal, Blend::Screen, Blend::Multiply, Blend::Overlay];
+    /// Os 17 modos, agrupados como no Premiere/CapCut (escurecer, clarear,
+    /// contraste, diferença, cor).
+    pub const ALL: [Blend; 17] = [
+        Blend::Normal,
+        Blend::Darken,
+        Blend::Multiply,
+        Blend::ColorBurn,
+        Blend::Lighten,
+        Blend::Screen,
+        Blend::ColorDodge,
+        Blend::Add,
+        Blend::Overlay,
+        Blend::SoftLight,
+        Blend::HardLight,
+        Blend::Difference,
+        Blend::Exclusion,
+        Blend::Hue,
+        Blend::Saturation,
+        Blend::Color,
+        Blend::Luminosity,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Blend::Normal => "Normal",
-            Blend::Screen => "Clarear",
+            Blend::Darken => "Escurecer",
             Blend::Multiply => "Multiplicar",
+            Blend::ColorBurn => "Escurecer cor",
+            Blend::Lighten => "Clarear",
+            Blend::Screen => "Tela",
+            Blend::ColorDodge => "Clarear cor",
+            Blend::Add => "Adicionar",
             Blend::Overlay => "Sobrepor",
+            Blend::SoftLight => "Luz suave",
+            Blend::HardLight => "Luz forte",
+            Blend::Difference => "Diferença",
+            Blend::Exclusion => "Exclusão",
+            Blend::Hue => "Matiz",
+            Blend::Saturation => "Saturação",
+            Blend::Color => "Cor",
+            Blend::Luminosity => "Luminosidade",
         }
+    }
+    /// Começa um grupo novo no menu (separador antes).
+    pub fn group_start(self) -> bool {
+        matches!(self, Blend::Darken | Blend::Lighten | Blend::Overlay | Blend::Difference | Blend::Hue)
     }
 }
 
@@ -529,6 +579,9 @@ pub enum ItemKind {
     Image { asset: u64, duration: i64 },
     Text { text: String, style: TextStyle, duration: i64 },
     Shape { shape: Shape, duration: i64 },
+    /// Camada de ajuste: aplica cor, filtro, LUT e efeitos a tudo o que está
+    /// abaixo dela (respeitando opacidade, máscara e mesclagem).
+    Adjust { duration: i64 },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -579,6 +632,9 @@ pub struct Item {
     /// Keyframes: caminho da propriedade (`props::Info::path`) → canal.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub channels: std::collections::BTreeMap<String, super::keyframe::Channel>,
+    /// Máscara da camada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<super::mask::Mask>,
 }
 
 /// Marcador na régua (com nota, cor e duração opcional). Vira capítulo ao exportar.
@@ -631,12 +687,13 @@ impl Item {
             linked: None,
             reverse_of: None,
             channels: Default::default(),
+            mask: None,
         }
     }
     pub fn duration(&self) -> i64 {
         match &self.kind {
             ItemKind::Media { src_in, src_out, .. } => (((src_out - src_in) as f64) / self.speed.max(0.01)).round() as i64,
-            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration,
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } | ItemKind::Adjust { duration } => *duration,
         }
     }
     pub fn end(&self) -> i64 {
@@ -645,7 +702,7 @@ impl Item {
     pub fn asset(&self) -> Option<u64> {
         match &self.kind {
             ItemKind::Media { asset, .. } | ItemKind::Image { asset, .. } => Some(*asset),
-            ItemKind::Text { .. } | ItemKind::Shape { .. } => None,
+            ItemKind::Text { .. } | ItemKind::Shape { .. } | ItemKind::Adjust { .. } => None,
         }
     }
     /// Tem imagem (vídeo, foto ou texto).
@@ -662,6 +719,10 @@ impl Item {
             ItemKind::Image { .. } => true,
             _ => false,
         }
+    }
+    /// Camada de ajuste (não tem imagem própria; muda o que está abaixo).
+    pub fn is_adjust(&self) -> bool {
+        matches!(self.kind, ItemKind::Adjust { .. })
     }
     /// Imagem gerada (texto ou forma), com tamanho próprio.
     pub fn is_generated(&self) -> bool {
@@ -693,7 +754,7 @@ impl Item {
         let sp = self.speed;
         match &mut self.kind {
             ItemKind::Media { src_out, .. } => *src_out += (d as f64 * sp).round() as i64,
-            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration += d,
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } | ItemKind::Adjust { duration } => *duration += d,
         }
     }
     /// Move o começo em `d` (o fim fica).
@@ -704,7 +765,7 @@ impl Item {
         self.shift_keys(-d);
         match &mut self.kind {
             ItemKind::Media { src_in, .. } => *src_in += (d as f64 * sp).round() as i64,
-            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration -= d,
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } | ItemKind::Adjust { duration } => *duration -= d,
         }
     }
     /// Multiplicador de entrada/saída gradual (0..1) em `t`.
@@ -723,6 +784,7 @@ impl Item {
         match &self.kind {
             ItemKind::Text { text, .. } => text.lines().next().unwrap_or("").to_string(),
             ItemKind::Shape { shape, .. } => shape.kind.name().to_string(),
+            ItemKind::Adjust { .. } => "Ajuste".to_string(),
             _ => self.asset().and_then(|a| p.asset(a)).map(|a| a.name()).unwrap_or_default(),
         }
     }
@@ -1121,7 +1183,8 @@ impl Project {
             }
             (ItemKind::Image { duration: da, .. }, ItemKind::Image { duration: db, .. })
             | (ItemKind::Text { duration: da, .. }, ItemKind::Text { duration: db, .. })
-            | (ItemKind::Shape { duration: da, .. }, ItemKind::Shape { duration: db, .. }) => {
+            | (ItemKind::Shape { duration: da, .. }, ItemKind::Shape { duration: db, .. })
+            | (ItemKind::Adjust { duration: da }, ItemKind::Adjust { duration: db }) => {
                 *da = t - it.start;
                 *db = it.end() - t;
             }
@@ -1157,7 +1220,7 @@ impl Project {
                 *src_in = si.min(*src_out - MIN_LEN);
                 item.start = ns;
             }
-            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => {
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } | ItemKind::Adjust { duration } => {
                 *duration = it.end() - ns;
                 item.start = ns;
             }
@@ -1191,7 +1254,7 @@ impl Project {
             ItemKind::Media { src_out, .. } => {
                 *src_out = it.source_time(ne).min(max_src);
             }
-            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration = ne - it.start,
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } | ItemKind::Adjust { duration } => *duration = ne - it.start,
         }
         if free {
             // os seguintes são empurrados (ou puxados)

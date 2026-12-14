@@ -16,8 +16,7 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 Desde a separação, o FiMotion (`apps/filume-motion`) é só o editor. O player, o Dividir, o Comprimir, a legenda automática e a associação de vídeos ficaram no FiVID (`apps/filume-vid`).
 
-Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0, F1, F2 e F3 estão feitas (keyframes por propriedade com curvas e editor de curvas, além de tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades; ripple, Navalha/Roll/Slip/Slide, J/K/L, I/O com inserir/sobrescrever/levantar/extrair, marcadores e capítulos, congelar, reverso, recuperar áudio, tira de quadros e forma de onda). Próximas:
-- F4. Máscaras, camada de ajuste, 17 modos de mesclagem.
+Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0 a F4 estão feitas (máscaras prontas e livre com suavizar/expandir/inverter e keyframes, camada de ajuste, 17 modos de mesclagem; keyframes por propriedade com curvas e editor de curvas, além de tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades; ripple, Navalha/Roll/Slip/Slide, J/K/L, I/O com inserir/sobrescrever/levantar/extrair, marcadores e capítulos, congelar, reverso, recuperar áudio, tira de quadros e forma de onda). Próximas:
 - F5. Compositor na GPU (wgpu) e proxies.
 - F6. Legendas automáticas no editor, SRT/ASS, editar pela transcrição, remover silêncios, áudio (crossfade, LUFS, ducking, RNNoise), sequência aninhada.
 
@@ -37,6 +36,13 @@ Pendências da F3:
 - A mini-linha do tempo de keyframes (aba Animar) mostra o clipe inteiro, sem zoom próprio: em clipes longos as chaves próximas ficam juntas (use a linha do tempo principal com zoom).
 - "Voltar ao original" e "Zerar ajustes" mudam o valor fixo; numa propriedade animada valem as chaves.
 - Nada da F3 testado no Windows.
+
+Pendências da F4:
+- Máscara livre: as curvas usam tangentes automáticas (sem alças bezier manuais por ponto) e os pontos não aceitam keyframes (só posição, tamanho, giro, suavizar, expandir e cantos da máscara inteira).
+- Sem máscara de texto.
+- A camada de ajuste aplica a cor/efeitos ao quadro inteiro e depois recorta pela máscara (resultado certo; custo de quadro inteiro).
+- Na edição da máscara na prévia, a alça de canto pode ficar fora da área visível quando a máscara é maior que o clipe (use o painel).
+- Nada da F4 testado no Windows.
 
 Pendências da E2, que entram nessas fases:
 - O áudio não faz crossfade nas transições (F6).

@@ -129,6 +129,7 @@ fn kind_colors(p: &theme::Palette, it: &Item) -> (Color32, Color32) {
         ItemKind::Image { .. } => (p.secondary_container, p.on_secondary_container),
         ItemKind::Text { .. } => (theme::mix(p.surface_highest, p.warning, 0.35), p.text),
         ItemKind::Shape { .. } => (theme::mix(p.surface_highest, p.success, 0.35), p.text),
+        ItemKind::Adjust { .. } => (theme::mix(p.surface_highest, p.primary, 0.3), p.text),
     }
 }
 
@@ -1133,6 +1134,7 @@ impl Editor {
                     ItemKind::Image { .. } => icons::IMAGE,
                     ItemKind::Text { .. } => icons::TYPOGRAPHY,
                     ItemKind::Shape { .. } => icons::SHAPE,
+                    ItemKind::Adjust { .. } => icons::ADJUSTMENTS,
                 };
                 let txt = format!("{icon} {label}");
                 let g = label_clip.layout_no_wrap(txt, font_semibold(11.5), fg);

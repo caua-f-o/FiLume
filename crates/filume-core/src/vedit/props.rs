@@ -59,6 +59,14 @@ pub enum Prop {
     Filter,
     /// Intensidade de um efeito.
     Effect(EffectKind),
+    MaskX,
+    MaskY,
+    MaskW,
+    MaskH,
+    MaskRotation,
+    MaskRound,
+    MaskFeather,
+    MaskExpand,
 }
 
 impl Prop {
@@ -81,6 +89,9 @@ impl Prop {
         Prop::CropBottom,
     ];
 
+    /// Propriedades da máscara, na ordem do inspetor.
+    pub const MASK: [Prop; 8] = [Prop::MaskX, Prop::MaskY, Prop::MaskW, Prop::MaskH, Prop::MaskRotation, Prop::MaskRound, Prop::MaskFeather, Prop::MaskExpand];
+
     pub fn info(self) -> Info {
         use Unit::*;
         let i = |path, label, min, max, default, unit, animatable| Info { path, label, min, max, default, unit, animatable };
@@ -102,6 +113,14 @@ impl Prop {
             Prop::CropRight => i("transform.crop.right", "Direita", 0.0, 0.45, 0.0, Percent, false),
             Prop::CropBottom => i("transform.crop.bottom", "Embaixo", 0.0, 0.45, 0.0, Percent, false),
             Prop::Filter => i("filter.amount", "Filtro", 0.0, 1.0, 0.0, Percent, true),
+            Prop::MaskX => i("mask.x", "Máscara: horizontal", -1.0, 1.0, 0.0, Offset, true),
+            Prop::MaskY => i("mask.y", "Máscara: vertical", -1.0, 1.0, 0.0, Offset, true),
+            Prop::MaskW => i("mask.w", "Máscara: largura", 0.01, 3.0, 0.5, Percent, true),
+            Prop::MaskH => i("mask.h", "Máscara: altura", 0.01, 3.0, 0.5, Percent, true),
+            Prop::MaskRotation => i("mask.rotation", "Máscara: girar", -180.0, 180.0, 0.0, Degrees, true),
+            Prop::MaskRound => i("mask.round", "Máscara: cantos", 0.0, 1.0, 0.0, Percent, true),
+            Prop::MaskFeather => i("mask.feather", "Máscara: suavizar", 0.0, 1.0, 0.0, Percent, true),
+            Prop::MaskExpand => i("mask.expand", "Máscara: expandir", -0.5, 0.5, 0.0, Signed, true),
             Prop::Effect(k) => {
                 let path = match k {
                     EffectKind::Blur => "effects.blur",
@@ -124,6 +143,7 @@ impl Prop {
         Prop::ALL
             .into_iter()
             .chain([Prop::Filter])
+            .chain(Prop::MASK)
             .chain(EffectKind::ALL.into_iter().map(Prop::Effect))
             .find(|p| p.info().path == path)
     }
@@ -140,6 +160,7 @@ impl Prop {
                 v.push(p);
             }
         }
+        v.extend(Prop::MASK.into_iter().filter(|p| p.applies(it)));
         v
     }
 
@@ -150,6 +171,19 @@ impl Prop {
             Prop::CropLeft | Prop::CropTop | Prop::CropRight | Prop::CropBottom => it.is_visual() && !it.is_generated(),
             Prop::Filter => it.is_visual() && it.filter.is_some(),
             Prop::Effect(k) => it.effects.iter().any(|e| e.kind == k),
+            Prop::MaskX | Prop::MaskY | Prop::MaskW | Prop::MaskH | Prop::MaskRotation | Prop::MaskRound | Prop::MaskFeather | Prop::MaskExpand => {
+                let Some(m) = &it.mask else { return false };
+                use super::mask::MaskKind as K;
+                match self {
+                    Prop::MaskW => m.kind.has_width(),
+                    Prop::MaskH => m.kind.has_height(),
+                    Prop::MaskX => m.kind != K::Cinema,
+                    Prop::MaskRound => m.kind == K::Rect,
+                    _ => true,
+                }
+            }
+            // a camada de ajuste não tem posição, tamanho nem giro próprios
+            Prop::X | Prop::Y | Prop::Scale | Prop::Rotation => it.is_visual() && !it.is_adjust(),
             _ => it.is_visual(),
         }
     }
@@ -174,6 +208,19 @@ impl Prop {
             Prop::CropBottom => it.tf.crop[3],
             Prop::Filter => it.filter.map(|f| f.1).unwrap_or(0.0),
             Prop::Effect(k) => it.effects.iter().find(|e| e.kind == k).map(|e| e.amount).unwrap_or(0.0),
+            _ => match &it.mask {
+                Some(m) => match self {
+                    Prop::MaskX => m.x,
+                    Prop::MaskY => m.y,
+                    Prop::MaskW => m.w,
+                    Prop::MaskH => m.h,
+                    Prop::MaskRotation => m.rotation,
+                    Prop::MaskRound => m.round,
+                    Prop::MaskFeather => m.feather,
+                    _ => m.expand,
+                },
+                None => self.info().default,
+            },
         }
     }
 
@@ -190,6 +237,19 @@ impl Prop {
                 Some(e) => &mut e.amount,
                 None => return,
             },
+            Prop::MaskX | Prop::MaskY | Prop::MaskW | Prop::MaskH | Prop::MaskRotation | Prop::MaskRound | Prop::MaskFeather | Prop::MaskExpand => {
+                let Some(m) = &mut it.mask else { return };
+                match self {
+                    Prop::MaskX => &mut m.x,
+                    Prop::MaskY => &mut m.y,
+                    Prop::MaskW => &mut m.w,
+                    Prop::MaskH => &mut m.h,
+                    Prop::MaskRotation => &mut m.rotation,
+                    Prop::MaskRound => &mut m.round,
+                    Prop::MaskFeather => &mut m.feather,
+                    _ => &mut m.expand,
+                }
+            }
             Prop::X => &mut it.tf.x,
             Prop::Y => &mut it.tf.y,
             Prop::Scale => &mut it.tf.scale,
@@ -459,6 +519,26 @@ mod tests {
         plain.toggle_key(Prop::X, 0);
         let back: Item = serde_json::from_str(&serde_json::to_string(&plain).unwrap()).unwrap();
         assert!(back.is_animated(Prop::X));
+    }
+
+    #[test]
+    fn mask_props() {
+        use crate::vedit::mask::{Mask, MaskKind};
+        let mut it = video();
+        assert!(!Prop::MaskX.applies(&it));
+        it.mask = Some(Mask::new(MaskKind::Rect));
+        assert!(Prop::animatable_for(&it).contains(&Prop::MaskFeather));
+        assert!(Prop::MaskRound.applies(&it));
+        for p in Prop::MASK {
+            assert_eq!(Prop::from_path(p.info().path), Some(p));
+        }
+        it.toggle_key(Prop::MaskX, 0);
+        it.set_value(Prop::MaskX, SEC, 0.4);
+        assert!((it.at(SEC / 2).mask.as_ref().unwrap().x - 0.2).abs() < 1e-5);
+        it.mask = Some(Mask::new(MaskKind::Split));
+        assert!(!Prop::MaskW.applies(&it) && !Prop::MaskRound.applies(&it) && Prop::MaskRotation.applies(&it));
+        let adj = Item::new(3, 0, ItemKind::Adjust { duration: SEC });
+        assert!(!Prop::X.applies(&adj) && Prop::Exposure.applies(&adj) && Prop::Opacity.applies(&adj));
     }
 
     #[test]

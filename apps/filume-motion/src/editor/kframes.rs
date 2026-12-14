@@ -112,7 +112,13 @@ impl Editor {
         };
         let mut props: Vec<Prop> = Prop::animatable_for(&it).into_iter().filter(|p| it.is_animated(*p)).collect();
         if props.is_empty() {
-            props = if it.is_visual() { vec![Prop::X, Prop::Y, Prop::Scale] } else { vec![Prop::Volume] };
+            props = if it.is_adjust() {
+                vec![Prop::Opacity]
+            } else if it.is_visual() {
+                vec![Prop::X, Prop::Y, Prop::Scale]
+            } else {
+                vec![Prop::Volume]
+            };
         }
         let any_here = props.iter().any(|p| it.channel(*p).is_some_and(|c| c.key_at(t).is_some()));
         let Some(x) = self.project.item_mut(it.id) else { return };

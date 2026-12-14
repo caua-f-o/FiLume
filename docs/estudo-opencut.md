@@ -180,10 +180,19 @@ Como ficou a F3:
 - Testes: canal (interpolação, bezier, set/remove/move/split), item (chaves, serde), projeto (dividir, aparar, velocidade, congelar), compositor (opacidade e posição animadas) e áudio real (volume animado no mixer).
 - Pendente: a curva de um trecho cortado pela divisão é aproximada (a mesma nos dois lados, como no OpenCut); a mini-linha do tempo não tem zoom próprio; nada testado no Windows.
 
-### F4. Máscaras, camadas de ajuste e mesclagem
+### F4. Máscaras, camadas de ajuste e mesclagem (feita, dez/2026)
 - Máscaras prontas e livre (bezier), com *feather*, expandir e inverter; keyframes na máscara.
 - Item "Ajuste" (camada de ajuste) que aplica cor e efeitos a tudo abaixo.
 - Os 17 modos de mesclagem.
+
+Como ficou a F4:
+- Máscaras (`vedit/mask.rs`): `Item::mask: Option<Mask>` com tipo (Retângulo com cantos, Elipse, Losango, Estrela, Coração, Cinema, Divisão, Livre), centro/tamanho em frações da caixa do item (acompanha mover, escalar e girar o item), giro, suavizar, expandir e inverter. A cobertura vem de uma distância com sinal (SDF), como no OpenCut: analítica para retângulo/elipse/cinema/divisão; para os polígonos (losango, estrela, coração, livre) a distância é calculada numa grade de até ~300 amostras e interpolada, o que deixa o custo igual ao das formas analíticas (~40 ms por quadro 1080p na CPU, o mesmo de uma camada sem máscara). A livre é um caminho fechado de pontos "curva" (bezier com tangentes automáticas de Catmull-Rom) ou "canto"; não há alças manuais por ponto. Aplicada no `draw_masked` do compositor, por pixel, no espaço da camada.
+- Keyframes: `mask.x`, `mask.y`, `mask.w`, `mask.h`, `mask.rotation`, `mask.round`, `mask.feather`, `mask.expand` no registro de propriedades. Os pontos da livre não são animáveis.
+- Camada de ajuste: `ItemKind::Adjust { duration }`. No compositor, o quadro montado até ali passa por `fx::apply` (cor, filtro, LUT, efeitos) e volta por cima com a opacidade, a mesclagem e a máscara do item (máscara no espaço da tela). Não tem posição/tamanho próprios e não é escolhida clicando na prévia. Efeitos de movimento (Ken Burns, rolagem) ficam de fora.
+- Mesclagem: 17 modos do W3C Compositing (Normal; Escurecer, Multiplicar, Escurecer cor; Clarear, Tela, Clarear cor, Adicionar; Sobrepor, Luz suave, Luz forte; Diferença, Exclusão; Matiz, Saturação, Cor, Luminosidade). Os nomes antigos do `.fimotion` (`Screen`, `Multiply`, `Overlay`) continuam valendo.
+- Interface: aba Máscara no inspetor; na prévia, com a aba aberta, contorno amarelo, contorno tracejado do suavizar, alças de mover/largura/altura/canto/girar e os pontos da livre. Camada de ajuste no topo da aba Formas. Mesclagem num menu agrupado com dica de cada modo.
+- Testes: máscaras (todas as formas, suavizar, expandir, inverter, girar, livre com curva/canto, serde), valores de referência dos 17 modos, máscara no compositor (inclusive animada), camada de ajuste (opacidade, máscara, duração, camada acima não afetada) e propriedades da máscara.
+- Pendente: alças bezier manuais na máscara livre; máscara de texto (a do OpenCut); camadas de ajuste também processam a área fora da máscara (custo, não resultado); nada testado no Windows.
 
 ### F5. Desempenho (GPU)
 - Compositor wgpu (o egui já usa wgpu), com efeitos como passes, no modelo do `crates/effects` do OpenCut. A CPU fica como alternativa e como referência dos testes de ouro.

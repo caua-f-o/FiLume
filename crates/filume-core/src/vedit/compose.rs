@@ -5,6 +5,7 @@
 use super::media::{Frame, Reader};
 use super::fx::{self, Extra, Lut3};
 use super::project::{AnimKind, Asset, AssetKind, Background, Blend, EffectKind, Fit, Item, ItemKind, Project, Shape, ShapeKind, TransKind};
+use super::mask::Prepared;
 use super::text;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -215,6 +216,17 @@ impl Geo {
         let f = |lx: f32, ly: f32| (self.cx + lx * c - ly * s, self.cy + lx * s + ly * c);
         [f(-self.hw, -self.hh), f(self.hw, -self.hh), f(self.hw, self.hh), f(-self.hw, self.hh)]
     }
+    /// Ponto da camada (centro em 0, 0; antes de girar) → saída.
+    pub fn to_out(&self, lx: f32, ly: f32) -> (f32, f32) {
+        let (s, c) = self.rot.to_radians().sin_cos();
+        (self.cx + lx * c - ly * s, self.cy + lx * s + ly * c)
+    }
+    /// Ponto da saída → camada (inverso de `to_out`).
+    pub fn to_local(&self, x: f32, y: f32) -> (f32, f32) {
+        let (s, c) = self.rot.to_radians().sin_cos();
+        let (dx, dy) = (x - self.cx, y - self.cy);
+        (dx * c + dy * s, -dx * s + dy * c)
+    }
     /// O ponto (da tela) está dentro da camada?
     pub fn contains(&self, x: f32, y: f32) -> bool {
         let (s, c) = self.rot.to_radians().sin_cos();
@@ -258,6 +270,9 @@ pub fn geometry(p: &Project, it: &Item, w: f32, h: f32, text_size: Option<(f32, 
             flip_v: tf.flip_v,
         });
     }
+    if it.is_adjust() {
+        return Some(full_geo(w, h));
+    }
     let (nw, nh) = natural(p, it)?;
     let [l, t, r, b] = tf.crop.map(|c| c.clamp(0.0, 0.95));
     let (u0, v0, u1, v1) = (l, t, (1.0 - r).max(l + 0.01), (1.0 - b).max(t + 0.01));
@@ -268,6 +283,11 @@ pub fn geometry(p: &Project, it: &Item, w: f32, h: f32, text_size: Option<(f32, 
     };
     let k = k0 * tf.scale.max(0.01);
     Some(Geo { cx, cy, hw: cw * k / 2.0, hh: ch * k / 2.0, rot: tf.rotation, u0, v0, u1, v1, flip_h: tf.flip_h, flip_v: tf.flip_v })
+}
+
+/// A tela inteira (camada de ajuste, fundo desfocado).
+pub fn full_geo(w: f32, h: f32) -> Geo {
+    Geo { cx: w / 2.0, cy: h / 2.0, hw: w / 2.0, hh: h / 2.0, rot: 0.0, u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0, flip_h: false, flip_v: false }
 }
 
 /// Tamanho em pixels de uma forma numa tela de `w` × `h`.
@@ -341,23 +361,115 @@ pub fn draw(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32) {
 }
 
 #[inline]
-fn blend_px(mode: Blend, d: f32, s: f32) -> f32 {
+fn lum(c: [f32; 3]) -> f32 {
+    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+}
+
+#[inline]
+fn clip_color(c: [f32; 3]) -> [f32; 3] {
+    let l = lum(c);
+    let n = c[0].min(c[1]).min(c[2]);
+    let x = c[0].max(c[1]).max(c[2]);
+    let mut o = c;
+    if n < 0.0 && l - n > 1e-6 {
+        o = o.map(|v| l + (v - l) * l / (l - n));
+    }
+    if x > 1.0 && x - l > 1e-6 {
+        o = o.map(|v| l + (v - l) * (1.0 - l) / (x - l));
+    }
+    o
+}
+
+#[inline]
+fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
+    let d = l - lum(c);
+    clip_color(c.map(|v| v + d))
+}
+
+#[inline]
+fn sat(c: [f32; 3]) -> f32 {
+    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+}
+
+#[inline]
+fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
+    let (n, x) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+    if x - n <= 1e-6 {
+        return [0.0; 3];
+    }
+    c.map(|v| (v - n) * s / (x - n))
+}
+
+/// Um canal (0..1) dos modos separáveis (fórmulas do W3C Compositing).
+#[inline]
+fn blend_ch(mode: Blend, d: f32, s: f32) -> f32 {
     match mode {
-        Blend::Normal => s,
-        Blend::Screen => 255.0 - (255.0 - d) * (255.0 - s) / 255.0,
-        Blend::Multiply => d * s / 255.0,
-        Blend::Overlay => {
-            if d < 128.0 {
-                2.0 * d * s / 255.0
+        Blend::Darken => d.min(s),
+        Blend::Multiply => d * s,
+        Blend::ColorBurn => {
+            if d >= 1.0 {
+                1.0
+            } else if s <= 0.0 {
+                0.0
             } else {
-                255.0 - 2.0 * (255.0 - d) * (255.0 - s) / 255.0
+                1.0 - ((1.0 - d) / s).min(1.0)
             }
         }
+        Blend::Lighten => d.max(s),
+        Blend::Screen => d + s - d * s,
+        Blend::ColorDodge => {
+            if d <= 0.0 {
+                0.0
+            } else if s >= 1.0 {
+                1.0
+            } else {
+                (d / (1.0 - s)).min(1.0)
+            }
+        }
+        Blend::Add => (d + s).min(1.0),
+        Blend::Overlay => blend_ch(Blend::HardLight, s, d),
+        Blend::HardLight => {
+            if s <= 0.5 {
+                d * 2.0 * s
+            } else {
+                let s2 = 2.0 * s - 1.0;
+                d + s2 - d * s2
+            }
+        }
+        Blend::SoftLight => {
+            if s <= 0.5 {
+                d - (1.0 - 2.0 * s) * d * (1.0 - d)
+            } else {
+                let dd = if d <= 0.25 { ((16.0 * d - 12.0) * d + 4.0) * d } else { d.sqrt() };
+                d + (2.0 * s - 1.0) * (dd - d)
+            }
+        }
+        Blend::Difference => (d - s).abs(),
+        Blend::Exclusion => d + s - 2.0 * d * s,
+        _ => s,
+    }
+}
+
+/// Cor mesclada (0..1) de `s` (camada) sobre `d` (o que está embaixo).
+#[inline]
+pub fn blend3(mode: Blend, d: [f32; 3], s: [f32; 3]) -> [f32; 3] {
+    match mode {
+        Blend::Normal => s,
+        Blend::Hue => set_lum(set_sat(s, sat(d)), lum(d)),
+        Blend::Saturation => set_lum(set_sat(d, sat(s)), lum(d)),
+        Blend::Color => set_lum(s, lum(d)),
+        Blend::Luminosity => set_lum(d, lum(s)),
+        _ => [blend_ch(mode, d[0], s[0]), blend_ch(mode, d[1], s[1]), blend_ch(mode, d[2], s[2])],
     }
 }
 
 /// Como `draw`, com modo de mesclagem e recorte (x0, y0, x1, y1) na saída.
 pub fn draw_ex(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32, mode: Blend, clip: Option<[f32; 4]>) {
+    draw_masked(dst, img, g, opacity, mode, clip, None)
+}
+
+/// Como `draw_ex`, com máscara (no espaço da camada).
+pub fn draw_masked(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32, mode: Blend, clip: Option<[f32; 4]>, mask: Option<&Prepared>) {
     if img.w == 0 || img.h == 0 || opacity <= 0.0 || g.hw <= 0.0 || g.hh <= 0.0 {
         return;
     }
@@ -403,6 +515,13 @@ pub fn draw_ex(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32, mode: Blend,
                 if cov <= 0.0 {
                     continue;
                 }
+                let cov = match mask {
+                    Some(m) => cov * m.coverage(lx, ly),
+                    None => cov,
+                };
+                if cov <= 0.0 {
+                    continue;
+                }
                 let mut fu = (lx / g.hw + 1.0) * 0.5;
                 let mut fv = (ly / g.hh + 1.0) * 0.5;
                 if g.flip_h {
@@ -419,10 +538,17 @@ pub fn draw_ex(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32, mode: Blend,
                     continue;
                 }
                 let o = &mut row[px as usize * 4..px as usize * 4 + 4];
-                for k in 0..3 {
-                    let d = o[k] as f32;
-                    let c = blend_px(mode, d, sp[k]);
-                    o[k] = (d * (1.0 - a) + c * a).round().clamp(0.0, 255.0) as u8;
+                if mode == Blend::Normal {
+                    for k in 0..3 {
+                        let d = o[k] as f32;
+                        o[k] = (d * (1.0 - a) + sp[k] * a).round().clamp(0.0, 255.0) as u8;
+                    }
+                } else {
+                    let d = [o[0] as f32 / 255.0, o[1] as f32 / 255.0, o[2] as f32 / 255.0];
+                    let c = blend3(mode, d, [sp[0] / 255.0, sp[1] / 255.0, sp[2] / 255.0]);
+                    for k in 0..3 {
+                        o[k] = ((d[k] * (1.0 - a) + c[k] * a) * 255.0).round().clamp(0.0, 255.0) as u8;
+                    }
                 }
                 o[3] = 255;
             }
@@ -794,20 +920,7 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
                                 *c = (*c as f32 * 0.7) as u8;
                             }
                         }
-                        let full = Geo {
-                            cx: wf / 2.0,
-                            cy: hf / 2.0,
-                            hw: wf / 2.0,
-                            hh: hf / 2.0,
-                            rot: 0.0,
-                            u0: 0.0,
-                            v0: 0.0,
-                            u1: 1.0,
-                            v1: 1.0,
-                            flip_h: false,
-                            flip_v: false,
-                        };
-                        draw(&mut base, &small, &full, 1.0);
+                        draw(&mut base, &small, &full_geo(wf, hf), 1.0);
                     }
                 }
             }
@@ -828,6 +941,18 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
         if op <= 0.003 {
             continue;
         }
+        let ex = Extra { dark: m.dark, light: m.light, blur: m.blur };
+        if it.is_adjust() {
+            // camada de ajuste: o quadro até aqui, ajustado, volta por cima
+            if !fx::active(it) && ex.dark <= 0.0 && ex.light <= 0.0 && ex.blur <= 0.3 && it.blend == Blend::Normal {
+                continue;
+            }
+            let lut = it.lut.as_ref().and_then(|l| src.lut(&l.path));
+            let adjusted = fx::apply(&out, it, t - it.start, lut.as_deref(), ex, 1.0, wf.min(hf));
+            let mask = it.mask.as_ref().map(|mk| mk.prepare(wf, hf));
+            draw_masked(&mut out, &adjusted, &full_geo(wf, hf), op, it.blend, m.clip, mask.as_ref());
+            continue;
+        }
         let (img, g, generated) = match &it.kind {
             ItemKind::Text { text, style, .. } => {
                 let px = style.size * hf * it.tf.scale.max(0.01);
@@ -835,6 +960,7 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
                 let Some(g) = geometry(p, it, wf, hf, Some((img.w as f32, img.h as f32))) else { continue };
                 (img, finish_geo(g, it, t, &m, wf, hf), true)
             }
+            ItemKind::Adjust { .. } => continue,
             ItemKind::Shape { shape, .. } => {
                 let (sw, sh, border) = shape_size(shape, wf, hf, it.tf.scale);
                 let img = src.shape(shape, sw, sh, border);
@@ -849,7 +975,6 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
             }
         };
         let mut g = g;
-        let ex = Extra { dark: m.dark, light: m.light, blur: m.blur };
         let img = if fx::active(it) || ex.dark > 0.0 || ex.light > 0.0 || ex.blur > 0.3 {
             let lut = it.lut.as_ref().and_then(|l| src.lut(&l.path));
             // pixels da imagem por pixel da tela
@@ -864,7 +989,8 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
             g.cx = (g.cx - g.hw).round() + g.hw;
             g.cy = (g.cy - g.hh).round() + g.hh;
         }
-        draw_ex(&mut out, &img, &g, op, it.blend, m.clip);
+        let mask = it.mask.as_ref().map(|mk| mk.prepare(2.0 * g.hw, 2.0 * g.hh));
+        draw_masked(&mut out, &img, &g, op, it.blend, m.clip, mask.as_ref());
     }
     if src.tick % 30 == 0 {
         src.gc();
@@ -1063,6 +1189,115 @@ mod tests {
         // sem estar colado, não há transição
         p.move_items(&[2], 500_000, 0);
         assert_eq!(at(&compose(&p, 2_100_000, 32, 18, &mut s), 16, 9), vec![0, 0, 0]);
+    }
+
+    #[test]
+    fn blend_modes_match_reference_values() {
+        let (d, s) = ([0.8, 0.5, 0.2], [0.4, 0.6, 0.9]);
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+        assert!(near(blend3(Blend::Darken, d, s), [0.4, 0.5, 0.2]));
+        assert!(near(blend3(Blend::Lighten, d, s), [0.8, 0.6, 0.9]));
+        assert!(near(blend3(Blend::Multiply, d, s), [0.32, 0.3, 0.18]));
+        assert!(near(blend3(Blend::Screen, d, s), [0.88, 0.8, 0.92]));
+        assert!(near(blend3(Blend::Add, d, s), [1.0, 1.0, 1.0_f32.min(1.1)]));
+        assert!(near(blend3(Blend::Difference, d, s), [0.4, 0.1, 0.7]));
+        assert!(near(blend3(Blend::Exclusion, d, s), [0.56, 0.5, 0.74]));
+        // sobrepor = luz forte com as camadas trocadas
+        assert!(near(blend3(Blend::Overlay, d, s), blend3(Blend::HardLight, s, d)));
+        assert!(near(blend3(Blend::ColorDodge, [0.5; 3], [0.5; 3]), [1.0; 3]));
+        assert!(near(blend3(Blend::ColorBurn, [0.5; 3], [0.5; 3]), [0.0; 3]));
+        // luz suave com 0,5 não muda nada
+        assert!(near(blend3(Blend::SoftLight, d, [0.5; 3]), d));
+        // luminosidade: cinza da camada, cor de baixo → cinza
+        let l = blend3(Blend::Luminosity, [1.0, 0.0, 0.0], [0.5; 3]);
+        assert!((lum(l) - 0.5).abs() < 1e-3);
+        // cor: matiz/saturação da camada, brilho de baixo
+        let c = blend3(Blend::Color, [0.5; 3], [1.0, 0.0, 0.0]);
+        assert!(c[0] > c[1] && (lum(c) - 0.5).abs() < 1e-3, "{c:?}");
+        // saturação de um cinza deixa cinza
+        let g = blend3(Blend::Saturation, [0.3, 0.6, 0.9], [0.5; 3]);
+        assert!((g[0] - g[2]).abs() < 1e-3);
+        let h = blend3(Blend::Hue, [0.5; 3], [1.0, 0.0, 0.0]);
+        assert!(near(h, [0.5; 3]), "matiz sobre cinza: sem saturação, fica cinza");
+        // todos os 17 ficam em 0..1
+        for m in Blend::ALL {
+            let o = blend3(m, d, s);
+            assert!(o.iter().all(|v| (-1e-4..=1.0001).contains(v)), "{m:?} {o:?}");
+        }
+    }
+
+    #[test]
+    fn mask_on_layer_and_adjustment_layer() {
+        use crate::vedit::mask::{Mask, MaskKind};
+        let at = |f: &Frame, x: u32, y: u32| f.px[((y * f.w + x) * 4) as usize..][..3].to_vec();
+        // forma branca na tela inteira com máscara elíptica no meio
+        let mut p = Project::new("t");
+        p.canvas.background = Background::Color([0, 0, 0, 255]);
+        let mut it = full_shape(1, 0, [255, 255, 255, 255]);
+        it.mask = Some(Mask::new(MaskKind::Ellipse));
+        p.place(it, 0);
+        let mut s = Sources::new(false);
+        let f = compose(&p, 500_000, 160, 90, &mut s);
+        assert_eq!(at(&f, 80, 45), vec![255, 255, 255]);
+        assert_eq!(at(&f, 5, 5), vec![0, 0, 0]);
+        // invertida
+        p.item_mut(1).unwrap().mask.as_mut().unwrap().invert = true;
+        let f = compose(&p, 500_000, 160, 90, &mut s);
+        assert_eq!(at(&f, 80, 45), vec![0, 0, 0]);
+        assert_eq!(at(&f, 5, 5), vec![255, 255, 255]);
+        // máscara animada: anda para a direita
+        {
+            let it = p.item_mut(1).unwrap();
+            it.mask.as_mut().unwrap().invert = false;
+            it.toggle_key(crate::vedit::props::Prop::MaskX, 0);
+            it.set_value(crate::vedit::props::Prop::MaskX, 1_000_000, 0.3);
+        }
+        let f = compose(&p, 1_000_000, 160, 90, &mut s);
+        assert_eq!(at(&f, 80 + 48, 45), vec![255, 255, 255]);
+        assert_eq!(at(&f, 60, 45), vec![0, 0, 0]);
+
+        // camada de ajuste: cinza embaixo, ajuste P&B... aqui exposição para cima
+        let mut p = Project::new("t");
+        p.canvas.background = Background::Color([0, 0, 0, 255]);
+        p.place(full_shape(1, 0, [100, 100, 100, 255]), 0);
+        let mut adj = Item::new(2, 0, ItemKind::Adjust { duration: 2_000_000 });
+        adj.color.exposure = 0.5;
+        p.place(adj, 0);
+        assert_eq!(p.tracks.len(), 2);
+        let base = 100;
+        let f = compose(&p, 500_000, 64, 36, &mut s);
+        let lit = at(&f, 32, 18)[0];
+        assert!(lit > base + 30, "o ajuste clareia o que está embaixo: {lit}");
+        // metade da opacidade: no meio do caminho
+        p.item_mut(2).unwrap().opacity = 0.5;
+        let half = at(&compose(&p, 500_000, 64, 36, &mut s), 32, 18)[0];
+        assert!(half > base + 10 && half < lit - 10, "{half} {lit}");
+        // só dentro da máscara (metade de cima)
+        {
+            let a = p.item_mut(2).unwrap();
+            a.opacity = 1.0;
+            a.mask = Some(Mask::new(MaskKind::Split));
+        }
+        let f = compose(&p, 500_000, 64, 36, &mut s);
+        assert_eq!(at(&f, 32, 4)[0], lit);
+        assert_eq!(at(&f, 32, 32)[0], base as u8);
+        // fora do tempo do ajuste, nada muda
+        p.item_mut(2).unwrap().kind = ItemKind::Adjust { duration: 100_000 };
+        assert_eq!(at(&compose(&p, 500_000, 64, 36, &mut s), 32, 4)[0], base as u8);
+        // uma camada acima do ajuste não é afetada
+        let mut p = Project::new("t");
+        p.canvas.background = Background::Color([0, 0, 0, 255]);
+        let mut adj = Item::new(2, 0, ItemKind::Adjust { duration: 2_000_000 });
+        adj.color.exposure = 0.5;
+        p.place(adj, 0);
+        let mut top = full_shape(3, 0, [100, 100, 100, 255]);
+        if let ItemKind::Shape { shape, .. } = &mut top.kind {
+            shape.w = 0.5;
+            shape.h = 0.5;
+        }
+        p.tracks.insert(0, crate::vedit::project::Track { id: 99, items: vec![top], ..Default::default() });
+        let f = compose(&p, 500_000, 64, 36, &mut s);
+        assert_eq!(at(&f, 32, 18)[0], 100);
     }
 
     #[test]

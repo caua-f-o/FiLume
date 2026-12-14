@@ -333,6 +333,25 @@ FIMOTION (EDITOR DE VÍDEO)
       tempo (arraste para mover todos daquele instante; eles também
       servem de ponto de encaixe). Dividir, aparar e mudar a velocidade
       mantêm a animação no mesmo ponto do vídeo.
+    - Máscaras (aba Máscara): mostram só uma parte do clipe. Formas
+      prontas (retângulo com cantos arredondados, elipse, losango,
+      estrela, coração, faixas de cinema, divisão) ou Livre (pontos que
+      formam uma curva). Ajuste posição, largura, altura, giro, suavizar
+      (borda esfumada) e expandir no painel, ou arrastando as alças na
+      prévia (Shift mantém a proporção e gira de 15° em 15°); Inverter
+      mostra o lado de fora. Na Livre: arraste os pontos, clique duplo na
+      linha põe um ponto, clique duplo num ponto troca curva/canto e o
+      botão direito tira o ponto. Tudo, menos os pontos da Livre, aceita
+      keyframes (máscara que anda ou cresce).
+    - Camada de ajuste (Formas > Camada de ajuste): um clipe sem imagem
+      que aplica a cor, o filtro, a LUT e os efeitos dele a tudo o que está
+      nas trilhas abaixo, enquanto durar. Com opacidade, mesclagem e
+      máscara (por exemplo, preto e branco só numa parte da tela).
+    - Mesclagem (Geral): Normal; Escurecer, Multiplicar, Escurecer cor;
+      Clarear, Tela, Clarear cor, Adicionar; Sobrepor, Luz suave, Luz
+      forte; Diferença, Exclusão; Matiz, Saturação, Cor, Luminosidade.
+      As fórmulas são as do padrão W3C, as mesmas de Premiere, CapCut e
+      navegadores.
     - Palco: clique num item para selecionar; arraste para mover (gruda no
       centro), cantos para o tamanho, a alça de cima para girar (gruda em
       90°; com Shift, de 15 em 15°). Espaço toca/pausa, ← → andam um quadro
@@ -343,7 +362,7 @@ FIMOTION (EDITOR DE VÍDEO)
     - Propriedades (direita), em abas:
       Clique duplo no nome ou no valor de um ajuste volta ao padrão.
       Geral: caber/preencher, tamanho, posição, giro, espelhar, opacidade,
-      mesclagem (normal, clarear, multiplicar, sobrepor), imagem na imagem
+      mesclagem (17 modos), imagem na imagem
       (cantos prontos), recorte, velocidade de 0,1× a 16×, volume de 0 a
       200%, silenciar, separar o áudio, aparecer/sumir aos poucos.
       Cor: filtros prontos com intensidade; exposição, contraste,

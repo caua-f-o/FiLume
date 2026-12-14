@@ -16,6 +16,7 @@ pub mod home;
 mod inspector;
 mod keys_ui;
 mod kframes;
+mod maskui;
 mod ops;
 mod strip;
 mod library;
@@ -87,6 +88,7 @@ enum InspTab {
     General,
     Color,
     Effects,
+    Mask,
     Animate,
 }
 
