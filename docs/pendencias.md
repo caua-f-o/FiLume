@@ -4,11 +4,13 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 ## FiIMG
 
-### U5. Restauração de rostos (módulo opcional)
-- Componente baixável à parte (`engine-faces`), nunca obrigatório. Usa o mesmo Motor de IA (`engines/ai`).
-- Como funciona: detecta os rostos, restaura cada um com um modelo do tipo GFPGAN ou RestoreFormer e cola de volta com uma borda suave.
-- Opção "Restaurar rostos" no painel Melhorar resolução, desligada por padrão.
-- Licenças: só modelos com licença compatível com GPL-3.0. CodeFormer (licença não comercial S-Lab) não pode entrar.
+### U5. Restauração de rostos: feita
+- No painel Melhorar resolução, opção "Restaurar rostos" (módulo `engine-faces`).
+- Usa RetinaFace (MIT) para achar os rostos, alinhamento FFHQ, GFPGAN v1.4 (Apache-2.0) e máscara elíptica de borda suave.
+- Melhorias possíveis:
+  - segmentação do rosto (parsing) para a máscara;
+  - detectar em blocos rostos muito pequenos em fotos enormes;
+  - usar a foto original como fonte do rosto em vez da já ampliada.
 
 ## FiMotion: editor de vídeo
 

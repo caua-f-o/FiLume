@@ -202,3 +202,4 @@ CPU cpu
 ARROWS_HORIZONTAL arrows-horizontal
 ERASER eraser
 FOCUS_CENTERED focus-centered
+FACE_ID face-id

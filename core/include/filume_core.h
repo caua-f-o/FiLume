@@ -1033,6 +1033,33 @@ int fl_upscale_rgba(const uint8_t* rgba, int32_t w, int32_t h, const FlUpscaleOp
 /* Libera o modelo guardado entre chamadas (memória da placa). */
 void fl_upscale_release(void);
 
+/* ------------------------------------------------------------ restaurar rostos (IA)
+ * Detecta os rostos (RetinaFace), alinha cada um ao gabarito 512×512,
+ * restaura com GFPGAN v1.4 no Motor de IA e cola de volta com borda suave.
+ * Módulo opcional engine-faces (engines/ai/faces). */
+typedef struct FlFacesOptions {
+  const char* det_param; /* detector (.param/.bin) */
+  const char* det_bin;
+  const char* res_param; /* restaurador (.param/.bin) */
+  const char* res_bin;
+  float strength;        /* 0..1: mistura com o rosto original */
+  int32_t gpu;           /* -1 = automático · -2 = só CPU · >= 0 = placa */
+  int32_t threads;       /* CPU (0 = automático) */
+} FlFacesOptions;
+
+typedef struct FlFacesInfo {
+  int32_t faces;         /* rostos encontrados */
+  int32_t restored;      /* rostos restaurados */
+  char device[128];
+} FlFacesInfo;
+
+int fl_faces_available(void);
+/* Restaura no lugar (rgba w×h×4). 0 ok · 1 cancelado · < 0 erro
+ * (fl_last_error; -3 = motor ausente). Bloqueia: chame numa thread. */
+int fl_faces_restore(uint8_t* rgba, int32_t w, int32_t h, const FlFacesOptions* opts, FlUpscaleProgress progress,
+                     void* user, FlFacesInfo* info);
+void fl_faces_release(void);
+
 /* ------------------------------------------------------------ remover fundo (IA)
  * Recorte do assunto principal (BiRefNet no Motor de IA, engines/ai). A
  * máscara sai do modelo em 1024×1024 e é refinada na resolução da foto com um

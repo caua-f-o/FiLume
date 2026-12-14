@@ -55,6 +55,7 @@ Instalados pela central (Apps › Componentes):
                     baixar quando você abre uma ferramenta de IA pela 1ª vez.
     upscale\        "Melhorar resolução": modelos Real-ESRGAN (~50 MB; download ~55 MB com o motor).
     matte\          "Remover fundo": modelo BiRefNet lite (~105 MB; download ~90 MB com o motor).
+    faces\          "Restaurar rostos" (opcional): GFPGAN v1.4 e RetinaFace (~220 MB).
   fonts\           Fontes de métricas compatíveis do editor de texto do FiPDF.
   data\             Criada no primeiro uso: configurações, recentes e
                     downloads em andamento (modo portátil). Se a pasta não
@@ -364,6 +365,15 @@ MELHORAR RESOLUÇÃO (FiIMG)
     mapa) em poucos segundos e mostra Antes | Depois com uma divisória que
     você arrasta. A prévia também mede a velocidade do seu computador e
     mostra quanto tempo a imagem inteira vai levar.
+  * Restaurar rostos (opcional, desligado por padrão): depois da ampliação,
+    acha os rostos da foto e reconstrói olhos, pele, boca e cabelo perto do
+    rosto com outra IA (GFPGAN). Ótimo para fotos antigas, digitalizadas,
+    prints de vídeo e rostos pequenos em fotos de grupo. "Intensidade"
+    mistura com o rosto original (menos = mais fiel). Na 1ª vez em que é
+    ligada, o FiIMG oferece baixar os modelos de rostos (~220 MB). Em rostos
+    muito pequenos ou borrados, a IA pode inventar traços que não eram da
+    pessoa: confira na comparação e reduza a intensidade se preciso. Cada
+    rosto leva cerca de 1–2 s no processador.
   * "Melhorar a imagem inteira" mostra o progresso, o tempo restante e
     "Cancelar". Depois, "Salvar como…" grava em PNG (sem perda) ou JPEG
     com um nome novo, por exemplo "foto (2x).png": o original nunca é
@@ -852,5 +862,9 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   ncnn pelo FiLume (tools/upscale), em engines\ai\upscale.
   Modelo BiRefNet lite (MIT, ZhengPeng7), convertido para o ncnn pelo
   FiLume, em engines\ai\matte: remoção de fundo.
+  Modelos GFPGAN v1.4 (Apache-2.0, TencentARC; arquitetura "clean", sem o
+  código CUDA da NVIDIA) e RetinaFace MobileNet0.25 (MIT, facexlib),
+  convertidos para o ncnn pelo FiLume (tools/faces), em engines\ai\faces:
+  restauração de rostos.
   Onde obter o código-fonte dos componentes GPL/LGPL:
   CODIGO-FONTE-GPL-LGPL.txt

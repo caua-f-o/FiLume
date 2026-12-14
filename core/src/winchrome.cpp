@@ -19,7 +19,10 @@ struct Chrome {
   RECT maxbtn{0, 0, 0, 0};
   bool max_hover = false;
   bool max_down = false;
+  bool fullscreen = false;  // ocupando o monitor inteiro (tela cheia)
 };
+
+constexpr UINT kRefreshFrame = WM_APP + 0x2F1;
 
 std::recursive_mutex g_mx;
 std::map<HWND, Chrome> g_win;
@@ -61,6 +64,35 @@ LRESULT CALLBACK chrome_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   auto state = [&]() -> Chrome& { return g_win[h]; };
   switch (m) {
+    case WM_NCCALCSIZE: {
+      // O winit limita a área cliente de uma janela maximizada à área de
+      // trabalho (sem a barra de tarefas) — inclusive em tela cheia, quando a
+      // janela foi maximizada antes. Em tela cheia a janela cobre o monitor
+      // exato: aí a área cliente deve ser o monitor inteiro.
+      if (!w) break;
+      auto* p = reinterpret_cast<NCCALCSIZE_PARAMS*>(l);
+      RECT want = p->rgrc[0];
+      MONITORINFO mi{sizeof(mi)};
+      HMONITOR mon = MonitorFromRect(&want, MONITOR_DEFAULTTONEAREST);
+      bool fs = mon && GetMonitorInfoW(mon, &mi) && EqualRect(&want, &mi.rcMonitor);
+      bool was;
+      {
+        std::lock_guard<std::recursive_mutex> g(g_mx);
+        was = state().fullscreen;
+        state().fullscreen = fs;
+      }
+      if (fs) return 0;  // área cliente = janela inteira = monitor
+      LRESULT r = CallWindowProcW(prev, h, m, w, l);
+      // Saindo da tela cheia: recalcula o quadro de novo depois que o winit
+      // termina de restaurar a posição, para o conteúdo não ficar deslocado.
+      if (was) PostMessageW(h, kRefreshFrame, 0, 0);
+      return r;
+    }
+    case kRefreshFrame:
+      SetWindowPos(h, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+      redraw(h);
+      return 0;
     case WM_STYLECHANGING:
       // Sem WS_SYSMENU o DWM não desenha os botões nativos sobre o quadro estendido.
       if (w == (WPARAM)GWL_STYLE) reinterpret_cast<STYLESTRUCT*>(l)->styleNew &= ~WS_SYSMENU;

@@ -25,7 +25,7 @@
 #     engines/mpv/          motor de vídeo (libmpv + carregador do Vulkan)
 #     engines/whisper/      reconhecimento de fala (legenda automática do FiMotion)
 #     engines/ffmpeg/       motor de edição de vídeo (Dividir do FiMotion)
-#     engines/ai/           IA do FiIMG: motor ncnn, upscale/ (Real-ESRGAN), matte/ (BiRefNet)
+#     engines/ai/           IA do FiIMG: motor ncnn, upscale/ (Real-ESRGAN), matte/ (BiRefNet), faces/ (GFPGAN)
 #     engines/naps2/        NAPS2 portátil (pdfium, digitalização, OCR, e-mail)
 #     licenses/             licenças de terceiros
 #     LEIA-ME.txt
@@ -77,6 +77,10 @@ mkdir -p "$STAGE/engines/ai/upscale" "$STAGE/engines/ai/matte"
 cp "$AI/windows/filume_ai.dll" "$STAGE/engines/ai/"
 cp "$AI"/upscale/*.param "$AI"/upscale/*.bin "$STAGE/engines/ai/upscale/"
 cp "$AI"/matte/recorte.param "$AI"/matte/recorte.bin "$STAGE/engines/ai/matte/"
+# restauração de rostos (GFPGAN + RetinaFace): módulo opcional engine-faces
+[ -s "$AI/faces/restaurar.bin" ] || bash "$ROOT/tools/build_ai.sh" "$ROOT/target/ai-build" rostos
+mkdir -p "$STAGE/engines/ai/faces"
+cp "$AI"/faces/*.param "$AI"/faces/*.bin "$STAGE/engines/ai/faces/"
 cp "$AI"/LICENCA-*.txt "$STAGE/licenses/"
 cp -r "$NAPS2_DIR" "$STAGE/engines/naps2"
 # OCR em português já instalado (tools/fetch_ocr.sh): funciona sem internet

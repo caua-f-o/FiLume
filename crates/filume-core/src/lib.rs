@@ -22,6 +22,7 @@ pub mod modules;
 pub mod photo;
 pub mod upscale;
 pub mod matte;
+pub mod faces;
 pub mod scan;
 
 use std::ffi::{CStr, CString};

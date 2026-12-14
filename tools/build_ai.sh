@@ -12,10 +12,14 @@
 #      tools/matte/export.py + pnnx + tools/matte/packbin.py (python3 com
 #      torch, torchvision, timm, kornia, einops, transformers, safetensors e o
 #      pnnx 20261020 do pip).
+#   5. "rostos" (engine-faces): RetinaFace MobileNet0.25 (facexlib, MIT) e
+#      GFPGAN v1.4 (TencentARC, Apache-2.0; arquitetura "clean", sem o código
+#      NVIDIA de licença não comercial) convertidos por tools/faces/export.py
+#      + pnnx (python3 com torch e torchvision).
 # Fonte do ncnn: o zip "full-source" da versão (inclui o glslang).
 # Saída: dist-extra/ai/{linux,windows}/ (motor), dist-extra/ai/upscale/ e
 # dist-extra/ai/matte/ (modelos)
-# Uso: tools/build_ai.sh <pasta de trabalho> [linux|windows|todos|ampliacao|recorte]
+# Uso: tools/build_ai.sh <pasta de trabalho> [linux|windows|todos|ampliacao|recorte|rostos]
 set -euo pipefail
 WORK=$(realpath -m "${1:?pasta de trabalho}")
 WHICH=${2:-todos}
@@ -124,6 +128,35 @@ if [[ $WHICH == recorte || $WHICH == todos ]]; then
   sed -E 's/6="1,1,\/\/\(([0-9]+),0n\),0n"/0=1 1=1 2=\1/' "$C/birefnet.ncnn.param" > "$OUTROOT/matte/recorte.param"
   if grep -q '0n' "$OUTROOT/matte/recorte.param"; then echo "erro: expressão de Reshape não suportada" >&2; exit 1; fi
   python3 "$ROOT/tools/matte/packbin.py" "$C/birefnet.ncnn.param" "$C/birefnet.ncnn.bin" "$OUTROOT/matte/recorte.bin"
+fi
+
+if [[ $WHICH == rostos || $WHICH == todos ]]; then
+  D="$WORK/faces-src" C="$WORK/faces-conv" F="$OUTROOT/faces"
+  mkdir -p "$D" "$C" "$F"
+  # código das arquiteturas em versões fixas (só os .py; sem basicsr/facexlib)
+  G=https://raw.githubusercontent.com/TencentARC/GFPGAN/7552a7791caad982045a7bbe5634bbf1cd5c8679
+  X=https://raw.githubusercontent.com/xinntao/facexlib/260620ae93990a300f4b16448df9bb459f1caba9
+  fetch "$G/gfpgan/archs/gfpganv1_clean_arch.py" "$D/TencentARC_GFPGAN_master_gfpgan_archs_gfpganv1_clean_arch.py"
+  fetch "$G/gfpgan/archs/stylegan2_clean_arch.py" "$D/TencentARC_GFPGAN_master_gfpgan_archs_stylegan2_clean_arch.py"
+  fetch "$X/facexlib/detection/retinaface_net.py" "$D/xinntao_facexlib_master_facexlib_detection_retinaface_net.py"
+  fetch https://github.com/TencentARC/GFPGAN/releases/download/v1.3.0/GFPGANv1.4.pth "$D/GFPGANv1.4.pth"
+  fetch https://github.com/xinntao/facexlib/releases/download/v0.1.0/detection_mobilenet0.25_Final.pth "$D/det.pth"
+  echo "e2cd4703ab14f4d01fd1383a8a8b266f9a5833dacee8e6a79d3bf21a1b6be5ad  $D/GFPGANv1.4.pth" | sha256sum -c --quiet
+  python3 "$ROOT/tools/faces/export.py" "$D" "$D/GFPGANv1.4.pth" "$D/det.pth" "$C" 1024
+  # detector em fp32 (pequeno; em fp16 as caixas perdem precisão)
+  (cd "$C" && pnnx detectar.pt inputshape=[1,3,1024,1024] fp16=0 >det.log 2>&1)
+  (cd "$C" && pnnx restaurar.pt inputshape=[1,3,512,512] fp16=1 >res.log 2>&1)
+  if grep -q "^ignore" "$C/det.log" "$C/res.log"; then echo "erro: operações sem conversão (veja $C/*.log)" >&2; exit 1; fi
+  cp "$C/detectar.ncnn.param" "$F/detectar.param"
+  cp "$C/detectar.ncnn.bin" "$F/detectar.bin"
+  # o ncnn do motor não avalia "0w,0n": a entrada é fixa (estilo 1×512)
+  sed 's/6="0w,0n"/0=512 1=1/' "$C/restaurar.ncnn.param" > "$F/restaurar.param"
+  if grep -q '0n' "$F/restaurar.param" "$F/detectar.param"; then echo "erro: expressão de Reshape não suportada" >&2; exit 1; fi
+  cp "$C/restaurar.ncnn.bin" "$F/restaurar.bin"   # já em fp16; sem blocos repetidos
+  fetch "$G/LICENSE" "$WORK/GFPGAN-LICENSE.txt"
+  fetch "$X/LICENSE" "$WORK/facexlib-LICENSE.txt"
+  cp "$WORK/GFPGAN-LICENSE.txt" "$OUTROOT/LICENCA-GFPGAN.txt"
+  cp "$WORK/facexlib-LICENSE.txt" "$OUTROOT/LICENCA-facexlib.txt"
 fi
 
 # licenças: ncnn (BSD-3, com os componentes de terceiros listados nele),

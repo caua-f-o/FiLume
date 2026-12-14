@@ -409,3 +409,5 @@ pub const ARROWS_HORIZONTAL: &str = "\u{eb59}";
 pub const ERASER: &str = "\u{eb8b}";
 /// ti-focus-centered
 pub const FOCUS_CENTERED: &str = "\u{f02a}";
+/// ti-face-id
+pub const FACE_ID: &str = "\u{ea9b}";

@@ -1064,3 +1064,35 @@ extern "C" {
     pub fn fl_matte_foreground(rgba: *const u8, w: i32, h: i32, alpha: *const u8, out: *mut u8) -> c_int;
     pub fn fl_matte_release();
 }
+
+#[repr(C)]
+pub struct FlFacesOptions {
+    pub det_param: *const c_char,
+    pub det_bin: *const c_char,
+    pub res_param: *const c_char,
+    pub res_bin: *const c_char,
+    pub strength: f32,
+    pub gpu: i32,
+    pub threads: i32,
+}
+
+#[repr(C)]
+pub struct FlFacesInfo {
+    pub faces: i32,
+    pub restored: i32,
+    pub device: [c_char; 128],
+}
+
+extern "C" {
+    pub fn fl_faces_available() -> c_int;
+    pub fn fl_faces_restore(
+        rgba: *mut u8,
+        w: i32,
+        h: i32,
+        opts: *const FlFacesOptions,
+        progress: Option<FlUpscaleProgress>,
+        user: *mut c_void,
+        info: *mut FlFacesInfo,
+    ) -> c_int;
+    pub fn fl_faces_release();
+}

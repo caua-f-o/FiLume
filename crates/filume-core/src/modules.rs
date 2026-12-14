@@ -226,6 +226,7 @@ pub fn known(id: &str) -> (String, Kind) {
         "engine-ai" => ("Motor de IA", Kind::Engine),
         "engine-upscale" => ("Ampliação com IA", Kind::Engine),
         "engine-matte" => ("Remoção de fundo com IA", Kind::Engine),
+        "engine-faces" => ("Restauração de rostos com IA", Kind::Engine),
         _ => (id, if id.starts_with("engine-") { Kind::Engine } else { Kind::App }),
     };
     (n.to_string(), k)
@@ -322,13 +323,13 @@ pub fn installed() -> Installed {
     if let Some(f) = found("FiIMG.exe") {
         add("fiimg", vec![f]);
     }
-    for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif"), ("engines/ffmpeg", "engine-ffmpeg"), ("engines/ai/upscale", "engine-upscale"), ("engines/ai/matte", "engine-matte")] {
+    for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif"), ("engines/ffmpeg", "engine-ffmpeg"), ("engines/ai/upscale", "engine-upscale"), ("engines/ai/matte", "engine-matte"), ("engines/ai/faces", "engine-faces")] {
         add(id, files_under(&root, dir));
     }
     // o Motor de IA é a pasta engines/ai sem as subpastas dos modelos
     let ai: Vec<String> = files_under(&root, "engines/ai")
         .into_iter()
-        .filter(|f| !f.starts_with("engines/ai/upscale/") && !f.starts_with("engines/ai/matte/"))
+        .filter(|f| !f.starts_with("engines/ai/upscale/") && !f.starts_with("engines/ai/matte/") && !f.starts_with("engines/ai/faces/"))
         .collect();
     add("engine-ai", ai);
     s

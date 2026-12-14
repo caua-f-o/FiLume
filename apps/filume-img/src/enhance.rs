@@ -8,7 +8,7 @@
 //! O motor (módulo engine-upscale) é baixado na primeira vez.
 
 use egui::{Align, Color32, CornerRadius, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
-use filume_core::{self as core, photo, upscale};
+use filume_core::{self as core, faces, photo, upscale};
 use filume_ui::modules_ui::{Finished, Installer};
 use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{icons, theme, theme::font, theme::font_semibold, Toasts};
@@ -53,6 +53,17 @@ struct Key {
     model: upscale::Model,
     scale: u8,
     noise: i32,
+    /// Restaurar rostos: intensidade em % (0 = desligado).
+    faces: i32,
+}
+
+/// Resultado de um trabalho: imagem ampliada e, se pedido, os rostos.
+struct Output {
+    rgba: Vec<u8>,
+    info: upscale::Info,
+    /// Rostos restaurados (None = opção desligada).
+    faces: Option<u32>,
+    faces_err: Option<String>,
 }
 
 struct Job {
@@ -65,7 +76,7 @@ struct Job {
     out_h: u32,
     cancel: Arc<AtomicBool>,
     progress: Arc<AtomicU32>,
-    rx: Receiver<Result<Option<(Vec<u8>, upscale::Info)>, String>>,
+    rx: Receiver<Result<Option<Output>, String>>,
     started: Instant,
 }
 
@@ -82,6 +93,7 @@ struct Done {
     out_w: u32,
     out_h: u32,
     info: upscale::Info,
+    faces: Option<u32>,
     secs: f64,
 }
 
@@ -92,6 +104,10 @@ pub struct Enhance {
     scale: u8,
     noise: f32,
     use_gpu: bool,
+    faces_on: bool,
+    faces_strength: f32,
+    /// Modelos de rostos instalados (None = ainda não verificado).
+    faces_ready: Option<bool>,
     src: Option<Arc<Source>>,
     src_rx: Option<(PathBuf, Receiver<Result<Source, String>>)>,
     src_err: Option<String>,
@@ -216,6 +232,9 @@ impl Default for Enhance {
             scale,
             noise,
             use_gpu: core::settings::get_bool("img.ai_gpu", true),
+            faces_on: core::settings::get_bool("img.ai_faces", false),
+            faces_strength: core::settings::get("img.ai_faces_strength").and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.8).clamp(0.1, 1.0),
+            faces_ready: None,
             src: None,
             src_rx: None,
             src_err: None,
@@ -256,7 +275,10 @@ impl Enhance {
         self.thumb_tex = None;
         self.center = None;
         if self.engine == Some(true) {
-            std::thread::spawn(upscale::release);
+            std::thread::spawn(|| {
+                upscale::release();
+                faces::release();
+            });
         }
     }
 
@@ -270,7 +292,8 @@ impl Enhance {
     }
 
     fn key(&self) -> Key {
-        Key { model: self.model, scale: self.scale, noise: if self.model.has_denoise() { (self.noise * 100.0).round() as i32 } else { 0 } }
+        let faces = if self.faces_on && self.faces_ready == Some(true) { (self.faces_strength * 100.0).round() as i32 } else { 0 };
+        Key { model: self.model, scale: self.scale, noise: if self.model.has_denoise() { (self.noise * 100.0).round() as i32 } else { 0 }, faces }
     }
 
     fn device(&self) -> upscale::Device {
@@ -290,12 +313,16 @@ impl Enhance {
                 Finished::Failed(e) => Some(e),
             };
             self.engine = None;
+            self.faces_ready = None;
         }
         if !self.open {
             return;
         }
         if self.engine.is_none() {
             self.engine = Some(upscale::available());
+        }
+        if self.faces_ready.is_none() {
+            self.faces_ready = Some(faces::available());
         }
         // a imagem mudou: recomeça
         let cur = current.map(Path::to_path_buf);
@@ -406,7 +433,10 @@ impl Enhance {
         match r {
             Ok(None) => toasts.info("Cancelado."),
             Err(e) => toasts.error(format!("Não foi possível melhorar a imagem: {e}")),
-            Ok(Some((out, info))) => {
+            Ok(Some(Output { rgba: out, info, faces: nfaces, faces_err })) => {
+                if let Some(e) = faces_err {
+                    toasts.error(format!("Rostos não restaurados: {e}"));
+                }
                 // velocidade medida (para estimar a imagem inteira)
                 let px = (j.crop[2] as f64) * (j.crop[3] as f64);
                 let gpu = info.gpu.is_some();
@@ -436,6 +466,7 @@ impl Enhance {
                             out_w: ow,
                             out_h: oh,
                             info,
+                            faces: nfaces,
                             secs,
                         });
                     }
@@ -444,7 +475,7 @@ impl Enhance {
                         let region = self.region_for(&src, j.key.scale);
                         let (before, after, aw, ah) = Self::region_textures(ctx, &src, &full, j.out_w, j.out_h, region);
                         let _ = (aw, ah);
-                        self.done = Some(Done { kind: Kind::Full, key: j.key, region, before, after, full: Some(full), out_w: j.out_w, out_h: j.out_h, info, secs });
+                        self.done = Some(Done { kind: Kind::Full, key: j.key, region, before, after, full: Some(full), out_w: j.out_w, out_h: j.out_h, info, faces: nfaces, secs });
                         self.saved = None;
                         toasts.success(format!("Pronto em {}. Compare e salve.", fmt_secs(secs)));
                     }
@@ -544,6 +575,7 @@ impl Enhance {
         let mut o = upscale::Options::new(key.model, out_w, out_h);
         o.denoise = key.noise as f32 / 100.0;
         o.device = self.device();
+        let (key_faces, device) = (key.faces, self.device());
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0));
         let (tx, rx) = mpsc::channel();
@@ -551,10 +583,27 @@ impl Enhance {
         std::thread::spawn(move || {
             let rgba = if crop == [0, 0, src.w, src.h] { None } else { Some(crop_rgba(&src.rgba, src.w, crop)) };
             let data: &[u8] = rgba.as_deref().unwrap_or(&src.rgba);
-            let r = upscale::upscale_rgba(data, crop[2], crop[3], &o, |f| {
+            // com rostos: ampliação até 80%, rostos no resto
+            let span = if key_faces > 0 { 0.8 } else { 1.0 };
+            let report = |f: f64| {
                 p2.store((f * 10000.0) as u32, Ordering::Relaxed);
                 ctx2.request_repaint();
                 !c2.load(Ordering::Relaxed)
+            };
+            let r = upscale::upscale_rgba(data, crop[2], crop[3], &o, |f| report(f * span));
+            let r = r.map(|x| {
+                x.and_then(|(mut rgba, info)| {
+                    let (mut nf, mut fe) = (None, None);
+                    if key_faces > 0 {
+                        // o detector e o restaurador trabalham na imagem já ampliada
+                        match faces::restore(&mut rgba, out_w, out_h, key_faces as f32 / 100.0, device, 0, |f| report(span + f * (1.0 - span))) {
+                            Ok(Some(i)) => nf = Some(i.restored),
+                            Ok(None) => return None,
+                            Err(e) => fe = Some(e),
+                        }
+                    }
+                    Some(Output { rgba, info, faces: nf, faces_err: fe })
+                })
             });
             let _ = tx.send(r);
             ctx2.request_repaint();
@@ -712,6 +761,8 @@ impl Enhance {
             ui.label(RichText::new("Menos: preserva o grão e detalhes finos. Mais: imagem mais limpa.").font(font(11.5)).color(p.text_muted));
         }
         ui.add_space(10.0);
+        self.faces_ui(ui);
+        ui.add_space(10.0);
         ui.label(RichText::new("Tamanho").font(font(13.0)).strong().color(p.primary));
         ui.add_space(4.0);
         let mp = |s: u8| src.w as f64 * src.h as f64 * (s as f64).powi(2);
@@ -756,6 +807,52 @@ impl Enhance {
         if !self.use_gpu {
             ui.label(RichText::new("Só o processador: mais lento. Para voltar a usar a placa, reabra o FiIMG.").font(font(11.5)).color(p.text_muted));
         }
+    }
+
+    /// Opção "Restaurar rostos" (módulo opcional engine-faces).
+    fn faces_ui(&mut self, ui: &mut egui::Ui) {
+        let p = theme::palette(ui.ctx());
+        let ctx = ui.ctx().clone();
+        let mut on = self.faces_on;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(icons::FACE_ID).font(font(15.0)).color(p.text_muted));
+            ui.label(RichText::new("Restaurar rostos").font(font(13.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::switch(ui, &mut on).changed() {
+                    self.faces_on = on;
+                    let _ = core::settings::set_bool("img.ai_faces", on);
+                }
+            });
+        });
+        if !self.faces_on {
+            ui.label(RichText::new("Recupera olhos, pele e expressão de rostos borrados ou pequenos (fotos antigas, prints, fotos de grupo).").font(font(11.5)).color(p.text_muted));
+            return;
+        }
+        if self.faces_ready == Some(false) {
+            ui.add_space(4.0);
+            widgets::tonal_frame(&p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(egui::Label::new(RichText::new("Componente opcional: modelos de rostos (cerca de 220 MB). Baixado uma vez e fica instalado.").font(font(12.5))).wrap());
+                ui.add_space(6.0);
+                let label = if self.installer.fetching() { "Buscando…" } else { "Baixar os modelos de rostos" };
+                if widgets::button_sized(ui, BtnKind::Tonal, Some(icons::DOWNLOAD_SIMPLE), label, 34.0, !self.installer.busy()).clicked() {
+                    self.install_msg = None;
+                    self.installer.request_module(&ctx, faces::ENGINE_MODULE, "Restauração de rostos com IA");
+                }
+            });
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Intensidade").font(font(12.5)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(format!("{}%", (self.faces_strength * 100.0).round() as i32)).font(font(12.5)).color(p.text_muted));
+            });
+        });
+        let w = ui.available_width();
+        if widgets::slider(ui, &mut self.faces_strength, 0.1..=1.0, w).drag_stopped() {
+            let _ = core::settings::set("img.ai_faces_strength", &format!("{:.2}", self.faces_strength));
+        }
+        ui.label(RichText::new("Menos: mais fiel ao original. Mais: rosto mais nítido, mas a IA pode inventar detalhes em rostos muito pequenos.").font(font(11.5)).color(p.text_muted));
     }
 
     /// Mapa: miniatura com a região da comparação; clique escolhe outra.
@@ -880,6 +977,14 @@ impl Enhance {
             ui.label(RichText::new(est).font(font(12.0)).color(p.text_muted));
         } else if let Some(d) = &self.done {
             ui.label(RichText::new(format!("{}  Pronta: {} × {} px em {}", icons::CHECK, d.out_w, d.out_h, fmt_secs(d.secs))).font(font(12.5)).color(p.success));
+            if let Some(n) = d.faces {
+                let t = match n {
+                    0 => "Nenhum rosto encontrado".to_string(),
+                    1 => "1 rosto restaurado".to_string(),
+                    n => format!("{n} rostos restaurados"),
+                };
+                ui.label(RichText::new(t).font(font(11.5)).color(p.text_muted));
+            }
             ui.add_space(6.0);
             let saving = self.save_rx.is_some();
             if widgets::button_sized(ui, BtnKind::Filled, Some(icons::FLOPPY_DISK), if saving { "Salvando…" } else { "Salvar como…" }, 40.0, !saving).clicked() {

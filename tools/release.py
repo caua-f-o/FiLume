@@ -53,6 +53,8 @@ MODULES = [
      ["engines/ai/upscale/", "licenses/LICENCA-Real-ESRGAN.txt"]),
     ("engine-matte", "Remoção de fundo com IA", "engine", "BiRefNet: recorta o assunto da foto com precisão (cabelo e bordas finas) no FiIMG.", ["engine-ai"], "", [],
      ["engines/ai/matte/", "licenses/LICENCA-BiRefNet.txt"]),
+    ("engine-faces", "Restauração de rostos com IA", "engine", "GFPGAN e RetinaFace: recupera rostos borrados ou pequenos ao melhorar fotos no FiIMG (opcional).", ["engine-ai"], "", [],
+     ["engines/ai/faces/", "licenses/LICENCA-GFPGAN.txt", "licenses/LICENCA-facexlib.txt"]),
 ]
 
 
