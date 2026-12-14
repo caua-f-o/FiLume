@@ -3,6 +3,8 @@
 Base: a pesquisa em `docs/pesquisa-clipchamp.md`, feita em dez/2026 só com páginas públicas.
 Situação: plano para depois; nada deste documento foi implementado ainda.
 
+> Atualização (dez/2026): as fases E3–E5 abaixo foram substituídas pelas fases F0–F6 de `docs/estudo-opencut.md`, que reorganizam o trabalho a partir do estudo do código do OpenCut, com o CapCut e o Premiere como referências gerais. E0–E2 continuam valendo como histórico do que foi feito.
+
 > Atualização: o FiMotion agora é um app só de editor. O player e as ferramentas rápidas (Dividir, Comprimir, legendas) passaram para o FiVID, cujo "Editar" abre o vídeo no FiMotion. Onde este plano fala do "FiMotion completo" ou do player, leia FiVID.
 
 ## 1. Objetivo e posicionamento

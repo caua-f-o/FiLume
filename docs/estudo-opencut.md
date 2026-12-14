@@ -1,0 +1,180 @@
+# Estudo: OpenCut e o FiMotion
+
+Feito em dez/2026, lendo o código-fonte dos dois repositórios do OpenCut (só leitura, nada foi copiado para o FiLume):
+- `github.com/OpenCut-app/OpenCut`: reescrita, commit e668010;
+- `github.com/OpenCut-app/opencut-classic`: o editor completo, commit cf5e79e.
+
+O objetivo é que as próximas fases do FiMotion conversem com o que o OpenCut já resolveu. As referências gerais de produto são o **CapCut** (fluxo rápido, biblioteca de recursos, timeline magnética) e o **Premiere** (precisão, ferramentas de corte, controle de efeitos e keyframes).
+
+Licença: os dois repositórios são MIT, que é compatível com a GPL-3.0 do FiLume. Se algum trecho for portado no futuro, é preciso manter o aviso de copyright MIT no arquivo e citá-lo no LEIA-ME. Até agora o aproveitamento é só de ideias e estruturas.
+
+## 1. O que é o OpenCut hoje
+
+| Repositório | Situação | O que interessa |
+|---|---|---|
+| **OpenCut** (novo) | Reescrita começando do zero: núcleo em Rust, app desktop em GPUI. Planeja plugins, "Editor API", servidor MCP, modo headless e aba de scripts. Hoje o desktop é só um esqueleto com 4 painéis vazios (cerca de 1.200 linhas). | A **direção**: núcleo em Rust com a UI como casca fina, e os mesmos 4 painéis que já temos (biblioteca, prévia, inspetor, timeline). |
+| **opencut-classic** | Editor web completo (Next.js) com cerca de 82 mil linhas. A lógica está migrando para crates Rust (wgpu/WGSL compilados para wasm). | Quase tudo: modelo da timeline, keyframes, comandos, snapping, ripple, máscaras, efeitos, renderizador, transcrição. |
+
+Em resumo, o "OpenCut de verdade" para estudo é o classic. O novo mostra para onde ele vai, e é para o mesmo lugar onde o FiMotion já está: nativo, com núcleo em Rust/C++.
+
+## 2. Arquitetura lado a lado
+
+| Camada | opencut-classic | FiMotion hoje |
+|---|---|---|
+| UI | React, painéis redimensionáveis (assets · preview · properties / timeline) | egui, os mesmos 4 painéis (`editor/library.rs`, `stage.rs`, `inspector.rs`, `timeline.rs`) |
+| Estado | `EditorCore` singleton com *managers*: timeline, scenes, playback, selection, clipboard, media, project, save, audio, renderer | `Editor` (struct única em `editor/mod.rs`) + `Project` (`vedit/project.rs`) |
+| Edição | Classe `Command` (execute/undo/redo) + `BatchCommand`. A maioria dos comandos guarda um *snapshot* das trilhas antes de agir. | `History` com snapshots do projeto inteiro; as operações são métodos de `Project` (`split`, `trim_*`, `move_items`, `close_gap`, ...). |
+| Tempo | `MediaTime` = inteiro em **ticks de 1/120.000 s** (Rust `crates/time`), além de `FrameRate` e timecode | inteiro em **microssegundos** (`SEC = 1_000_000`), com fps em fração no `Canvas` |
+| Render | O TS monta uma árvore de nós (video/image/text/graphic/sticker/effect-layer). Um `FrameDescriptor` (lista de quads + texturas + máscaras) vai para o compositor Rust/wgpu, que roda os passes WGSL. Há um *fallback* em Canvas 2D. | O compositor Rust na CPU (`vedit/compose.rs`, `fx.rs`, `text.rs`) com decodificação FFmpeg em C++ (`core/src/vedit.cpp`). Prévia e exportação passam pelo mesmo caminho. |
+| Áudio | Web Audio + soundtouch (preservar tom), forma de onda | `vedit/mix.rs`, `playback.rs` |
+| Persistência | IndexedDB/OPFS com **31 migrações de esquema** (`services/storage/migrations/v0-to-v1 … v30-to-v31`), cada uma com teste | `.fimotion` JSON com campo `version` |
+| Exportação | WebCodecs/mediabunny: MP4/WebM, qualidade baixa/média/alta | FFmpeg: H.264/H.265, CRF, fps, resolução, estimativa de tamanho, atalho sem recodificar |
+
+**Conclusões**
+1. A forma geral já é a mesma. Não há motivo para reescrever, e sim para **evoluir o modelo** nos pontos em que o OpenCut é mais maduro (keyframes, registros, ações).
+2. O snapshot como desfazer é o que o próprio OpenCut faz na prática, então pode ficar. Vale só agrupar as mudanças contínuas (arrastar um valor) numa entrada única, como o `preview-tracker.ts` deles faz.
+3. As 31 migrações mostram que o formato muda muito. O `.fimotion` precisa ganhar **migrações explícitas por versão, com teste**, antes das mudanças grandes deste plano.
+4. **Ticks e microssegundos.** 120.000 ticks/s representa exatamente um quadro em 23,976, 29,97, 59,94, 24, 25, 30, 50 e 60 fps. Em microssegundos, um quadro a 29,97 fps (33.366,67 µs) não é exato. Hoje contornamos isso arredondando para o quadro (`frame_at`/`frame_time`). Como isso funciona, a decisão é **manter µs** e só exigir que as edições caiam em quadros. A troca para ticks fica registrada como opção, pois viria numa migração do formato.
+
+## 3. Modelo de dados: mapeamento
+
+| Conceito OpenCut | Equivalente no FiMotion | Ação |
+|---|---|---|
+| `TProject{metadata, scenes[], settings{fps, canvasSize, background}}` | `Project{name, canvas, assets, tracks}` | Ganhar `scenes` mais tarde (ver "Sequências" na fase F6) |
+| `SceneTracks{overlay[], main, audio[]}`: **trilha principal fixa** (a "main track" do CapCut), sobreposições acima, áudio abaixo | `tracks: Vec<Track>` com `main_track()` deduzida | Tornar a trilha principal explícita, com sobreposições acima e áudio abaixo, como no CapCut |
+| Tipos de trilha: video/text/audio/graphic/effect | trilhas genéricas | Manter genéricas (como o Premiere), mas com **capacidades** por trilha (`track-capabilities.ts`): o que aceita, se pode silenciar ou esconder |
+| Elemento `{startTime, duration, trimStart, trimEnd, sourceDuration}` | `Item{start, kind: Media{src_in, src_out}}` | Equivalentes. O nosso já guarda in/out na fonte. |
+| `retime{rate, maintainPitch}` | `speed` | Acrescentar `keep_pitch` (hoje está implícito) |
+| `animations.channels[path]` com chaves `{time, value, segmentToNext: step/linear/bezier, tangentMode, handles}` | `anim_in`/`anim_out` (predefinidas) | **Adotar canais de keyframes por caminho de propriedade** (fase F3) |
+| `effects[]` (definição + `params`) e `EffectElement` numa trilha de efeitos (camada de ajuste) | `effects: Vec<Effect>`, `color`, `filter`, `lut`, `chroma` | Criar o item **camada de ajuste** (o Premiere chama de *Adjustment Layer*; o CapCut, de "Ajuste") |
+| `masks[]`: definições prontas (retângulo, elipse, estrela, coração, diamante, faixas de cinema, divisão, texto) e máscara livre (caminho bezier), com *feather* em SDF | — | Fase F4 |
+| `bookmarks{time, note, color, duration}` | — | Marcadores (fase F2) |
+| `params` + registro de parâmetros (`params/`) e registro do painel de propriedades | campos fixos no `Item` e UI escrita à mão no inspetor | **Registro de propriedades** (fase F1). É a base para keyframes, alternar keyframe e desfazer de arraste. |
+| Gráficos (retângulo, elipse, polígono, estrela, com traço) | `Shape` (`ShapeKind`) | Já temos |
+| Texto com fundo (padding, raio, deslocamento), tipografia | `TextStyle` (contorno, sombra, fundo) | Acrescentar padding/raio no fundo e espaçamento de letras e linhas |
+| Blend modes (17, padrão W3C) | `Blend` (4: normal, tela, multiplicar, sobrepor) | Completar a lista |
+
+## 4. Funcionalidades: OpenCut × CapCut × Premiere × FiMotion
+
+Legenda: ✅ tem · ◐ parcial · — não tem.
+
+| Recurso | OpenCut classic | CapCut | Premiere | FiMotion hoje |
+|---|---|---|---|---|
+| Timeline multitrilha, dividir, aparar, mover | ✅ | ✅ | ✅ | ✅ |
+| Trilha principal magnética | ✅ (main track começa em 0) | ✅ | — (usa ripple) | ◐ (ímã de encaixe) |
+| Snapping em bordas, agulha, marcadores, keyframes | ✅ (limiar de 10 px convertido pelo zoom) | ✅ | ✅ | ◐ (bordas e agulha) |
+| Edição ripple ligável | ✅ | ✅ | ✅ | ◐ (fechar vãos) |
+| Dividir e apagar esquerda/direita (Q/W) | ✅ | ✅ | ✅ | — |
+| Ferramentas roll/slip/slide, J/K/L, marcar entrada e saída (I/O) | — | — | ✅ | — |
+| Mover e redimensionar em grupo | ✅ | ✅ | ✅ | ✅ (mover) |
+| Separar e recuperar áudio da fonte | ✅ | ✅ | ✅ (desvincular) | ◐ (só separar) |
+| Marcadores com nota, cor e duração | ✅ | — | ✅ | — |
+| Keyframes por propriedade com bezier e editor de curvas | ✅ | ✅ (com curvas prontas) | ✅ | — |
+| Máscaras (formas, livre, *feather*) | ✅ | ✅ | ✅ | — |
+| Efeitos na GPU | ✅ (só desfoque implementado) | ✅ (centenas) | ✅ | ◐ (10 efeitos e 4 modos de mesclagem, na CPU) |
+| Transições | — ("em breve") | ✅ | ✅ | ✅ |
+| Cor, LUT, chroma key | — | ✅ | ✅ (Lumetri) | ✅ |
+| Camada de ajuste | ✅ (trilha de efeitos) | ✅ | ✅ | — |
+| Legendas automáticas (whisper local) | ✅ (ONNX no navegador) | ✅ (nuvem) | ✅ | ◐ (no FiVID, ainda não no editor) |
+| Importar e exportar SRT/ASS | ✅ | ✅ | ✅ | — |
+| Cenas e sequências aninhadas | ✅ (cenas) | ◐ (composto) | ✅ (aninhar) | — |
+| Velocidade constante com tom preservado | ✅ | ✅ (com curvas) | ✅ | ✅ |
+| Guias de layout (TikTok/Reels) | ✅ | ✅ | ◐ | — |
+| Stickers | ✅ (online) | ✅ | — | — (fora do escopo: exige serviço online) |
+| Exportação H.265, CRF, estimativa, sem recodificar | — | ◐ | ✅ | ✅ |
+| Desempenho com 4K e arquivos longos | ◐ (navegador) | ✅ | ✅ | ◐ (CPU) |
+
+O FiMotion já **passa o OpenCut** em transições, cor/LUT/chroma, exportação e no caminho nativo. O OpenCut está à frente em **estrutura de edição**: keyframes, máscaras, registros, ações, marcadores, ripple, cenas e transcrição dentro do editor.
+
+## 5. O que adotar (padrões concretos)
+
+1. **Registro de ações** (`actions/definitions.ts`). Uma tabela única `ação → {descrição, categoria, atalhos padrão}`, invocada por teclado, menu, barra e menu de contexto. Os atalhos são editáveis e migram entre versões. No FiMotion, isso substitui o `if k(Key::...)` espalhado em `mod.rs`, gera a janela "Atalhos de teclado" e permite um perfil de atalhos "Premiere".
+2. **Registro de propriedades animáveis**. Cada propriedade (`transform.x`, `opacity`, `volume`, `effects.<id>.amount`, ...) declara tipo, faixa, valor padrão e interpolação, com `get`/`set` sobre o `Item`. O inspetor desenha a partir desse registro, e o botão ◆ de keyframe aparece sozinho em tudo que é animável.
+3. **Canais de keyframes** como no OpenCut. Tempo relativo ao início do item; segmento `step | linear | bezier`, com alças e modo de tangente (`auto`, `aligned`, `broken`, `flat`); extrapolação "hold". O compositor resolve o valor no tempo t (`resolve_number_at`). Ao **dividir** um item, os canais são divididos com um keyframe na fronteira (`splitAnimationsAtTime`), e ao aparar eles são preservados.
+4. **Divisão com invariante de fonte** (`split-elements.ts`). Calcular o ponto de corte na fonte uma vez só e derivar a outra metade dele, para não perder um tique com velocidade diferente de 1×. Vale para o nosso `Project::split` com `speed`.
+5. **Snapping por fontes**. Cada fonte entrega pontos (bordas de itens, agulha, marcadores, keyframes) e o limiar é fixo em **pixels** (10 px), convertido em tempo pelo zoom. Mostrar uma linha indicadora (já temos `snap_line`).
+6. **Ripple como diff** (`ripple/diff.ts` + `apply.ts`). Compara as trilhas antes e depois de uma operação e desloca o que vem depois. Com isso o ripple vira um **modo ligável** que vale para excluir, aparar e mover, e não uma função à parte.
+7. **Posicionamento** (`timeline/placement`). Ao soltar ou mover, resolve se o destino é uma trilha existente ou uma nova (acima ou abaixo) e se o item é compatível com a trilha, e evita sobreposição. A trilha principal começa sempre em 0.
+8. **Definições de efeito como dados**: `{tipo, nome, palavras-chave, params, passes}`. O compositor executa passes. No FiMotion os efeitos continuam em Rust, mas com a mesma forma (definição + params). Isso deixa a GPU (fase F5) como troca de *backend*, e não reescrita.
+9. **Máscaras** com SDF e *feather*: as formas prontas e a máscara livre, com inverter, expandir e suavizar.
+10. **Migrações do formato** com teste por versão.
+11. **Pré-visualização de valor sem poluir o desfazer** (`preview-tracker.ts`): enquanto arrasta, aplica sem gravar e, ao soltar, grava uma entrada só.
+
+Não adotar:
+- stickers e sons online (exigem serviço externo e licenças);
+- a arquitetura web (React/IndexedDB) e o *fallback* em Canvas;
+- o "projeto dentro do navegador": o nosso é arquivo `.fimotion`.
+
+## 6. O que tirar do CapCut e do Premiere
+
+**CapCut: fluxo e descoberta**
+- Barra de categorias à esquerda com ícones: Mídia · Áudio · Texto · Formas · Efeitos · Transições · Filtros · Ajustes · Legendas. O OpenCut usa a mesma ideia (`TAB_KEYS`). Hoje temos 4 abas em dois segmentados.
+- Trilha principal magnética: os clipes da principal ficam sempre colados; as sobreposições ficam livres.
+- Inspetor com abas por contexto (Vídeo / Áudio / Velocidade / Animação / Ajuste) e ◆ de keyframe ao lado de cada propriedade.
+- Animações prontas de entrada, saída e loop (já temos entrada e saída) e curvas de velocidade prontas (montagem, herói, *bullet*...).
+- Texto: modelos de estilo prontos e legendas automáticas com estilos.
+- Tela inicial com projetos recentes (miniaturas), "Novo projeto" e proporção escolhida no início.
+- Barra da timeline: dividir, apagar esquerda/direita, congelar, reverso, espelhar, recortar, além de ímã, *link* e zoom.
+
+**Premiere: precisão e profundidade**
+- **J/K/L** (para trás / pausa / para frente, com múltiplas velocidades), **I/O** para marcar entrada e saída, e inserir ou sobrescrever na agulha.
+- Ferramentas da timeline: Seleção (V), Navalha (C), Ripple (B), Rolagem/Roll (N), Deslizar/Slip (Y), Deslocar/Slide (U), Ampliar.
+- Alvo de trilha, travar trilha, altura de trilha ajustável, e clipe desativado (sem apagar).
+- Controle de efeitos com keyframes **na própria lista de propriedades** (mini-timeline à direita) e editor de curvas de velocidade e valor.
+- Marcadores com cor, nome e duração, exportados como capítulos.
+- Sequência aninhada (agrupar clipes num "composto") e camada de ajuste.
+- Áudio: medidor de nível (VU), ganho em dB, normalizar, *ducking* automático (o "Essential Sound").
+
+## 7. Plano de fases (substitui E3–E5 do plano anterior)
+
+Cada fase termina com testes (unitários e Xvfb), pacote dev e commit, como nas anteriores. A ordem prioriza a estrutura, porque keyframes e máscaras dependem dela.
+
+### F0. Tela inicial e casca (CapCut)
+- Tela inicial do FiMotion: projetos recentes com miniatura, duração e data; "Novo projeto" com proporção (16:9, 9:16, 1:1, 4:5...); abrir `.fimotion`; renomear, duplicar e excluir.
+- Barra de categorias com ícones à esquerda (mídia, áudio, texto, formas, efeitos, transições, filtros, ajustes, legendas). As que ainda não têm conteúdo ficam ocultas, sem "em breve".
+- Guias de layout no palco (zona segura, TikTok/Reels/Shorts).
+
+### F1. Fundação de edição (OpenCut)
+- Migrações do `.fimotion` por versão, com testes.
+- **Registro de ações e atalhos** com a janela "Atalhos", perfis "Padrão" e "Premiere", e menu de contexto na timeline.
+- **Registro de propriedades** para o inspetor gerado por ele; desfazer agrupado durante o arraste.
+- Trilha principal explícita e capacidades por trilha; travar trilha; altura de trilha.
+
+### F2. Timeline profissional (Premiere + OpenCut)
+- Modo ripple ligável (por diff), dividir e apagar esquerda/direita (Q/W), congelar quadro, reverso.
+- Ferramentas Navalha, Roll, Slip e Slide; J/K/L; marcar I/O e inserir/sobrescrever.
+- Snapping em bordas, agulha, marcadores e keyframes, com limiar em pixels.
+- Marcadores (nota, cor, duração) e capítulos no MP4/MKV.
+- Miniaturas nos clipes e forma de onda no áudio; recuperar o áudio separado.
+
+### F3. Keyframes
+- Canais por propriedade (posição, escala, rotação, opacidade, volume, cor, parâmetros de efeito) com linear, *hold* e bezier.
+- ◆ no inspetor, keyframes no clipe da timeline, e mini-timeline no inspetor (estilo Controle de Efeitos do Premiere).
+- Editor de curvas com predefinições de suavização (as do CapCut).
+- Divisão e aparo preservando os canais.
+
+### F4. Máscaras, camadas de ajuste e mesclagem
+- Máscaras prontas e livre (bezier), com *feather*, expandir e inverter; keyframes na máscara.
+- Item "Ajuste" (camada de ajuste) que aplica cor e efeitos a tudo abaixo.
+- Os 17 modos de mesclagem.
+
+### F5. Desempenho (GPU)
+- Compositor wgpu (o egui já usa wgpu), com efeitos como passes, no modelo do `crates/effects` do OpenCut. A CPU fica como alternativa e como referência dos testes de ouro.
+- Proxies automáticos para 4K/HEVC e cache de miniaturas.
+
+### F6. Texto, legendas e áudio
+- Legendas automáticas (whisper, que já existe no FiVID) dentro do editor, numa trilha de legendas, com estilos prontos; importar e exportar SRT/ASS.
+- Editar pela transcrição e remover silêncios.
+- Áudio: *crossfade* nas transições, medidor VU, normalizar (LUFS), *ducking*, redução de ruído (RNNoise).
+- Composto/sequência aninhada (as "cenas" do OpenCut).
+
+O antigo E5 (encoder de hardware, GIF, corte vertical inteligente) entra em F5/F6 conforme a prioridade.
+
+## 8. Riscos
+
+| Risco | Mitigação |
+|---|---|
+| Mudar o modelo (keyframes, trilha principal) quebra projetos salvos | Migrações com teste por versão, criadas na F1, antes de qualquer outra mudança |
+| Inspetor gerado por registro ficar genérico demais | Registro para dados e layout; seções específicas continuam escritas à mão (o OpenCut faz o mesmo: `properties/registry.tsx`) |
+| GPU indisponível ou com driver ruim | Manter o compositor CPU como alternativa automática (o OpenCut tem o *fallback* Canvas pelo mesmo motivo) |
+| Atalhos do Premiere em conflito com os atuais (ex.: S divide hoje; no Premiere S é snap e Ctrl+K divide) | Perfis de atalhos: "Padrão" (o atual, mais Ctrl+B e Q/W do CapCut) e "Premiere" |

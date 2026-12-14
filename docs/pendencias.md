@@ -16,30 +16,17 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 Desde a separação, o FiMotion (`apps/filume-motion`) é só o editor. O player, o Dividir, o Comprimir, a legenda automática e a associação de vídeos ficaram no FiVID (`apps/filume-vid`).
 
-Próximo passo: redesenhar o editor tomando o CapCut e o OpenCut (github.com/OpenCut-app/OpenCut) como referência. Isso inclui uma tela inicial com os projetos.
+Próximo passo: as fases F0–F6 de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais):
+- F0. Tela inicial com projetos, barra de categorias à esquerda, guias de layout.
+- F1. Migrações do `.fimotion`, registro de ações e atalhos (perfis Padrão e Premiere), registro de propriedades, trilha principal explícita.
+- F2. Ripple ligável, Q/W, congelar, reverso, Navalha/Roll/Slip/Slide, J/K/L, I/O, marcadores e capítulos, miniaturas e forma de onda.
+- F3. Keyframes por propriedade (linear, hold, bezier) com editor de curvas.
+- F4. Máscaras, camada de ajuste, 17 modos de mesclagem.
+- F5. Compositor na GPU (wgpu) e proxies.
+- F6. Legendas automáticas no editor, SRT/ASS, editar pela transcrição, remover silêncios, áudio (crossfade, LUFS, ducking, RNNoise), sequência aninhada.
 
-Detalhes em `docs/plano-editor-fimotion.md`. O que falta:
+Pendências da E2, que entram nessas fases:
+- O áudio não faz crossfade nas transições (F6).
+- Os efeitos rodam só no processador, sem GPU (F5).
 
-### Pendências da E2
-- O áudio não faz crossfade nas transições.
-- Os efeitos rodam só no processador, sem GPU.
-
-### E3. Recursos que o Clipchamp não tem
-- Keyframes de posição, escala, rotação, opacidade e volume, com curvas de suavização.
-- Reverso e congelar quadro.
-- Ripple delete e timeline magnética opcional.
-- Abaixar a música sob a voz (ducking) e normalizar o volume (LUFS).
-- Marcadores na timeline e capítulos no MP4/MKV.
-- Exportar e importar SRT.
-
-### E4. IA local
-- Legendas automáticas com whisper na trilha de legendas, editáveis e com estilo.
-- Remover silêncios.
-- Editar pela transcrição.
-- Redução de ruído (RNNoise).
-- Opcionais: texto para fala (Piper) e remoção de fundo de vídeo, que pode reaproveitar o `engine-matte`.
-
-### E5. Desempenho e acabamento
-- Compositor na GPU (wgpu).
-- Exportação com encoder de hardware (NVENC, QSV, AMF).
-- Visualizador de áudio, GIF e vídeo vertical com corte inteligente.
+Ainda sem fase: texto para fala (Piper) e remoção de fundo de vídeo (pode reaproveitar o `engine-matte`); encoder de hardware (NVENC, QSV, AMF), GIF e corte vertical inteligente.
