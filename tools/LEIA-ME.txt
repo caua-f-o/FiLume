@@ -4,8 +4,8 @@ FiLume V1.0 (Windows 10/11, 64 bits)
 Versão portátil: não há instalador. Extraia a pasta FiLume inteira para onde
 quiser (Documentos, pen drive...) e execute FiLume.exe.
 
-O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiMotion, FiIMG) e os
-motores que eles usam são baixados pela própria central, do GitHub do FiLume
+O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiVID, FiMotion, FiIMG)
+e os motores que eles usam são baixados pela própria central, do GitHub do FiLume
 (github.com/caua-f-o/FiLume), quando você quiser — veja "APPS, COMPONENTES E
 ATUALIZAÇÕES" abaixo.
 
@@ -27,21 +27,26 @@ Instalados pela central (Apps › Componentes):
                     e-mail, imprimir e OCR. Visualização em grade (páginas)
                     ou lista, com zoom no topo; o último modo usado é
                     lembrado. Também pode ser aberto diretamente.
-  FiMotion.exe      Player de vídeo do ecossistema (antes chamado FiVideo):
-                    MP4, MKV, WebM, AVI, MOV, WMV e outros, com legendas,
-                    faixas de áudio, capítulos, lista de reprodução, tela
-                    cheia e legenda automática. Veja "FIMOTION" abaixo.
+  FiVID.exe         Player de vídeo do ecossistema: MP4, MKV, WebM, AVI, MOV,
+                    WMV e outros, com legendas, faixas de áudio, capítulos,
+                    lista de reprodução, tela cheia, legenda automática,
+                    Dividir e Comprimir. Veja "FIVID" abaixo.
+  FiMotion.exe      Editor de vídeo: linha do tempo, cortes, textos, música,
+                    efeitos, transições e exportação. Veja "FIMOTION" abaixo.
+                    (Até esta versão o FiMotion era o player, e antes disso
+                    o player se chamava FiVideo.)
   FiIMG.exe         Visualizador de fotos e imagens: JPEG, PNG, HEIC, WebP,
                     AVIF, GIF/WebP/PNG animados, TIFF, BMP, ICO, SVG, PSD,
                     JPEG XL, RAW de câmera e outros. Veja "FIIMG" abaixo.
-  engines\mpv\      Motor de vídeo do FiMotion (libmpv, GPLv2+).
-  engines\whisper\  Reconhecimento de fala da legenda automática do FiMotion
-                    (whisper.cpp, MIT). Opcional: o FiMotion oferece baixar
+  engines\mpv\      Motor de vídeo do FiVID (libmpv, GPLv2+).
+  engines\whisper\  Reconhecimento de fala da legenda automática do FiVID
+                    (whisper.cpp, MIT). Opcional: o FiVID oferece baixar
                     quando você pede a primeira legenda automática. Os
                     modelos ficam em data\models\whisper.
-  engines\ffmpeg\   Motor de edição de vídeo do "Dividir", do "Comprimir" e
-                    do Editor do FiMotion (FFmpeg com x264/x265 e AAC, GPLv2+).
-                    Opcional: o FiMotion oferece baixar quando você abre uma
+  engines\ffmpeg\   Motor de edição de vídeo do "Dividir" e do "Comprimir"
+                    do FiVID e do editor FiMotion (FFmpeg com x264/x265 e
+                    AAC, GPLv2+). Vem junto com o FiMotion; no FiVID é
+                    opcional: ele oferece baixar quando você abre uma
                     dessas ferramentas pela 1ª vez. O Comprimir precisa da
                     versão nova do motor (com o codificador AAC); se a sua
                     for anterior, ele oferece atualizar.
@@ -67,7 +72,9 @@ APPS, COMPONENTES E ATUALIZAÇÕES
     Apps › Componentes › Instalar. A central mostra o que será baixado
     (o app e os motores de que ele precisa), o tamanho e o espaço em disco.
     Ao importar um arquivo de um app que ainda não está instalado, o aviso
-    de abertura oferece "Instalar o FiPDF/FiMotion/FiIMG".
+    de abertura oferece "Instalar o FiPDF/FiVID/FiIMG". O FiMotion não abre
+    tipos de arquivo pela central: abra-o pelo cartão dele ou pelo botão
+    "Editar" do FiVID.
   * Atualizar: a central procura versões novas ao abrir (uma vez por dia;
     desligue em Opções › Atualizações) e mostra um selo em Apps e uma faixa
     "Versão X disponível". Só o que mudou é baixado. Se a própria central
@@ -86,8 +93,15 @@ APPS, COMPONENTES E ATUALIZAÇÕES
     próxima vez que forem abertos.
   * A pasta do FiLume precisa aceitar gravação (não use Arquivos de
     Programas). Instalações antigas (pacote completo 0.1.0, com FiVideo.exe)
-    são reconhecidas e atualizadas normalmente; o FiVideo.exe é trocado
-    pelo FiMotion.exe e a associação de arquivos de vídeo é migrada.
+    são reconhecidas e atualizadas normalmente; o FiVideo.exe sai, o FiVID
+    (player) e o FiMotion (editor) entram e a associação de arquivos de
+    vídeo é migrada para o FiVID.
+  * Quem tinha o FiMotion de quando ele era o player recebe, na mesma
+    atualização, o FiMotion novo (editor) e o FiVID (player). A associação
+    de vídeos passa sozinha para o FiVID na primeira vez que ele abre
+    (o app padrão escolhido no Windows continua valendo). Até lá, um vídeo
+    aberto pelo FiMotion é repassado ao FiVID (ou o FiMotion oferece
+    baixá-lo, se faltar).
   * Sem internet: peça o pacote completo (todos os apps e motores num só
     .zip) quando houver um publicado.
 
@@ -118,8 +132,8 @@ MODO DE LEITURA E TEXTO
   * Ao salvar, um diálogo mostra o progresso; no fim, "Abrir" abre o
     arquivo no app padrão do sistema e "Concluir" fecha o aviso.
 
-FIMOTION (PLAYER DE VÍDEO)
--------------------------
+FIVID (PLAYER DE VÍDEO)
+-----------------------
   * Abra vídeos pelo botão "Abrir", por Ctrl+O, soltando arquivos (ou uma
     pasta) na janela, pelo FiLume ou pelo "Abrir com" do Windows. Vários
     arquivos viram uma lista de reprodução (botão de lista no topo); ao
@@ -192,11 +206,38 @@ FIMOTION (PLAYER DE VÍDEO)
     (comprimido).mp4" (ou escolha outro em "Alterar"); o original nunca é
     alterado. Se, por qualidade, o resultado ficar maior que o original
     (vídeo já muito comprimido), ele é descartado e o painel avisa.
-  * Editor de vídeo (botão "Editar" no topo, ou clique direito > Editar
-    vídeo): abre um projeto com o vídeo atual na linha do tempo (sem vídeo
-    aberto, um projeto vazio). Tudo é salvo sozinho em data\Projetos (ao
-    lado do FiMotion.exe) como .fimotion; "⋯" tem Novo, Abrir, Salvar como
-    e os projetos recentes. Abrir um .fimotion no FiMotion abre o editor.
+  * Editar (botão no topo, ou clique direito > Editar no FiMotion): abre o
+    vídeo atual num projeto novo do FiMotion, o editor (sem vídeo aberto,
+    abre o FiMotion vazio). Se o FiMotion não estiver instalado, o FiVID
+    oferece baixá-lo. Um projeto .fimotion solto no FiVID abre no FiMotion.
+  * Opções > Arquivos de vídeo: o FiVID aparece no "Abrir com" do Windows
+    e pode ser escolhido como app padrão (o Windows pede confirmação).
+    Com o FiVID como padrão, cada formato aparece no Explorador com seu
+    próprio ícone (película com a sigla: MP4, MKV, AVI...; cada família de
+    formatos tem uma cor). Se a associação vinha de uma versão anterior
+    (inclusive do FiMotion, quando ele era o player), o FiVID a assume e
+    grava os ícones novos sozinho ao abrir.
+    "No Explorador, os vídeos mostram": Ícone (padrão) ou Quadro. Por
+    padrão o Windows mostra um quadro do vídeo no lugar do ícone nos modos
+    de exibição maiores; com "Ícone", cada formato mostra o ícone do
+    FiVID. Se um formato foi escolhido pelo "Abrir com > Escolher outro
+    aplicativo > Procurar", o Windows mostra o ícone do aplicativo para ele;
+    as Opções avisam quais são, e basta escolher o FiVID de novo em
+    "Definir como padrão…". O Explorador pode levar um tempo (ou um
+    reinício) para trocar os ícones que já estavam na tela.
+  * Opções > Decodificação pela placa de vídeo: ligada por padrão; desligue
+    se a imagem aparecer com falhas.
+  * O motor (engines\mpv\libmpv-2.dll) usa o carregador do Vulkan que vem
+    com o driver de vídeo; se o PC não tiver, usa a cópia em
+    engines\mpv\vulkan\.
+
+FIMOTION (EDITOR DE VÍDEO)
+--------------------------
+  * O FiMotion abre com um projeto novo; vindo do "Editar" do FiVID, já
+    com o vídeo na linha do tempo. Tudo é salvo sozinho em data\Projetos
+    (ao lado do FiMotion.exe) como .fimotion; "⋯" tem Novo, Abrir, Salvar
+    como e os projetos recentes. Abrir um .fimotion abre o projeto. O
+    FiMotion vem com o motor de edição (engines\ffmpeg).
     - Mídia (esquerda): "Importar mídia" ou solte vídeos, músicas e fotos na
       janela. Arraste um arquivo para a linha do tempo (ou clique no +).
       Arquivos que mudaram de lugar aparecem com aviso: "Localizar…" acha o
@@ -254,25 +295,6 @@ FIMOTION (PLAYER DE VÍDEO)
     espaçados pode demorar a acompanhar ao pular de ponto; efeitos deixam a
     prévia e a exportação mais lentas (tudo é calculado no processador);
     nas transições o som não se mistura (um clipe para e o outro começa).
-  * Opções > Arquivos de vídeo: o FiMotion aparece no "Abrir com" do Windows
-    e pode ser escolhido como app padrão (o Windows pede confirmação).
-    Com o FiMotion como padrão, cada formato aparece no Explorador com seu
-    próprio ícone (película com a sigla: MP4, MKV, AVI...; cada família de
-    formatos tem uma cor). Se a associação vinha de uma versão anterior, o
-    FiMotion grava os ícones novos sozinho ao abrir.
-    "No Explorador, os vídeos mostram": Ícone (padrão) ou Quadro. Por
-    padrão o Windows mostra um quadro do vídeo no lugar do ícone nos modos
-    de exibição maiores; com "Ícone", cada formato mostra o ícone do
-    FiMotion. Se um formato foi escolhido pelo "Abrir com > Escolher outro
-    aplicativo > Procurar", o Windows mostra o ícone do aplicativo para ele;
-    as Opções avisam quais são, e basta escolher o FiMotion de novo em
-    "Definir como padrão…". O Explorador pode levar um tempo (ou um
-    reinício) para trocar os ícones que já estavam na tela.
-  * Opções > Decodificação pela placa de vídeo: ligada por padrão; desligue
-    se a imagem aparecer com falhas.
-  * O motor (engines\mpv\libmpv-2.dll) usa o carregador do Vulkan que vem
-    com o driver de vídeo; se o PC não tiver, usa a cópia em
-    engines\mpv\vulkan\.
 
 VISUALIZAÇÃO RÁPIDA (abrir arquivos pelo Explorador)
 ----------------------------------------------------
@@ -291,8 +313,8 @@ VISUALIZAÇÃO RÁPIDA (abrir arquivos pelo Explorador)
   a barra flutuante (anterior/próxima da pasta, zoom, girar e tela cheia).
   "Abrir no FiIMG" mostra as miniaturas da pasta, as informações da foto e
   as Opções, na mesma imagem.
-  Um vídeo aberto com o FiMotion aparece só com o vídeo e os controles de
-  reprodução (inclusive legendas e faixas de áudio). "Abrir no FiMotion"
+  Um vídeo aberto com o FiVID aparece só com o vídeo e os controles de
+  reprodução (inclusive legendas e faixas de áudio). "Abrir no FiVID"
   mostra a lista de reprodução, o Dividir, o Comprimir, a legenda automática
   e as Opções sem parar o vídeo; a manutenção da associação de arquivos no
   Windows também só roda nessa hora. A janela aparece na hora e o motor de
@@ -854,7 +876,7 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   HEIC/HEIF; a DLL pode ser trocada por outra compilação compatível.
   FFmpeg 7.1.1 (LGPL/GPL, compilado com --enable-gpl), x264 e x265 (GPL v2
   ou posterior), em engines\ffmpeg: motor do Dividir e do Comprimir do
-  FiMotion (inclui o codificador AAC e a libswresample do FFmpeg).
+  FiVID e do editor FiMotion (inclui o codificador AAC e a libswresample do FFmpeg).
   ncnn (BSD-3-Clause, Tencent) e glslang (BSD-3/Apache-2.0 e outras,
   Khronos), em engines\ai: motor de IA do FiIMG.
   Modelos Real-ESRGAN (BSD-3-Clause, Xintao Wang): RealESRGAN_x4plus,

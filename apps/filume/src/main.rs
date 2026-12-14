@@ -33,6 +33,7 @@ fn app_icon(id: &str) -> &'static str {
         "filume.pdf" => icons::FILE_PDF,
         "filume.image" => icons::IMAGE,
         "filume.video" => icons::FILM_STRIP,
+        "filume.motion" => icons::MOVIE,
         "filume.audio" => icons::MUSIC_NOTES,
         "filume.docs" => icons::FILE_DOC,
         "filume.text" => icons::FILE_CODE,
@@ -78,6 +79,7 @@ struct Hub {
     logo: Option<egui::TextureHandle>,
     logo_pdf: Option<egui::TextureHandle>,
     logo_video: Option<egui::TextureHandle>,
+    logo_motion: Option<egui::TextureHandle>,
     logo_image: Option<egui::TextureHandle>,
     apps: Vec<AppInfo>,
     recents: Vec<core::Recent>,
@@ -107,6 +109,7 @@ impl Hub {
             logo: filume_ui::texture_from_png(ctx, "logo", filume_ui::LOGO_PNG),
             logo_pdf: filume_ui::texture_from_png(ctx, "logo-pdf", filume_ui::LOGO_PDF_PNG),
             logo_video: filume_ui::texture_from_png(ctx, "logo-video", filume_ui::LOGO_VIDEO_PNG),
+            logo_motion: filume_ui::texture_from_png(ctx, "logo-motion", filume_ui::LOGO_MOTION_PNG),
             logo_image: filume_ui::texture_from_png(ctx, "logo-image", filume_ui::LOGO_IMAGE_PNG),
             apps: core::apps(),
             recents: core::recents::list(),
@@ -595,6 +598,7 @@ impl Hub {
                     let logo = match app.id.as_str() {
                         "filume.pdf" => self.logo_pdf.as_ref(),
                         "filume.video" => self.logo_video.as_ref(),
+                        "filume.motion" => self.logo_motion.as_ref(),
                         "filume.image" => self.logo_image.as_ref(),
                         _ => None,
                     };
@@ -640,10 +644,11 @@ impl Hub {
                     painter.galley(text_rect.min, tag, p.text_muted);
                     if detailed {
                         let kinds: Vec<String> = app.kinds_list().iter().map(|k| k.name()).collect();
+                        let opens = if kinds.is_empty() { "Abre: projetos do próprio app".to_string() } else { format!("Abre: {}", kinds.join(", ")) };
                         painter.text(
                             egui::pos2(text_rect.left(), rect.bottom() - 22.0),
                             Align2::LEFT_CENTER,
-                            format!("Abre: {}", kinds.join(", ")),
+                            opens,
                             font(12.0),
                             theme::mix(p.text_muted, accent, 0.4),
                         );

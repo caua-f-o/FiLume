@@ -1,5 +1,5 @@
 // Reconhecimento de fala local (whisper.cpp, carregado em tempo de execução
-// como o libmpv e o PDFium). Base da legenda automática do FiMotion e da futura
+// como o libmpv e o PDFium). Base da legenda automática do FiVID e da futura
 // ferramenta de transcrição.
 //
 // Passos de fl_speech_transcribe:

@@ -14,6 +14,10 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 ## FiMotion: editor de vídeo
 
+Desde a separação, o FiMotion (`apps/filume-motion`) é só o editor. O player, o Dividir, o Comprimir, a legenda automática e a associação de vídeos ficaram no FiVID (`apps/filume-vid`).
+
+Próximo passo: redesenhar o editor tomando o CapCut e o OpenCut (github.com/OpenCut-app/OpenCut) como referência. Isso inclui uma tela inicial com os projetos.
+
 Detalhes em `docs/plano-editor-fimotion.md`. O que falta:
 
 ### Pendências da E2

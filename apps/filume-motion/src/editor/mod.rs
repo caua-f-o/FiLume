@@ -35,10 +35,6 @@ const RECENTS_KEY: &str = "motion.editor.recentes";
 /// Espera depois da última mudança para gravar sozinho (s).
 const AUTOSAVE_AFTER: f64 = 1.5;
 
-pub enum Act {
-    Close,
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Engine {
     Missing,
@@ -73,6 +69,7 @@ enum InspTab {
 }
 
 pub struct Editor {
+    logo: Option<egui::TextureHandle>,
     project: Project,
     /// Estado no fim do quadro anterior (para perceber mudanças).
     last: Project,
@@ -181,6 +178,7 @@ impl Editor {
     fn with_project(ctx: &egui::Context, project: Project, path: PathBuf) -> Editor {
         let shared = Arc::new(project.clone());
         let mut e = Editor {
+            logo: filume_ui::texture_from_png(ctx, "logo-motion", filume_ui::LOGO_MOTION_PNG),
             last: project.clone(),
             project,
             pending: None,
@@ -216,16 +214,16 @@ impl Editor {
         e
     }
 
-    /// Projeto novo; com `video`, já entra na linha do tempo.
-    pub fn new(ctx: &egui::Context, video: Option<&Path>) -> Editor {
+    /// Projeto novo; os arquivos de `media` já entram na linha do tempo.
+    pub fn new(ctx: &egui::Context, media: &[PathBuf]) -> Editor {
         let (path, name) = fresh_path();
         let mut e = Editor::with_project(ctx, Project::new(&name), path);
-        if let Some(v) = video {
+        if !media.is_empty() {
             if e.engine == Engine::Ready {
-                e.import_paths(&[v.to_path_buf()], true);
+                e.import_paths(media, true);
                 e.mark_saved();
             } else {
-                e.lib.queued.push(v.to_path_buf());
+                e.lib.queued.extend_from_slice(media);
             }
         }
         e.tl.fit_pending = true;
@@ -629,7 +627,7 @@ impl Editor {
 
     fn new_project(&mut self, ctx: &egui::Context) {
         self.close();
-        *self = Editor::new(ctx, None);
+        *self = Editor::new(ctx, &[]);
     }
 
     fn open_project(&mut self, ctx: &egui::Context, path: &Path) {
@@ -730,9 +728,8 @@ impl Editor {
 
     // ------------------------------------------------------------ quadro
 
-    pub fn show(&mut self, ctx: &egui::Context, toasts: &mut Toasts) -> Option<Act> {
+    pub fn show(&mut self, ctx: &egui::Context, toasts: &mut Toasts) {
         let p = theme::palette(ctx);
-        let mut act = None;
 
         // motor (FFmpeg) baixado agora há pouco
         if let Some(f) = self.installer.poll() {
@@ -784,11 +781,7 @@ impl Editor {
         }
 
         let clear = egui::Frame::new().fill(Color32::TRANSPARENT);
-        egui::TopBottomPanel::top("ed-caption").exact_height(CAPTION_H).show_separator_line(false).frame(clear).show(ctx, |ui| {
-            if self.caption(ui) {
-                act = Some(Act::Close);
-            }
-        });
+        egui::TopBottomPanel::top("ed-caption").exact_height(CAPTION_H).show_separator_line(false).frame(clear).show(ctx, |ui| self.caption(ui));
 
         if self.engine != Engine::Ready {
             egui::CentralPanel::default()
@@ -796,7 +789,7 @@ impl Editor {
                 .show(ctx, |ui| self.engine_card(ui, &p));
             self.installer.show(ctx);
             self.flush_notes(toasts);
-            return act;
+            return;
         }
 
         let side = egui::Frame::new().fill(Color32::TRANSPARENT);
@@ -829,7 +822,6 @@ impl Editor {
         if self.dirty || self.export.busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
-        act
     }
 
     fn flush_notes(&mut self, toasts: &mut Toasts) {
@@ -854,13 +846,12 @@ impl Editor {
         }
     }
 
-    /// Barra de título do editor. Devolve `true` para fechar.
-    fn caption(&mut self, ui: &mut egui::Ui) -> bool {
+    /// Barra de título do editor.
+    fn caption(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
         chrome::drag_region(ui, full, "ed-caption");
-        let mut close = false;
         let mut caption = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(Layout::right_to_left(Align::Min)));
         caption.add_space(4.0);
         chrome::caption_buttons(&mut caption);
@@ -868,10 +859,6 @@ impl Editor {
         caption.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let ready = self.engine == Engine::Ready;
-            if widgets::icon_button_sized(ui, icons::X, "Fechar o editor e voltar ao player", 36.0, None).clicked() {
-                close = true;
-            }
-            ui.add_space(6.0);
             let can_export = ready && !self.project.is_empty() && !self.export.busy();
             if widgets::button_sized(ui, BtnKind::Filled, Some(icons::FILE_EXPORT), "Exportar", 34.0, can_export).clicked() {
                 self.pause();
@@ -920,12 +907,11 @@ impl Editor {
         });
         let left = Rect::from_min_max(full.min + Vec2::new(16.0, 0.0), Pos2::new(full.center().x + 60.0, full.bottom()));
         let mut l = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)));
-        l.label(RichText::new(icons::MOVIE).font(font(22.0)).color(p.primary));
-        l.add_space(4.0);
+        if let Some(t) = &self.logo {
+            l.add(egui::Image::new((t.id(), Vec2::splat(26.0))));
+        }
+        l.add_space(6.0);
         l.label(RichText::new("FiMotion").font(font_semibold(15.0)));
-        l.add_space(8.0);
-        l.label(RichText::new(icons::CARET_RIGHT).font(font(14.0)).color(p.text_muted));
-        l.label(RichText::new("Editor").font(font(14.0)).color(p.text_muted));
         l.add_space(8.0);
         l.label(RichText::new(icons::CARET_RIGHT).font(font(14.0)).color(p.text_muted));
         let mut name = self.project.name.clone();
@@ -952,7 +938,6 @@ impl Editor {
         if !status.is_empty() {
             l.label(RichText::new(status).font(font(12.0)).color(p.text_muted));
         }
-        close
     }
 
     fn engine_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {

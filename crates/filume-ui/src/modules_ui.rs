@@ -1,6 +1,6 @@
 //! Instalação de apps e componentes pelo próprio FiLume: catálogo (lista de
 //! versões publicada no GitHub), confirmação com tamanhos e progresso com
-//! cancelamento. Usado pela central e pelos apps (ex.: o FiMotion baixa o
+//! cancelamento. Usado pela central e pelos apps (ex.: o FiVID baixa o
 //! motor de fala quando precisa).
 use crate::{icons, theme, widgets, widgets::BtnKind};
 use egui::{Color32, RichText};

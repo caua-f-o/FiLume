@@ -3,6 +3,8 @@
 Base: a pesquisa em `docs/pesquisa-clipchamp.md`, feita em dez/2026 só com páginas públicas.
 Situação: plano para depois; nada deste documento foi implementado ainda.
 
+> Atualização: o FiMotion agora é um app só de editor. O player e as ferramentas rápidas (Dividir, Comprimir, legendas) passaram para o FiVID, cujo "Editar" abre o vídeo no FiMotion. Onde este plano fala do "FiMotion completo" ou do player, leia FiVID.
+
 ## 1. Objetivo e posicionamento
 
 Ter um editor que faça o que o Clipchamp faz no dia a dia (montar, cortar, texto, transições, música, legendas, exportar). Ele deve aproveitar os pontos fracos do Clipchamp em vez de copiá-lo:

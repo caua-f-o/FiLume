@@ -7,8 +7,12 @@ reconhece qualquer arquivo e o abre no app certo, e os apps do ecossistema.
   apps e componentes direto das versões publicadas aqui.
 - **FiPDF** — PDF no estilo do NAPS2: digitalizar, organizar, editar texto e
   objetos, comprimir, dividir, tarjar, comparar, extrair, imprimir, OCR.
-- **FiMotion** — player de vídeo (libmpv) com legenda automática local
-  (whisper.cpp).
+- **FiVID** — player de vídeo (libmpv) com legenda automática local
+  (whisper.cpp), Dividir e Comprimir.
+- **FiMotion** — editor de vídeo: linha do tempo, textos, música, efeitos e
+  exportação.
+- **FiIMG** — fotos e imagens em qualquer formato, com melhorar resolução,
+  remover fundo e restaurar rostos por IA local.
 
 ## Baixar
 

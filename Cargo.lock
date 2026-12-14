@@ -1261,6 +1261,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "filume-vid"
+version = "1.0.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "embed-resource",
+ "filume-core",
+ "filume-ui",
+ "rfd",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,4 +1,4 @@
-// Comprimir vídeo (FiMotion).
+// Comprimir vídeo (FiVID).
 //
 // O vídeo principal é decodificado e recodificado em H.264 (x264) ou H.265
 // (x265), por qualidade constante (CRF) ou para caber num tamanho (duas

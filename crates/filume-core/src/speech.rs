@@ -1,6 +1,6 @@
 //! Fala → texto local (whisper.cpp no núcleo C++), com tempos por palavra.
 //!
-//! É a base comum da legenda automática do FiMotion e da futura ferramenta de
+//! É a base comum da legenda automática do FiVID e da futura ferramenta de
 //! transcrição: [`transcribe`] devolve um [`Transcript`] (segmentos com as
 //! palavras e seus tempos no arquivo original) e [`subtitles`] monta as
 //! legendas a partir dele.

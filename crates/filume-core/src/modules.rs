@@ -1,7 +1,7 @@
 //! Módulos e atualização do FiLume pelas versões publicadas no GitHub.
 //!
 //! O pacote principal traz só a central (FiLume.exe). Os apps (FiPDF,
-//! FiMotion) e os motores (NAPS2/PDFium, libmpv, whisper...) são módulos
+//! FiVID, FiMotion) e os motores (NAPS2/PDFium, libmpv, whisper...) são módulos
 //! baixados sob demanda, e tudo se atualiza pelo mesmo caminho.
 //!
 //! Cada versão publicada no GitHub tem o arquivo `filume-manifest.json`, que
@@ -141,6 +141,17 @@ pub struct Module {
     /// Executável principal (apps), relativo à pasta do FiLume.
     #[serde(default)]
     pub exe: String,
+    /// App dividido em dois: quem tem `id` numa compilação anterior a
+    /// `below` recebe também este módulo junto com as atualizações (ex.: o
+    /// FiMotion era o player; o player virou o FiVID e o FiMotion, o editor).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherit: Vec<Inherit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Inherit {
+    pub id: String,
+    pub below: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -216,6 +227,7 @@ pub fn known(id: &str) -> (String, Kind) {
     let (n, k) = match id {
         "filume" => ("FiLume (central)", Kind::Base),
         "fipdf" => ("FiPDF", Kind::App),
+        "fivid" => ("FiVID", Kind::App),
         "fimotion" => ("FiMotion", Kind::App),
         "fiimg" => ("FiIMG", Kind::App),
         "engine-naps2" => ("Motor de PDF e digitalização", Kind::Engine),
@@ -236,7 +248,8 @@ pub fn known(id: &str) -> (String, Kind) {
 pub fn module_for_app(app_id: &str) -> Option<&'static str> {
     match app_id {
         "filume.pdf" => Some("fipdf"),
-        "filume.video" => Some("fimotion"),
+        "filume.video" => Some("fivid"),
+        "filume.motion" => Some("fimotion"),
         "filume.image" => Some("fiimg"),
         _ => None,
     }
@@ -318,8 +331,13 @@ pub fn installed() -> Installed {
         v.extend(files_under(&root, "fonts"));
         add("fipdf", v);
     }
+    // FiVideo.exe e o FiMotion.exe dessa época eram o player: o "inherit" do
+    // FiVID na lista publicada traz o player de volta junto com o editor
     let motion: Vec<String> = ["FiVideo.exe", "FiMotion.exe"].iter().filter_map(|f| found(f)).collect();
     add("fimotion", motion);
+    if let Some(f) = found("FiVID.exe") {
+        add("fivid", vec![f]);
+    }
     if let Some(f) = found("FiIMG.exe") {
         add("fiimg", vec![f]);
     }
@@ -378,12 +396,19 @@ pub fn fetch_manifest() -> Result<Manifest> {
 /// Módulos instalados com versão nova publicada (e dependências novas que
 /// eles passaram a exigir), em ordem de instalação.
 pub fn updates(m: &Manifest, inst: &Installed) -> Vec<Module> {
-    let ids: Vec<&str> = m
+    let mut ids: Vec<&str> = m
         .modules
         .iter()
         .filter(|x| inst.get(&x.id).map_or(false, |i| x.build > i.build))
         .map(|x| x.id.as_str())
         .collect();
+    // herdeiros de um app dividido, ao lado dele
+    for x in &m.modules {
+        if !inst.has(&x.id) && x.inherit.iter().any(|h| inst.get(&h.id).is_some_and(|i| i.build < h.below)) {
+            let at = ids.iter().position(|i| x.inherit.iter().any(|h| h.id == *i)).map_or(ids.len(), |p| p + 1);
+            ids.insert(at, x.id.as_str());
+        }
+    }
     plan(m, &ids, inst).unwrap_or_default()
 }
 
@@ -870,6 +895,7 @@ mod tests {
             requires: requires.iter().map(|s| s.to_string()).collect(),
             obsolete: vec![],
             exe: String::new(),
+            inherit: vec![],
         }
     }
 
@@ -890,6 +916,33 @@ mod tests {
         inst.modules.get_mut("filume").unwrap().build = 1;
         assert_eq!(updates(&m, &inst).into_iter().map(|x| x.id).collect::<Vec<_>>(), vec!["filume"]);
         assert!(plan(&m, &["nada"], &inst).is_err());
+    }
+
+    #[test]
+    fn split_app_brings_its_heir() {
+        let mut vid = module("fivid", 1, &["engine-mpv"]);
+        vid.inherit = vec![Inherit { id: "fimotion".into(), below: 5 }];
+        let m = Manifest {
+            format: 1,
+            version: "1".into(),
+            modules: vec![module("filume", 2, &[]), module("fimotion", 5, &["engine-ffmpeg"]), vid, module("engine-mpv", 1, &[]), module("engine-ffmpeg", 1, &[])],
+            ..Default::default()
+        };
+        let one = |b: u32| InstalledModule { version: "x".into(), build: b, files: vec![] };
+        let ids = |inst: &Installed| updates(&m, inst).into_iter().map(|x| x.id).collect::<Vec<_>>();
+        // tinha o FiMotion antigo (o player): vem o editor e o FiVID
+        let mut inst = Installed::default();
+        inst.modules.insert("filume".into(), one(2));
+        inst.modules.insert("fimotion".into(), one(4));
+        inst.modules.insert("engine-mpv".into(), one(1));
+        assert_eq!(ids(&inst), vec!["engine-ffmpeg", "fimotion", "fivid"]);
+        // já tem o editor novo e não quis o FiVID: não insiste
+        inst.modules.insert("fimotion".into(), one(5));
+        inst.modules.insert("engine-ffmpeg".into(), one(1));
+        assert!(ids(&inst).is_empty());
+        // a lista antiga (sem "inherit") continua legível
+        let old = r#"{"format":1,"version":"V1.0","modules":[{"id":"fimotion","name":"FiMotion","kind":"app","version":"V1.0","build":4,"url":"https://github.com/caua-f-o/FiLume/releases/download/V1.0/a.zip","size":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}"#;
+        assert!(Manifest::parse(old).unwrap().modules[0].inherit.is_empty());
     }
 
     #[test]
@@ -950,9 +1003,9 @@ mod tests {
         match phase.as_str() {
             "1" => {
                 assert!(before.has("filume"), "o pacote inicial registra a central");
-                let p = plan(&m, &["fipdf", "fimotion", "engine-whisper"], &before).unwrap();
+                let p = plan(&m, &["fipdf", "fivid", "engine-whisper"], &before).unwrap();
                 eprintln!("plano: {}", ids(&p));
-                assert_eq!(ids(&p), "engine-naps2,engine-heif,fipdf,engine-mpv,fimotion,engine-whisper");
+                assert_eq!(ids(&p), "engine-naps2,engine-heif,fipdf,engine-mpv,fivid,engine-whisper");
                 // cancela no meio do primeiro download...
                 let mut seen = 0u64;
                 let r = install(&p, |pr| match pr {

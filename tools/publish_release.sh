@@ -26,7 +26,7 @@ if gh api "repos/$REPO/releases/tags/$TAG" >/dev/null 2>&1; then
 fi
 BODY="$NOTES
 
-Baixe **FiLume-$VERSION-win-x64.zip**, extraia e abra o FiLume.exe. Os apps (FiPDF, FiMotion) e os motores são instalados pela própria central (Apps › Componentes).
+Baixe **FiLume-$VERSION-win-x64.zip**, extraia e abra o FiLume.exe. Os apps (FiPDF, FiVID, FiMotion, FiIMG) e os motores são instalados pela própria central (Apps › Componentes).
 
 Código-fonte (GPL-3.0): FiLume-$VERSION-codigo-fonte.zip"
 ID=$(gh api "repos/$REPO/releases" -f tag_name="$TAG" -f name="FiLume $TAG" -f body="$BODY" -F draft=true --jq .id)

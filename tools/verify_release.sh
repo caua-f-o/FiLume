@@ -2,7 +2,7 @@
 # Confere a versão publicada no GitHub, do jeito que o FiLume baixa:
 #  1) o manifesto de releases/latest/download é o mesmo de dist/release;
 #  2) cada .zip publicado tem o tamanho e o SHA-256 do manifesto;
-#  3) instalação real a partir do GitHub (pacote inicial → FiPDF, FiMotion e
+#  3) instalação real a partir do GitHub (pacote inicial → FiPDF, FiVID e
 #     reconhecimento de fala, com cancelamento e retomada), arquivo a arquivo
 #     conferido contra dist/FiLume.
 set -euo pipefail

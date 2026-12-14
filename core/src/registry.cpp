@@ -31,8 +31,10 @@ const AppDef kApps[] = {
      bit(FL_KIND_PDF) | bit(FL_KIND_IMAGE), 0xF2683C, true},
     {"filume.image", "FiIMG", "Veja fotos e imagens em qualquer formato", "FiIMG.exe", bit(FL_KIND_IMAGE), 0x41B6E6,
      true},
-    {"filume.video", "FiMotion", "Assista a vídeos em qualquer formato", "FiMotion.exe", bit(FL_KIND_VIDEO),
-     0xA77BF3, true},
+    {"filume.video", "FiVID", "Assista, divida, comprima e legende vídeos", "FiVID.exe", bit(FL_KIND_VIDEO), 0xA77BF3,
+     true},
+    // o editor não abre tipos de arquivo pela central (só os próprios projetos)
+    {"filume.motion", "FiMotion", "Edite vídeos: cortes, textos, música e efeitos", "FiMotion.exe", 0, 0xE24678, true},
     {"filume.audio", "FiLume Áudio", "Player de música e áudio · nome provisório", "FiLume_Audio.exe",
      bit(FL_KIND_AUDIO), 0x4CC38A, false},
     {"filume.docs", "FiLume Docs", "Documentos, planilhas e apresentações · nome provisório", "FiLume_Docs.exe",
