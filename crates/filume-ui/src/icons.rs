@@ -411,3 +411,11 @@ pub const ERASER: &str = "\u{eb8b}";
 pub const FOCUS_CENTERED: &str = "\u{f02a}";
 /// ti-face-id
 pub const FACE_ID: &str = "\u{ea9b}";
+/// ti-cut
+pub const CUT: &str = "\u{ea86}";
+/// ti-arrow-bar-to-right
+pub const ARROW_BAR_TO_RIGHT: &str = "\u{ec8a}";
+/// ti-pointer
+pub const POINTER: &str = "\u{f265}";
+/// ti-border-outer
+pub const SAFE_ZONE: &str = "\u{ea41}";

@@ -7,6 +7,7 @@ use filume_core::vedit::project::{
     fps_fraction, Anim, AnimKind, Blend, ChromaKey, Effect, EffectKind, Filter, Lut, ShapeKind, TransKind, Transition, ASPECTS,
 };
 use filume_core::vedit::{Background, Fit, Item, ItemKind, TextAlign, Transform, SEC};
+use filume_core::vedit::props::{Prop, Unit};
 use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{icons, panel, theme, theme::font, theme::font_semibold};
 
@@ -37,6 +38,58 @@ fn slider_row(ui: &mut egui::Ui, p: &theme::Palette, label: &str, value: &mut f3
     });
     let w = ui.available_width();
     widgets::slider(ui, value, range, w)
+}
+
+/// Controle de uma propriedade do registro (`vedit::props`): rótulo, valor
+/// e régua; clique duplo no rótulo ou no valor volta ao padrão. Devolve
+/// `true` se mudou.
+fn prop_row(ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item, prop: Prop) -> bool {
+    let inf = prop.info();
+    let k = prop.display_scale();
+    let cur = prop.get(it);
+    let mut reset = false;
+    let changed_default = (cur - inf.default).abs() > 1e-4;
+    ui.horizontal(|ui| {
+        let lr = ui.add(egui::Label::new(RichText::new(inf.label).font(font(12.5)).color(p.text_muted)).sense(Sense::click()));
+        let shown = if prop == Prop::Volume && it.muted { "mudo".to_string() } else { prop.format(cur) };
+        let vr = ui
+            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.add(egui::Label::new(RichText::new(shown).font(font_semibold(12.5)).color(if changed_default { p.primary } else { p.text })).sense(Sense::click()));
+                if changed_default {
+                    ui.label(RichText::new("•").font(font(12.0)).color(p.primary));
+                }
+                r
+            })
+            .inner;
+        let tip = format!("Clique duplo volta ao padrão ({})", prop.format(inf.default));
+        if lr.on_hover_text(&tip).double_clicked() || vr.on_hover_text(&tip).double_clicked() {
+            reset = true;
+        }
+    });
+    if reset {
+        prop.set(it, inf.default);
+        if prop == Prop::Volume {
+            it.muted = false;
+        }
+        return true;
+    }
+    let mut v = cur * k;
+    let w = ui.available_width();
+    if widgets::slider(ui, &mut v, inf.min * k..=inf.max * k, w).changed() {
+        let mut nv = v / k;
+        match inf.unit {
+            // um tiquinho perto do zero vira zero (fácil voltar ao neutro)
+            Unit::Signed if (nv * 100.0).abs() < 2.0 => nv = 0.0,
+            Unit::Degrees => nv = nv.round(),
+            _ => {}
+        }
+        prop.set(it, nv);
+        if prop == Prop::Volume {
+            it.muted = false;
+        }
+        return true;
+    }
+    false
 }
 
 /// Cores prontas + seletor livre. Devolve `true` se mudou.
@@ -393,11 +446,7 @@ impl Editor {
         // ---------------------------------------------------- áudio
         if it.has_audio_part() {
             section(ui, p, icons::VOLUME, "Áudio");
-            let mut v = it.volume * 100.0;
-            if slider_row(ui, p, "Volume", &mut v, 0.0..=200.0, |v| if it.muted { "mudo".into() } else { format!("{:.0}%", v) }).changed() {
-                it.volume = (v / 100.0).clamp(0.0, 2.0);
-                it.muted = false;
-            }
+            prop_row(ui, p, it, Prop::Volume);
             let mut detach = false;
             ui.horizontal_wrapped(|ui| {
                 let (ic, lbl) = if it.muted { (icons::VOLUME, "Ligar o som") } else { (icons::VOLUME_OFF, "Silenciar") };
@@ -455,21 +504,8 @@ impl Editor {
                     it.tf.y = 0.0;
                 }
             }
-            let mut sc = it.tf.scale * 100.0;
-            if slider_row(ui, p, "Tamanho", &mut sc, 5.0..=400.0, |sc| format!("{:.0}%", sc)).changed() {
-                it.tf.scale = sc / 100.0;
-            }
-            let mut x = it.tf.x * 100.0;
-            if slider_row(ui, p, "Horizontal", &mut x, -100.0..=100.0, |x| format!("{:.0}", x)).changed() {
-                it.tf.x = x / 100.0;
-            }
-            let mut y = it.tf.y * 100.0;
-            if slider_row(ui, p, "Vertical", &mut y, -100.0..=100.0, |y| format!("{:.0}", y)).changed() {
-                it.tf.y = y / 100.0;
-            }
-            let mut rot = it.tf.rotation;
-            if slider_row(ui, p, "Girar", &mut rot, -180.0..=180.0, |rot| format!("{:.0}°", rot)).changed() {
-                it.tf.rotation = rot.round();
+            for prop in [Prop::Scale, Prop::X, Prop::Y, Prop::Rotation] {
+                prop_row(ui, p, it, prop);
             }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -493,10 +529,7 @@ impl Editor {
                     it.tf = Transform { fit, y: keep_y, ..Transform::default() };
                 }
             });
-            let mut op = it.opacity * 100.0;
-            if slider_row(ui, p, "Opacidade", &mut op, 0.0..=100.0, |op| format!("{:.0}%", op)).changed() {
-                it.opacity = op / 100.0;
-            }
+            prop_row(ui, p, it, Prop::Opacity);
             ui.label(RichText::new("Mesclagem").font(font(12.5)).color(p.text_muted));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
@@ -530,12 +563,8 @@ impl Editor {
             }
             if !it.is_generated() {
                 section(ui, p, icons::CROP, "Recortar");
-                let names = ["Esquerda", "Em cima", "Direita", "Embaixo"];
-                for (i, n) in names.iter().enumerate() {
-                    let mut c = it.tf.crop[i] * 100.0;
-                    if slider_row(ui, p, n, &mut c, 0.0..=45.0, |c| format!("{:.0}%", c)).changed() {
-                        it.tf.crop[i] = c / 100.0;
-                    }
+                for prop in [Prop::CropLeft, Prop::CropTop, Prop::CropRight, Prop::CropBottom] {
+                    prop_row(ui, p, it, prop);
                 }
             }
         }
@@ -565,19 +594,8 @@ impl Editor {
         }
 
         section(ui, p, icons::ADJUSTMENTS, "Ajustes");
-        let c = &mut it.color;
-        for (label, v) in [
-            ("Exposição", &mut c.exposure),
-            ("Contraste", &mut c.contrast),
-            ("Saturação", &mut c.saturation),
-            ("Vibração", &mut c.vibrance),
-            ("Temperatura", &mut c.temperature),
-            ("Tonalidade", &mut c.tint),
-        ] {
-            let mut x = *v * 100.0;
-            if slider_row(ui, p, label, &mut x, -100.0..=100.0, |x| format!("{:+.0}", x)).changed() {
-                *v = if x.abs() < 2.0 { 0.0 } else { x / 100.0 };
-            }
+        for prop in [Prop::Exposure, Prop::Contrast, Prop::Saturation, Prop::Vibrance, Prop::Temperature, Prop::Tint] {
+            prop_row(ui, p, it, prop);
         }
         if !it.color.is_identity() && widgets::button_small(ui, BtnKind::Text, Some(icons::ARROWS_CLOCKWISE), "Zerar ajustes").clicked() {
             it.color = Default::default();

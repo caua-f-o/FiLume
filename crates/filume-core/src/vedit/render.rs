@@ -33,6 +33,24 @@ pub fn out_size(p: &Project, short_side: u32) -> (u32, u32) {
     (even((w as f64 * k).round() as u32), even((h as f64 * k).round() as u32))
 }
 
+/// Grava em PNG uma miniatura do projeto no instante `t` (lado maior `max`).
+/// Usada pela tela inicial do FiMotion.
+pub fn save_thumbnail(p: &Project, t: i64, max: u32, path: &std::path::Path) -> Result<()> {
+    let (cw, ch) = (p.canvas.width.max(2) as f64, p.canvas.height.max(2) as f64);
+    let k = max as f64 / cw.max(ch);
+    let (w, h) = (even((cw * k).round() as u32), even((ch * k).round() as u32));
+    let mut src = Sources::new(false);
+    let f = compose(p, t.clamp(0, (p.duration() - 1).max(0)), w, h, &mut src);
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let img = image::RgbaImage::from_raw(f.w, f.h, f.px).ok_or("quadro inválido")?;
+    let tmp = path.with_extension("tmp.png");
+    img.save_with_format(&tmp, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Exporta. `progress(fração)` devolve false para cancelar (Ok(false)).
 pub fn export(p: &Project, o: &ExportOptions, mut progress: impl FnMut(f64) -> bool) -> Result<bool> {
     let dur = p.duration();

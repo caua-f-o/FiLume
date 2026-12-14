@@ -5,7 +5,7 @@
 //! FiVID, o player.
 //!
 //! Linha de comando:
-//! - sem argumentos: projeto novo, vazio;
+//! - sem argumentos: tela inicial (projetos);
 //! - `projeto.fimotion`: abre o projeto;
 //! - `--editar arquivos…`: projeto novo com os arquivos na linha do tempo
 //!   (é o que o "Editar" do FiVID manda);
@@ -28,7 +28,9 @@ const PLAYER_MODULE: &str = "fivid";
 /// O que fazer com os argumentos da linha de comando.
 #[derive(Debug, PartialEq)]
 enum Start {
-    /// Projeto novo com estes arquivos (vazio se não houver nenhum).
+    /// Tela inicial, com os projetos.
+    Home,
+    /// Projeto novo com estes arquivos.
     New(Vec<PathBuf>),
     /// Abre um projeto.
     Project(PathBuf),
@@ -46,15 +48,23 @@ fn parse_args(mut args: Vec<PathBuf>) -> Start {
     if let Some(p) = args.iter().find(|p| is_project(p)) {
         return Start::Project(p.clone());
     }
-    if edit || args.is_empty() {
+    if args.is_empty() {
+        Start::Home
+    } else if edit {
         Start::New(args)
     } else {
         Start::Watch(args)
     }
 }
 
+/// O que a janela mostra.
+enum Screen {
+    Home(editor::home::Home),
+    Editor(Box<editor::Editor>),
+}
+
 struct MotionApp {
-    editor: editor::Editor,
+    screen: Screen,
     toasts: Toasts,
     title_shown: String,
     /// Vídeos para assistir com o FiVID, que está sendo baixado.
@@ -68,23 +78,58 @@ impl MotionApp {
         let mut toasts = Toasts::default();
         let mut installer = Installer::default();
         let mut watch = None;
-        let editor = match start {
+        let home = |ctx: &egui::Context| Screen::Home(editor::home::Home::new(ctx));
+        let screen = match start {
+            Start::Home => home(ctx),
             Start::Project(p) => match editor::Editor::open(ctx, &p) {
-                Ok(e) => e,
+                Ok(e) => Screen::Editor(Box::new(e)),
                 Err(e) => {
                     toasts.error(e);
-                    editor::Editor::new(ctx, &[])
+                    home(ctx)
                 }
             },
-            Start::New(media) => editor::Editor::new(ctx, &media),
+            Start::New(media) => Screen::Editor(Box::new(editor::Editor::new(ctx, &media))),
             // o FiVID não está instalado: oferece baixá-lo
             Start::Watch(media) => {
                 installer.request_module(ctx, PLAYER_MODULE, "FiVID — player de vídeo");
                 watch = Some(media);
-                editor::Editor::new(ctx, &[])
+                home(ctx)
             }
         };
-        MotionApp { editor, toasts, title_shown: String::new(), watch, installer }
+        MotionApp { screen, toasts, title_shown: String::new(), watch, installer }
+    }
+
+    fn edit(&mut self, e: editor::Editor) {
+        self.screen = Screen::Editor(Box::new(e));
+    }
+
+    fn update_screen(&mut self, ctx: &egui::Context) {
+        match &mut self.screen {
+            Screen::Home(h) => {
+                let pick = h.show(ctx);
+                for (ok, t) in h.take_notes() {
+                    if ok {
+                        self.toasts.success(t)
+                    } else {
+                        self.toasts.error(t)
+                    }
+                }
+                match pick {
+                    Some(editor::home::Pick::New(aspect, media)) => self.edit(editor::Editor::new_with(ctx, &media, aspect)),
+                    Some(editor::home::Pick::Open(p)) => match editor::Editor::open(ctx, &p) {
+                        Ok(e) => self.edit(e),
+                        Err(e) => self.toasts.error(e),
+                    },
+                    None => {}
+                }
+            }
+            Screen::Editor(e) => {
+                if let Some(editor::Event::Home) = e.show(ctx, &mut self.toasts) {
+                    // o editor já gravou o projeto (e a miniatura)
+                    self.screen = Screen::Home(editor::home::Home::new(ctx));
+                }
+            }
+        }
     }
 
     fn poll_installer(&mut self, ctx: &egui::Context) {
@@ -96,10 +141,10 @@ impl MotionApp {
                     Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                     Err(e) => self.toasts.error(format!("Não foi possível abrir o FiVID: {e}")),
                 },
-                InstallFinished::Cancelled => self.editor = editor::Editor::new(ctx, &files),
+                InstallFinished::Cancelled => self.edit(editor::Editor::new(ctx, &files)),
                 InstallFinished::Failed(e) => {
                     self.toasts.error(e);
-                    self.editor = editor::Editor::new(ctx, &files);
+                    self.edit(editor::Editor::new(ctx, &files));
                 }
             }
         }
@@ -110,7 +155,9 @@ impl MotionApp {
 impl Drop for MotionApp {
     fn drop(&mut self) {
         // grava o projeto ao fechar a janela
-        self.editor.close();
+        if let Screen::Editor(e) = &mut self.screen {
+            e.close();
+        }
     }
 }
 
@@ -122,14 +169,20 @@ impl eframe::App for MotionApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         chrome::frame(ctx);
         chrome::paint_background(ctx);
-        self.editor.show(ctx, &mut self.toasts);
-        let t = format!("{} — {APP_TITLE}", self.editor.name());
+        self.update_screen(ctx);
+        let t = match &self.screen {
+            Screen::Editor(e) => format!("{} — {APP_TITLE}", e.name()),
+            Screen::Home(_) => APP_TITLE.to_string(),
+        };
         if t != self.title_shown {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.title_shown = t;
         }
         self.poll_installer(ctx);
-        filume_ui::drop_overlay_ex(ctx, "Solte para importar", "Vídeos, músicas e fotos entram na biblioteca do projeto. Soltos sobre a linha do tempo, entram também no vídeo.");
+        match &self.screen {
+            Screen::Editor(_) => filume_ui::drop_overlay_ex(ctx, "Solte para importar", "Vídeos, músicas e fotos entram na biblioteca do projeto. Soltos sobre a linha do tempo, entram também no vídeo."),
+            Screen::Home(_) => filume_ui::drop_overlay_ex(ctx, "Solte para começar", "Um projeto novo é criado com os arquivos na linha do tempo."),
+        }
         self.toasts.show(ctx);
     }
 }
@@ -166,11 +219,12 @@ mod tests {
 
     #[test]
     fn args() {
-        assert_eq!(parse_args(vec![]), Start::New(vec![]));
+        assert_eq!(parse_args(vec![]), Start::Home);
         assert_eq!(parse_args(v(&["--editar", "a.mp4", "b.mp3"])), Start::New(v(&["a.mp4", "b.mp3"])));
         assert_eq!(parse_args(v(&["a.mp4"])), Start::Watch(v(&["a.mp4"])));
         assert_eq!(parse_args(v(&["x/Projeto 1.FiMotion"])), Start::Project(PathBuf::from("x/Projeto 1.FiMotion")));
         assert_eq!(parse_args(v(&["--editar", "p.fimotion", "a.mp4"])), Start::Project(PathBuf::from("p.fimotion")));
-        assert_eq!(parse_args(v(&["--completo"])), Start::New(vec![]));
+        assert_eq!(parse_args(v(&["--completo"])), Start::Home);
+        assert_eq!(parse_args(v(&["--editar"])), Start::Home);
     }
 }

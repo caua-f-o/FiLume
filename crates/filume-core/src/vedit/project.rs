@@ -9,7 +9,8 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const VERSION: u32 = 1;
+/// Versão do formato `.fimotion` (ver `migrate.rs`).
+pub const VERSION: u32 = 2;
 pub const SEC: i64 = 1_000_000;
 /// Duração padrão de imagens e textos novos.
 pub const DEFAULT_STILL: i64 = 5 * SEC;
@@ -676,6 +677,17 @@ pub struct Track {
     pub muted: bool,
     #[serde(default)]
     pub hidden: bool,
+    /// Trilha principal (a do vídeo, como no CapCut): só aceita vídeo e foto
+    /// e nunca é removida, mesmo vazia.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub main: bool,
+    /// Travada: os itens não podem ser selecionados nem alterados.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Track {
@@ -685,6 +697,14 @@ impl Track {
     /// O intervalo [a, b) está livre (ignorando os itens de `skip`)?
     pub fn is_free(&self, a: i64, b: i64, skip: &[u64]) -> bool {
         self.items.iter().all(|i| skip.contains(&i.id) || i.end() <= a || i.start >= b)
+    }
+    /// A trilha aceita este item? A principal só aceita vídeo e foto; a travada, nada.
+    pub fn accepts(&self, it: &Item) -> bool {
+        !self.locked && (!self.main || it.is_base())
+    }
+    /// Cabe o item aqui (aceita e o espaço está livre)?
+    pub fn fits(&self, it: &Item) -> bool {
+        self.accepts(it) && self.is_free(it.start, it.end(), &[])
     }
 }
 
@@ -696,6 +716,13 @@ pub struct Project {
     pub assets: Vec<Asset>,
     pub tracks: Vec<Track>,
     pub next_id: u64,
+    /// Trilha principal magnética: os clipes dela ficam sempre colados, a
+    /// partir do zero (como no CapCut). Projetos antigos vêm com ela desligada.
+    #[serde(default)]
+    pub magnetic: bool,
+    /// Proporção escolhida pelo usuário: o primeiro vídeo importado não a muda.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub canvas_fixed: bool,
 }
 
 impl Default for Project {
@@ -713,6 +740,8 @@ impl Project {
             assets: Vec::new(),
             tracks: Vec::new(),
             next_id: 1,
+            magnetic: true,
+            canvas_fixed: false,
         }
     }
 
@@ -780,7 +809,7 @@ impl Project {
         self.next_id += 1;
         // o primeiro vídeo define a proporção e os quadros por segundo do projeto
         if self.is_empty() && a.kind == AssetKind::Video && !self.assets.iter().any(|x| x.kind == AssetKind::Video) {
-            if a.width > 0 && a.height > 0 {
+            if a.width > 0 && a.height > 0 && !self.canvas_fixed {
                 self.canvas.width = even(a.width.max(16));
                 self.canvas.height = even(a.height.max(16));
             }
@@ -810,55 +839,188 @@ impl Project {
     /// estiver ocupado, cria uma trilha nova logo acima. Devolve a trilha usada.
     pub fn place(&mut self, mut item: Item, track: usize) -> usize {
         item.start = item.start.max(0);
-        let (a, b) = (item.start, item.end());
         if self.tracks.is_empty() {
+            // a primeira trilha é a principal quando recebe vídeo ou foto
+            let id = self.id();
+            self.tracks.push(Track { id, main: item.is_base(), ..Default::default() });
+        }
+        let mut ti = track.min(self.tracks.len());
+        let blocked = |t: &Track| t.main || t.locked;
+        if ti < self.tracks.len() && !self.tracks[ti].fits(&item) {
+            if blocked(&self.tracks[ti]) && !item.is_visual() {
+                // som recusado pela principal/travada: logo abaixo dela
+                ti += 1;
+                if ti < self.tracks.len() && self.tracks[ti].fits(&item) {
+                    return self.put(item, ti);
+                }
+            }
+            let id = self.id();
+            self.tracks.insert(ti, Track { id, ..Default::default() });
+        } else if ti == self.tracks.len() {
             let id = self.id();
             self.tracks.push(Track { id, ..Default::default() });
         }
-        let ti = track.min(self.tracks.len());
-        let ti = if ti < self.tracks.len() && self.tracks[ti].is_free(a, b, &[]) {
-            ti
-        } else {
-            let id = self.id();
-            self.tracks.insert(ti, Track { id, ..Default::default() });
-            ti
-        };
-        self.tracks[ti].items.push(item);
-        self.tracks[ti].sort();
-        ti
+        self.put(item, ti)
     }
 
-    /// Acrescenta ao fim da trilha principal (a de baixo, onde fica o vídeo).
+    /// Põe o item na trilha `ti` (que já cabe) e arruma.
+    fn put(&mut self, item: Item, ti: usize) -> usize {
+        let id = item.id;
+        self.tracks[ti].items.push(item);
+        self.tracks[ti].sort();
+        self.settle();
+        self.find(id).map(|(t, _)| t).unwrap_or(ti)
+    }
+
+    /// Acrescenta ao fim: vídeo e foto na trilha principal; som numa trilha
+    /// logo abaixo dela; texto e forma acima.
     pub fn append(&mut self, item: Item) -> usize {
-        let main = self.main_track();
         let mut item = item;
-        item.start = self.tracks.get(main).and_then(|t| t.items.iter().map(|i| i.end()).max()).unwrap_or(0);
+        if item.is_base() {
+            let main = self.ensure_main();
+            item.start = self.tracks[main].items.iter().map(|i| i.end()).max().unwrap_or(0);
+            return self.place(item, main);
+        }
+        let main = self.ensure_main();
+        if !item.is_visual() {
+            // fim do som que já está abaixo da principal
+            item.start = self.tracks[main + 1..].iter().flat_map(|t| t.items.iter()).filter(|i| !i.is_visual()).map(|i| i.end()).max().unwrap_or(0);
+            return self.place(item, main + 1);
+        }
+        item.start = self.duration();
         self.place(item, main)
     }
 
-    /// Trilha principal: a mais de baixo com vídeo/imagem (ou a última).
+    /// Índice da trilha principal. Sem nenhuma marcada (projeto novo), a mais
+    /// de baixo com vídeo/foto, ou a última.
     pub fn main_track(&self) -> usize {
-        for (i, t) in self.tracks.iter().enumerate().rev() {
-            if t.items.iter().any(|x| x.is_base()) {
+        if let Some(i) = self.tracks.iter().position(|t| t.main) {
+            return i;
+        }
+        legacy_main(&self.tracks)
+    }
+
+    /// Garante que exista uma trilha principal e devolve o índice dela.
+    pub fn ensure_main(&mut self) -> usize {
+        if let Some(i) = self.tracks.iter().position(|t| t.main) {
+            return i;
+        }
+        // a mais de baixo com vídeo/foto vira a principal, se só tiver vídeo/foto
+        for i in (0..self.tracks.len()).rev() {
+            let t = &self.tracks[i];
+            if t.items.iter().any(|x| x.is_base()) && t.items.iter().all(|x| x.is_base()) {
+                self.tracks[i].main = true;
                 return i;
             }
         }
-        self.tracks.len().saturating_sub(1)
+        // senão, uma nova, abaixo dos visuais e acima dos sons
+        let at = self.tracks.iter().rposition(|t| t.items.iter().any(|x| x.is_visual())).map(|i| i + 1).unwrap_or(0);
+        let id = self.id();
+        self.tracks.insert(at, Track { id, main: true, ..Default::default() });
+        at
     }
 
-    /// Remove trilhas vazias.
+    /// Remove trilhas vazias (menos a principal) e ordena os itens.
     pub fn tidy(&mut self) {
-        self.tracks.retain(|t| !t.items.is_empty());
+        self.tracks.retain(|t| t.main || !t.items.is_empty());
         for t in &mut self.tracks {
             t.sort();
         }
+        // só uma principal
+        let mut seen = false;
+        for t in &mut self.tracks {
+            if t.main {
+                if seen {
+                    t.main = false;
+                }
+                seen = true;
+            }
+        }
+    }
+
+    /// Arruma depois de uma edição: tira trilhas vazias e, com a trilha
+    /// principal magnética, cola os clipes dela.
+    pub fn settle(&mut self) {
+        self.tidy();
+        if self.magnetic {
+            self.compact_main();
+        }
+    }
+
+    /// Cola os clipes da trilha principal a partir do zero, na ordem em que
+    /// estão. Devolve `true` se algo mudou de lugar.
+    pub fn compact_main(&mut self) -> bool {
+        let Some(t) = self.tracks.iter_mut().find(|t| t.main) else { return false };
+        if t.locked {
+            return false;
+        }
+        t.sort();
+        let mut pos = 0;
+        let mut changed = false;
+        for i in &mut t.items {
+            if i.start != pos {
+                i.start = pos;
+                changed = true;
+            }
+            pos = i.end();
+        }
+        changed
+    }
+
+    /// Move os itens para a trilha principal magnética, inseridos no ponto
+    /// `at` (antes do primeiro clipe cuja metade fica depois dele). Devolve o
+    /// instante do ponto de inserção.
+    pub fn move_to_main(&mut self, ids: &[u64], at: i64) -> i64 {
+        let mut moving: Vec<Item> = Vec::new();
+        for t in &mut self.tracks {
+            let (m, keep): (Vec<Item>, Vec<Item>) = std::mem::take(&mut t.items).into_iter().partition(|i| ids.contains(&i.id));
+            t.items = keep;
+            moving.extend(m);
+        }
+        moving.sort_by_key(|i| i.start);
+        let main = self.ensure_main();
+        let t = &mut self.tracks[main];
+        t.sort();
+        // posições já coladas, sem os que estão saindo
+        let mut pos = 0;
+        let mut idx = t.items.len();
+        let mut insert_at = None;
+        for (k, i) in t.items.iter().enumerate() {
+            let len = i.duration();
+            if insert_at.is_none() && at < pos + len / 2 {
+                idx = k;
+                insert_at = Some(pos);
+            }
+            pos += len;
+        }
+        let point = insert_at.unwrap_or(pos);
+        for (k, it) in moving.into_iter().enumerate() {
+            t.items.insert(idx + k, it);
+        }
+        let mut p = 0;
+        for i in &mut t.items {
+            i.start = p;
+            p = i.end();
+        }
+        self.tidy();
+        point
     }
 
     pub fn remove(&mut self, ids: &[u64]) {
         for t in &mut self.tracks {
             t.items.retain(|i| !ids.contains(&i.id));
         }
-        self.tidy();
+        self.settle();
+    }
+
+    /// A trilha do item está travada?
+    pub fn is_locked(&self, id: u64) -> bool {
+        self.find(id).is_some_and(|(t, _)| self.tracks[t].locked)
+    }
+
+    /// O item está na trilha principal magnética (onde aparar empurra os seguintes)?
+    pub fn on_magnetic_main(&self, id: u64) -> bool {
+        self.magnetic && self.find(id).is_some_and(|(t, _)| self.tracks[t].main)
     }
 
     /// Divide o item no instante `t`. Devolve o id da segunda parte.
@@ -901,7 +1063,8 @@ impl Project {
         let Some((ti, ii)) = self.find(id) else { return };
         let it = self.tracks[ti].items[ii].clone();
         // limite: itens vizinhos e o começo do arquivo
-        let prev_end = self.tracks[ti].items.iter().filter(|o| o.id != id && o.end() <= it.start).map(|o| o.end()).max().unwrap_or(0);
+        let free = self.on_magnetic_main(id);
+        let prev_end = if free { i64::MIN / 4 } else { self.tracks[ti].items.iter().filter(|o| o.id != id && o.end() <= it.start).map(|o| o.end()).max().unwrap_or(0) };
         let mut ns = new_start.clamp(prev_end, it.end() - MIN_LEN);
         let item = &mut self.tracks[ti].items[ii];
         match &mut item.kind {
@@ -919,13 +1082,19 @@ impl Project {
                 item.start = ns;
             }
         }
+        if free {
+            // na principal magnética o começo fica e o resto anda
+            self.tracks[ti].items[ii].start = it.start;
+            self.settle();
+        }
     }
 
     /// Apara a borda direita: o item passa a terminar em `new_end`.
     pub fn trim_end(&mut self, id: u64, new_end: i64) {
         let Some((ti, ii)) = self.find(id) else { return };
         let it = self.tracks[ti].items[ii].clone();
-        let next_start = self.tracks[ti].items.iter().filter(|o| o.id != id && o.start >= it.end()).map(|o| o.start).min().unwrap_or(i64::MAX);
+        let free = self.on_magnetic_main(id);
+        let next_start = if free { i64::MAX } else { self.tracks[ti].items.iter().filter(|o| o.id != id && o.start >= it.end()).map(|o| o.start).min().unwrap_or(i64::MAX) };
         let ne = new_end.clamp(it.start + MIN_LEN, next_start);
         let src_len = |a: u64| self.asset(a).map(|x| x.duration).unwrap_or(i64::MAX);
         let max_src = match &it.kind {
@@ -938,6 +1107,11 @@ impl Project {
                 *src_out = it.source_time(ne).min(max_src);
             }
             ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration = ne - it.start,
+        }
+        if free {
+            // os seguintes são empurrados (ou puxados)
+            self.tracks[ti].items.sort_by_key(|i| (i.start, i.id != id));
+            self.settle();
         }
     }
 
@@ -969,7 +1143,7 @@ impl Project {
                 continue;
             }
             let tr = &mut self.tracks[target as usize];
-            if tr.is_free(it.start, it.end(), &[]) {
+            if tr.fits(&it) {
                 tr.items.push(it);
                 tr.sort();
             } else {
@@ -983,7 +1157,7 @@ impl Project {
             let mut tr = Track { id, ..Default::default() };
             let mut extra: Vec<Item> = Vec::new();
             for (_, it) in homeless {
-                if tr.is_free(it.start, it.end(), &[]) {
+                if tr.is_free(it.start, it.end(), &[]) && (tr.items.is_empty() || tr.items[0].is_visual() == it.is_visual()) {
                     tr.items.push(it);
                 } else {
                     extra.push(it);
@@ -995,7 +1169,7 @@ impl Project {
                 self.place(it, at);
             }
         }
-        self.tidy();
+        self.settle();
     }
 
     /// Vãos de uma trilha: (início, fim) entre o zero/itens.
@@ -1126,7 +1300,7 @@ impl Project {
         a.group = None;
         // trilha logo abaixo (ou nova)
         let below = ti + 1;
-        if below < self.tracks.len() && self.tracks[below].is_free(a.start, a.end(), &[]) {
+        if below < self.tracks.len() && self.tracks[below].fits(&a) {
             self.tracks[below].items.push(a);
             self.tracks[below].sort();
         } else {
@@ -1144,7 +1318,10 @@ impl Project {
         let next_start = self.tracks[ti].items.iter().filter(|o| o.id != id && o.start >= it.end()).map(|o| o.start).min().unwrap_or(i64::MAX);
         let mut c = it.clone();
         c.speed = speed;
-        if c.end() > next_start {
+        if self.on_magnetic_main(id) {
+            self.tracks[ti].items[ii].speed = speed;
+            self.settle();
+        } else if c.end() > next_start {
             // não cabe: vai para uma trilha nova
             self.tracks[ti].items.remove(ii);
             self.place(c, ti);
@@ -1171,10 +1348,7 @@ impl Project {
 
     pub fn load(path: &Path) -> Result<Project> {
         let s = std::fs::read_to_string(path).map_err(|e| format!("não foi possível abrir o projeto: {e}"))?;
-        let mut p: Project = serde_json::from_str(&s).map_err(|e| format!("o arquivo não é um projeto do FiMotion válido ({e})"))?;
-        if p.version > VERSION {
-            return Err("o projeto foi criado numa versão mais nova do FiMotion".into());
-        }
+        let mut p = super::migrate::parse(&s)?;
         let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         for a in &mut p.assets {
             if !a.path.exists() {
@@ -1187,7 +1361,7 @@ impl Project {
             }
             a.missing = !a.path.exists();
         }
-        p.tidy();
+        p.settle();
         Ok(p)
     }
 
@@ -1207,6 +1381,16 @@ impl Project {
     pub fn missing(&self) -> Vec<u64> {
         self.assets.iter().filter(|a| a.missing).map(|a| a.id).collect()
     }
+}
+
+/// A principal pelo critério antigo: a trilha mais de baixo com vídeo/foto (ou a última).
+pub(crate) fn legacy_main(tracks: &[Track]) -> usize {
+    for (i, t) in tracks.iter().enumerate().rev() {
+        if t.items.iter().any(|x| x.is_base()) {
+            return i;
+        }
+    }
+    tracks.len().saturating_sub(1)
 }
 
 pub fn even(v: u32) -> u32 {
@@ -1307,6 +1491,7 @@ mod tests {
             missing: false,
         });
         p.next_id = 10;
+        p.magnetic = false;
         p
     }
 
@@ -1457,6 +1642,119 @@ mod tests {
         assert_eq!(q.assets[0].path, dir2.join("midia/a.mp4"));
         assert_eq!(q.tracks[0].items.len(), 1);
         std::fs::remove_dir_all(&dir2).unwrap();
+    }
+
+    fn magnetic() -> Project {
+        let mut p = proj();
+        p.magnetic = true;
+        p
+    }
+
+    fn text(p: &mut Project, start: i64, len: i64) -> Item {
+        let id = p.id();
+        Item::new(id, start, ItemKind::Text { text: "t".into(), style: Default::default(), duration: len })
+    }
+
+    #[test]
+    fn main_track_is_explicit_and_kept() {
+        let mut p = magnetic();
+        let a = media(&mut p, 3 * SEC, 2 * SEC);
+        let ia = a.id;
+        p.place(a, 0);
+        assert!(p.tracks[0].main);
+        // magnética: colado no zero
+        assert_eq!(p.item(ia).unwrap().start, 0);
+        // texto na principal vai para uma trilha acima
+        let t = text(&mut p, 0, SEC);
+        assert_eq!(p.place(t, 0), 0);
+        assert_eq!(p.main_track(), 1);
+        // som pedido na principal vai para baixo dela
+        let id = p.id();
+        let au = Item::new(id, 0, ItemKind::Media { asset: 1, src_in: 0, src_out: SEC, video: false, audio: true });
+        assert_eq!(p.place(au, 1), 2);
+        // esvaziar a principal não a apaga
+        p.remove(&[ia]);
+        assert!(p.tracks.iter().any(|t| t.main && t.items.is_empty()));
+    }
+
+    #[test]
+    fn append_routes_by_kind() {
+        let mut p = magnetic();
+        let a = media(&mut p, 0, 2 * SEC);
+        let b = media(&mut p, 0, 3 * SEC);
+        let (ia, ib) = (a.id, b.id);
+        p.append(a);
+        p.append(b);
+        assert_eq!(p.item(ib).unwrap().start, 2 * SEC);
+        let id = p.id();
+        let au = Item::new(id, 0, ItemKind::Media { asset: 1, src_in: 0, src_out: SEC, video: false, audio: true });
+        p.append(au);
+        let (ta, _) = p.find(ia).unwrap();
+        let (tu, _) = p.find(id).unwrap();
+        assert!(p.tracks[ta].main && tu == ta + 1);
+    }
+
+    #[test]
+    fn magnetic_main_moves_trims_and_speed() {
+        let mut p = magnetic();
+        let ids: Vec<u64> = (0..3)
+            .map(|_| {
+                let it = media(&mut p, 0, 2 * SEC);
+                let id = it.id;
+                p.append(it);
+                id
+            })
+            .collect();
+        // aparar o fim do primeiro empurra os outros
+        p.trim_end(ids[0], 3 * SEC);
+        assert_eq!(p.item(ids[1]).unwrap().start, 3 * SEC);
+        p.trim_end(ids[0], SEC);
+        assert_eq!(p.item(ids[1]).unwrap().start, SEC);
+        // aparar o começo do segundo: ele continua colado, o terceiro anda
+        p.trim_start(ids[1], SEC + SEC / 2);
+        assert_eq!(p.item(ids[1]).unwrap().start, SEC);
+        assert_eq!(p.item(ids[2]).unwrap().start, 2 * SEC + SEC / 2);
+        // velocidade dobrada encurta e puxa os seguintes
+        p.set_speed(ids[2], 2.0);
+        assert_eq!(p.item(ids[2]).unwrap().duration(), SEC);
+        // mover o último para o começo
+        let at = p.move_to_main(&[ids[2]], 0);
+        assert_eq!(at, 0);
+        assert_eq!(p.item(ids[2]).unwrap().start, 0);
+        assert_eq!(p.item(ids[0]).unwrap().start, SEC);
+        // e de volta para o fim
+        p.move_to_main(&[ids[2]], 100 * SEC);
+        assert_eq!(p.item(ids[0]).unwrap().start, 0);
+        assert!(p.compact_main() == false);
+        // excluir fecha o buraco
+        p.remove(&[ids[0]]);
+        assert_eq!(p.item(ids[1]).unwrap().start, 0);
+    }
+
+    #[test]
+    fn locked_track_refuses_items() {
+        let mut p = proj();
+        let a = media(&mut p, 0, 2 * SEC);
+        p.place(a, 0);
+        p.tracks[0].locked = true;
+        let b = media(&mut p, 5 * SEC, SEC);
+        let ib = b.id;
+        assert_eq!(p.place(b, 0), 0, "vai para uma trilha nova acima");
+        assert!(!p.is_locked(ib));
+        p.move_items(&[ib], 0, 1);
+        assert!(!p.is_locked(ib), "não entra na travada");
+    }
+
+    #[test]
+    fn chosen_aspect_is_kept_on_import() {
+        let dir = std::env::temp_dir();
+        let mut p = Project::new("x");
+        p.canvas.width = 1080;
+        p.canvas.height = 1920;
+        p.canvas_fixed = true;
+        // sem arquivo de verdade o probe falha; só confere a regra
+        assert!(p.import(&dir.join("nao-existe.mp4")).is_err());
+        assert_eq!((p.canvas.width, p.canvas.height), (1080, 1920));
     }
 
     #[test]

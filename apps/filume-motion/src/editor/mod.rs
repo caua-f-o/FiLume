@@ -10,13 +10,17 @@
 //! para a prévia/áudio e guarda o estado anterior no histórico (desfazer) assim
 //! que o gesto termina (botão do mouse solto e nenhum campo de texto em foco).
 
+pub mod actions;
 mod export;
+pub mod home;
 mod inspector;
+mod keys_ui;
 mod library;
 mod stage;
 mod timeline;
 
-use egui::{Align, Color32, Key, Layout, Modifiers, Pos2, Rect, RichText, Vec2};
+use actions::{Action, Chord, Keymap};
+use egui::{Align, Color32, Layout, Pos2, Rect, RichText, Vec2};
 use filume_core::vedit::playback::{Playback, Previewer};
 use filume_core::vedit::{History, Item, ItemKind, Project, SEC};
 use filume_core::{self as core, vcompress, vsplit};
@@ -29,9 +33,14 @@ use std::sync::Arc;
 
 pub const PROJECT_EXT: &str = "fimotion";
 const CAPTION_H: f32 = 48.0;
-const LEFT_W: f32 = 292.0;
+const LEFT_W: f32 = 352.0;
 const RIGHT_W: f32 = 304.0;
 const RECENTS_KEY: &str = "motion.editor.recentes";
+/// Extensões que o editor importa.
+pub const MEDIA_EXTS: &[&str] = &[
+    "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "flv", "mpg", "mpeg", "3gp", "ts", "m2ts", "mts", "ogv", "mp3", "m4a", "aac", "wav", "flac",
+    "ogg", "opus", "wma", "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff",
+];
 /// Espera depois da última mudança para gravar sozinho (s).
 const AUTOSAVE_AFTER: f64 = 1.5;
 
@@ -52,12 +61,22 @@ fn engine_state() -> Engine {
     }
 }
 
+/// Categorias da barra da esquerda (como no CapCut).
 #[derive(Clone, Copy, PartialEq)]
 enum LeftTab {
     Media,
+    Audio,
     Text,
     Elements,
+    Effects,
+    Filters,
     Transitions,
+}
+
+/// O que o editor pede ao app.
+pub enum Event {
+    /// Voltar para a tela inicial (o projeto já foi gravado).
+    Home,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -106,6 +125,11 @@ pub struct Editor {
     notes: Vec<(bool, String)>,
     /// Foco pedido no campo de texto do inspetor.
     focus_text: bool,
+    pub keys: Keymap,
+    /// Janela de atalhos aberta.
+    keys_ui: keys_ui::State,
+    /// Pedido para o app (voltar ao início).
+    event: Option<Event>,
 }
 
 /// Pasta onde ficam os projetos gravados sozinhos.
@@ -200,7 +224,7 @@ impl Editor {
             clipboard: Vec::new(),
             magnet: core::settings::get_bool("motion.editor.ima", true),
             tl: timeline::View::default(),
-            stage: stage::State::default(),
+            stage: stage::State::new(),
             lib: library::Library::default(),
             left_tab: LeftTab::Media,
             insp_tab: InspTab::General,
@@ -209,6 +233,9 @@ impl Editor {
             fonts: Vec::new(),
             notes: Vec::new(),
             focus_text: false,
+            keys: Keymap::load(),
+            keys_ui: keys_ui::State::default(),
+            event: None,
         };
         e.start_engine(ctx);
         e
@@ -216,8 +243,20 @@ impl Editor {
 
     /// Projeto novo; os arquivos de `media` já entram na linha do tempo.
     pub fn new(ctx: &egui::Context, media: &[PathBuf]) -> Editor {
+        Editor::new_with(ctx, media, None)
+    }
+
+    /// Projeto novo com a proporção escolhida (largura, altura), que o
+    /// primeiro vídeo importado não muda.
+    pub fn new_with(ctx: &egui::Context, media: &[PathBuf], canvas: Option<(u32, u32)>) -> Editor {
         let (path, name) = fresh_path();
-        let mut e = Editor::with_project(ctx, Project::new(&name), path);
+        let mut pr = Project::new(&name);
+        if let Some((w, h)) = canvas {
+            pr.canvas.width = w;
+            pr.canvas.height = h;
+            pr.canvas_fixed = true;
+        }
+        let mut e = Editor::with_project(ctx, pr, path);
         if !media.is_empty() {
             if e.engine == Engine::Ready {
                 e.import_paths(media, true);
@@ -325,6 +364,15 @@ impl Editor {
             self.commit();
             self.save_now();
         }
+        if self.engine == Engine::Ready && self.path.exists() && !self.project.is_empty() {
+            home::save_thumbnail(&self.path, &self.project, self.playhead);
+        }
+    }
+
+    /// Grava e pede ao app a tela inicial.
+    fn go_home(&mut self) {
+        self.close();
+        self.event = Some(Event::Home);
     }
 
     // ------------------------------------------------------------ edição
@@ -360,6 +408,9 @@ impl Editor {
     /// Ao fim do quadro: percebe mudanças, publica e fecha gestos.
     fn track_changes(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
+        if self.project.magnetic {
+            self.project.compact_main();
+        }
         if self.project != self.last {
             if self.pending.is_none() {
                 self.pending = Some(self.last.clone());
@@ -410,11 +461,7 @@ impl Editor {
     }
 
     fn pick_import(&mut self) {
-        let exts = [
-            "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "flv", "mpg", "mpeg", "3gp", "ts", "m2ts", "mts", "ogv", "mp3", "m4a", "aac",
-            "wav", "flac", "ogg", "opus", "wma", "png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff",
-        ];
-        if let Some(files) = rfd::FileDialog::new().set_title("Importar mídia").add_filter("Vídeos, áudios e imagens", &exts).pick_files() {
+        if let Some(files) = rfd::FileDialog::new().set_title("Importar mídia").add_filter("Vídeos, áudios e imagens", MEDIA_EXTS).pick_files() {
             self.import_paths(&files, false);
         }
     }
@@ -467,6 +514,9 @@ impl Editor {
     }
 
     fn select(&mut self, id: u64, additive: bool) {
+        if self.project.is_locked(id) {
+            return;
+        }
         let ids = self.project.with_groups(&[id]);
         if additive {
             if self.sel.contains(&id) {
@@ -502,7 +552,7 @@ impl Editor {
     fn split_at_playhead(&mut self) {
         let t = self.playhead;
         let targets: Vec<u64> = if self.sel.is_empty() {
-            self.project.tracks.iter().flat_map(|tr| tr.items.iter()).filter(|i| i.start < t && t < i.end()).map(|i| i.id).collect()
+            self.unlocked_items().filter(|i| i.start < t && t < i.end()).map(|i| i.id).collect()
         } else {
             self.sel.clone()
         };
@@ -517,36 +567,50 @@ impl Editor {
         }
     }
 
+    /// Divide no cursor e apaga um dos lados (Q/W do CapCut e do Premiere).
+    /// Na trilha principal magnética o vão some sozinho.
+    fn split_delete(&mut self, keep_right: bool) {
+        let t = self.playhead;
+        let targets: Vec<u64> = if self.sel.is_empty() {
+            self.unlocked_items().filter(|i| i.start < t && t < i.end()).map(|i| i.id).collect()
+        } else {
+            self.sel.clone()
+        };
+        let mut any = false;
+        for id in targets {
+            let Some(it) = self.project.item(id) else { continue };
+            if !(it.start < t && t < it.end()) {
+                continue;
+            }
+            if let Some(right) = self.project.split(id, t) {
+                self.project.remove(&[if keep_right { id } else { right }]);
+                any = true;
+            }
+        }
+        if any {
+            self.sel.clear();
+            if keep_right {
+                // o cursor fica no começo do que sobrou
+                let t = if self.project.magnetic { self.playhead.min(self.duration()) } else { self.playhead };
+                self.seek(t);
+            }
+        } else {
+            self.notes.push((false, "Ponha o cursor sobre um clipe para dividir".into()));
+        }
+    }
+
+    /// Itens das trilhas que não estão travadas.
+    fn unlocked_items(&self) -> impl Iterator<Item = &Item> {
+        self.project.tracks.iter().filter(|t| !t.locked).flat_map(|t| t.items.iter())
+    }
+
     fn delete_selected(&mut self) {
         if self.sel.is_empty() {
             return;
         }
-        let ids = self.sel.clone();
-        // com o ímã ligado, o que vem depois na mesma trilha encosta (sem vão)
-        let mut holes: Vec<(u64, i64, i64)> = Vec::new();
-        if self.magnet {
-            for id in &ids {
-                if let Some((ti, ii)) = self.project.find(*id) {
-                    let it = &self.project.tracks[ti].items[ii];
-                    holes.push((self.project.tracks[ti].id, it.start, it.end()));
-                }
-            }
-        }
+        let ids: Vec<u64> = self.sel.iter().copied().filter(|id| !self.project.is_locked(*id)).collect();
+        // na trilha principal magnética o que vem depois encosta (sem vão)
         self.project.remove(&ids);
-        holes.sort_by_key(|h| std::cmp::Reverse(h.1));
-        for (tid, a, b) in holes {
-            if let Some(tr) = self.project.tracks.iter_mut().find(|t| t.id == tid) {
-                let len = b - a;
-                // só fecha se o espaço ficou mesmo vazio
-                if tr.items.iter().all(|i| i.end() <= a || i.start >= b) {
-                    for i in &mut tr.items {
-                        if i.start >= b {
-                            i.start -= len;
-                        }
-                    }
-                }
-            }
-        }
         self.sel.clear();
     }
 
@@ -572,7 +636,7 @@ impl Editor {
     }
 
     fn select_all(&mut self) {
-        self.sel = self.project.tracks.iter().flat_map(|t| t.items.iter().map(|i| i.id)).collect();
+        self.sel = self.unlocked_items().map(|i| i.id).collect();
     }
 
     /// Fecha os vãos da trilha principal (a do vídeo). Textos e sobreposições
@@ -728,7 +792,7 @@ impl Editor {
 
     // ------------------------------------------------------------ quadro
 
-    pub fn show(&mut self, ctx: &egui::Context, toasts: &mut Toasts) {
+    pub fn show(&mut self, ctx: &egui::Context, toasts: &mut Toasts) -> Option<Event> {
         let p = theme::palette(ctx);
 
         // motor (FFmpeg) baixado agora há pouco
@@ -789,12 +853,12 @@ impl Editor {
                 .show(ctx, |ui| self.engine_card(ui, &p));
             self.installer.show(ctx);
             self.flush_notes(toasts);
-            return;
+            return self.event.take();
         }
 
         let side = egui::Frame::new().fill(Color32::TRANSPARENT);
         egui::TopBottomPanel::bottom("ed-timeline")
-            .exact_height(timeline::height(&self.project, ctx))
+            .exact_height(timeline::height(&self.project, ctx, self.tl.track_h))
             .show_separator_line(false)
             .frame(side.inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 12 }))
             .show(ctx, |ui| self.timeline(ui));
@@ -815,6 +879,7 @@ impl Editor {
             .show(ctx, |ui| self.stage(ui));
 
         self.export_ui(ctx);
+        self.shortcuts_window(ctx);
         self.installer.show(ctx);
         self.track_changes(ctx);
         self.request_preview();
@@ -822,6 +887,7 @@ impl Editor {
         if self.dirty || self.export.busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        self.event.take()
     }
 
     fn flush_notes(&mut self, toasts: &mut Toasts) {
@@ -868,18 +934,24 @@ impl Editor {
             let menu = widgets::icon_button_sized(ui, icons::DOTS_THREE_OUTLINE, "Projeto", 36.0, None);
             egui::Popup::menu(&menu).show(|ui| {
                 ui.set_min_width(240.0);
-                if widgets::menu_item(ui, icons::PLUS, "Novo projeto").clicked() {
+                if self.menu_action(ui, icons::HOUSE, "Início (todos os projetos)", Action::Home, true) {
+                    self.go_home();
+                }
+                if self.menu_action(ui, icons::PLUS, "Novo projeto", Action::NewProject, true) {
                     self.new_project(&ctx);
                 }
-                if widgets::menu_item(ui, icons::FOLDER_OPEN, "Abrir projeto…").clicked() {
+                if self.menu_action(ui, icons::FOLDER_OPEN, "Abrir projeto…", Action::OpenProject, true) {
                     self.pick_open(&ctx);
                 }
-                if widgets::menu_item_enabled(ui, icons::FLOPPY_DISK, "Salvar como…", ready).clicked() {
+                if self.menu_action(ui, icons::FLOPPY_DISK, "Salvar como…", Action::SaveAs, ready) {
                     self.save_as();
                 }
                 if widgets::menu_item(ui, icons::FOLDER, "Mostrar na pasta").clicked() {
                     let target = if self.path.exists() { self.path.clone() } else { projects_dir() };
                     let _ = core::shell::reveal(&target);
+                }
+                if self.menu_action(ui, icons::KEYBOARD, "Atalhos de teclado…", Action::Shortcuts, true) {
+                    self.keys_ui.open = true;
                 }
                 let rec: Vec<PathBuf> = recents().into_iter().filter(|r| *r != self.path).take(6).collect();
                 if !rec.is_empty() {
@@ -894,19 +966,24 @@ impl Editor {
                 }
             });
             ui.add_space(4.0);
+            let (tip_redo, tip_undo) = (self.keys.tip("Refazer", Action::Redo), self.keys.tip("Desfazer", Action::Undo));
             ui.add_enabled_ui(ready && self.history.can_redo(), |ui| {
-                if widgets::icon_button_sized(ui, icons::ARROW_U_UP_RIGHT, "Refazer (Ctrl + Y)", 36.0, None).clicked() {
+                if widgets::icon_button_sized(ui, icons::ARROW_U_UP_RIGHT, &tip_redo, 36.0, None).clicked() {
                     self.redo();
                 }
             });
             ui.add_enabled_ui(ready && (self.history.can_undo() || self.pending.is_some()), |ui| {
-                if widgets::icon_button_sized(ui, icons::ARROW_U_UP_LEFT, "Desfazer (Ctrl + Z)", 36.0, None).clicked() {
+                if widgets::icon_button_sized(ui, icons::ARROW_U_UP_LEFT, &tip_undo, 36.0, None).clicked() {
                     self.undo();
                 }
             });
         });
-        let left = Rect::from_min_max(full.min + Vec2::new(16.0, 0.0), Pos2::new(full.center().x + 60.0, full.bottom()));
+        let left = Rect::from_min_max(full.min + Vec2::new(10.0, 0.0), Pos2::new(full.center().x + 60.0, full.bottom()));
         let mut l = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)));
+        if widgets::icon_button_sized(&mut l, icons::HOUSE, &self.keys.tip("Início: todos os projetos", Action::Home), 34.0, None).clicked() {
+            self.go_home();
+        }
+        l.add_space(2.0);
         if let Some(t) = &self.logo {
             l.add(egui::Image::new((t.id(), Vec2::splat(26.0))));
         }
@@ -983,94 +1060,128 @@ impl Editor {
             });
     }
 
+    /// Item de menu com o atalho da ação à direita.
+    fn menu_action(&self, ui: &mut egui::Ui, icon: &str, text: &str, a: Action, enabled: bool) -> bool {
+        let h = self.keys.hint(a);
+        let label = if h.is_empty() { text.to_string() } else { format!("{text}    {h}") };
+        widgets::menu_item_enabled(ui, icon, &label, enabled).clicked()
+    }
+
+    /// Executa uma ação do registro (teclado, menu ou barra).
+    pub fn run(&mut self, ctx: &egui::Context, a: Action) {
+        match a {
+            Action::Undo => self.undo(),
+            Action::Redo => self.redo(),
+            Action::Save => {
+                self.commit();
+                if self.save_now() {
+                    self.notes.push((true, "Projeto salvo".into()));
+                }
+            }
+            Action::SaveAs => self.save_as(),
+            Action::NewProject => self.new_project(ctx),
+            Action::OpenProject => self.pick_open(ctx),
+            Action::Export => {
+                if !self.project.is_empty() && !self.export.busy() {
+                    self.pause();
+                    self.export.open_dialog(&self.project);
+                }
+            }
+            Action::Home => self.go_home(),
+            Action::Copy => self.copy(),
+            Action::Cut => {
+                self.copy();
+                self.delete_selected();
+            }
+            Action::Paste => self.paste(),
+            Action::Duplicate => self.duplicate(),
+            Action::Delete => self.delete_selected(),
+            Action::SelectAll => self.select_all(),
+            Action::Deselect => {
+                self.sel.clear();
+                self.stage.eyedrop = None;
+            }
+            Action::Group => {
+                let s = self.sel.clone();
+                self.project.group(&s);
+            }
+            Action::Ungroup => {
+                let s = self.sel.clone();
+                self.project.ungroup(&s);
+            }
+            Action::Split => self.split_at_playhead(),
+            Action::SplitDeleteLeft => self.split_delete(true),
+            Action::SplitDeleteRight => self.split_delete(false),
+            Action::TogglePlay => self.toggle_play(),
+            Action::FrameBack => self.step_frames(-1),
+            Action::FrameForward => self.step_frames(1),
+            Action::SecondBack => {
+                self.pause();
+                self.seek(self.playhead - SEC);
+            }
+            Action::SecondForward => {
+                self.pause();
+                self.seek(self.playhead + SEC);
+            }
+            Action::GoStart => {
+                self.pause();
+                self.seek(0);
+            }
+            Action::GoEnd => {
+                let d = self.duration();
+                self.pause();
+                self.seek(d);
+            }
+            Action::ZoomIn => self.tl.zoom_by(1.25),
+            Action::ZoomOut => self.tl.zoom_by(0.8),
+            Action::ZoomFit => self.tl.fit_pending = true,
+            Action::ToggleSnap => {
+                let m = !self.magnet;
+                self.set_magnet(m);
+                self.notes.push((true, if m { "Encaixe ligado".into() } else { "Encaixe desligado".into() }));
+            }
+            Action::ToggleMagnetic => self.toggle_magnetic(),
+            Action::Shortcuts => self.keys_ui.open = true,
+        }
+    }
+
+    /// Liga/desliga a trilha principal magnética (vai para o desfazer).
+    fn toggle_magnetic(&mut self) {
+        self.project.magnetic = !self.project.magnetic;
+        if self.project.magnetic {
+            self.project.compact_main();
+        }
+        let msg = if self.project.magnetic {
+            "Trilha principal magnética: os clipes dela ficam sempre colados"
+        } else {
+            "Trilha principal livre: os clipes podem ter espaços entre si"
+        };
+        self.notes.push((true, msg.into()));
+    }
+
+    /// Teclas apertadas neste quadro viram ações, pelo mapa de atalhos.
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.wants_keyboard_input() || self.export.modal_open() {
+        // com um menu aberto, Esc e as setas são dele
+        if ctx.wants_keyboard_input() || self.export.modal_open() || self.keys_ui.blocks_keys() || egui::Popup::is_any_open(ctx) {
             return;
         }
-        let ctrl = Modifiers::COMMAND;
-        let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
-        let k = |key: Key, m: Modifiers| ctx.input_mut(|i| i.consume_key(m, key));
-        if k(Key::Z, ctrl_shift) || k(Key::Y, ctrl) {
-            self.redo();
-        }
-        if k(Key::Z, ctrl) {
-            self.undo();
-        }
-        if k(Key::S, ctrl_shift) {
-            self.save_as();
-        }
-        if k(Key::S, ctrl) {
-            self.commit();
-            if self.save_now() {
-                self.notes.push((true, "Projeto salvo".into()));
+        let pressed: Vec<(egui::Key, egui::Modifiers, bool)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => Some((*key, *modifiers, *repeat)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (key, mods, repeat) in pressed {
+            let chord = Chord::new(key, mods);
+            let Some(a) = self.keys.lookup(chord) else { continue };
+            if repeat && !actions::def(a).repeat {
+                continue;
             }
-        }
-        if k(Key::C, ctrl) {
-            self.copy();
-        }
-        if k(Key::X, ctrl) {
-            self.copy();
-            self.delete_selected();
-        }
-        if k(Key::V, ctrl) {
-            self.paste();
-        }
-        if k(Key::D, ctrl) {
-            self.duplicate();
-        }
-        if k(Key::A, ctrl) {
-            self.select_all();
-        }
-        if k(Key::G, ctrl_shift) {
-            let s = self.sel.clone();
-            self.project.ungroup(&s);
-        }
-        if k(Key::G, ctrl) {
-            let s = self.sel.clone();
-            self.project.group(&s);
-        }
-        if k(Key::Num0, ctrl) {
-            self.tl.fit_pending = true;
-        }
-        if k(Key::Plus, ctrl) || k(Key::Equals, ctrl) {
-            self.tl.zoom_by(1.25);
-        }
-        if k(Key::Minus, ctrl) {
-            self.tl.zoom_by(0.8);
-        }
-        if k(Key::Space, Modifiers::NONE) {
-            self.toggle_play();
-        }
-        if k(Key::S, Modifiers::NONE) {
-            self.split_at_playhead();
-        }
-        if k(Key::Delete, Modifiers::NONE) || k(Key::Backspace, Modifiers::NONE) {
-            self.delete_selected();
-        }
-        if k(Key::ArrowLeft, Modifiers::SHIFT) {
-            self.pause();
-            self.seek(self.playhead - SEC);
-        }
-        if k(Key::ArrowRight, Modifiers::SHIFT) {
-            self.pause();
-            self.seek(self.playhead + SEC);
-        }
-        if k(Key::ArrowLeft, Modifiers::NONE) {
-            self.step_frames(-1);
-        }
-        if k(Key::ArrowRight, Modifiers::NONE) {
-            self.step_frames(1);
-        }
-        if k(Key::Home, Modifiers::NONE) {
-            self.seek(0);
-        }
-        if k(Key::End, Modifiers::NONE) {
-            let d = self.duration();
-            self.pause();
-            self.seek(d);
-        }
-        if k(Key::Escape, Modifiers::NONE) {
-            self.sel.clear();
+            ctx.input_mut(|i| i.consume_key(chord.modifiers(), key));
+            self.run(ctx, a);
         }
     }
 }

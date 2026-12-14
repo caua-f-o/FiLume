@@ -203,3 +203,7 @@ ARROWS_HORIZONTAL arrows-horizontal
 ERASER eraser
 FOCUS_CENTERED focus-centered
 FACE_ID face-id
+CUT cut
+ARROW_BAR_TO_RIGHT arrow-bar-to-right
+POINTER pointer
+SAFE_ZONE border-outer

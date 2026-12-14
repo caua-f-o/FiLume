@@ -1,6 +1,7 @@
 //! Linha do tempo: régua, trilhas, clipes (mover, aparar, selecionar),
 //! cursor de reprodução, vãos e zoom.
 
+use super::actions::Action;
 use super::{fmt_len, fmt_time, Editor};
 use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use filume_core::vedit::project::{TransKind, Transition, DEFAULT_STILL, MIN_LEN};
@@ -10,8 +11,10 @@ use filume_ui::{icons, theme, theme::font, theme::font_semibold};
 
 const TOOLBAR_H: f32 = 64.0;
 const RULER_H: f32 = 26.0;
-const TRACK_H: f32 = 52.0;
-const HEAD_W: f32 = 64.0;
+/// Alturas de trilha (compacta, normal, grande).
+pub const TRACK_SIZES: [f32; 3] = [38.0, 52.0, 76.0];
+const TRACK_KEY: &str = "motion.trilha.altura";
+const HEAD_W: f32 = 92.0;
 /// Distância (px) para grudar nas bordas.
 const SNAP_PX: f32 = 9.0;
 const EDGE_PX: f32 = 7.0;
@@ -53,7 +56,11 @@ pub struct View {
     /// Área das trilhas (para soltar arquivos).
     pub rect: Rect,
     snap_line: Option<i64>,
+    /// Ponto de inserção na trilha principal ao arrastar clipes para ela.
+    insert_line: Option<i64>,
     view_w: f32,
+    /// Altura de cada trilha (px).
+    pub track_h: f32,
 }
 
 impl Default for View {
@@ -67,7 +74,9 @@ impl Default for View {
             menu_hit: None,
             rect: Rect::NOTHING,
             snap_line: None,
+            insert_line: None,
             view_w: 800.0,
+            track_h: filume_core::settings::get(TRACK_KEY).and_then(|v| v.parse::<f32>().ok()).filter(|h| TRACK_SIZES.contains(h)).unwrap_or(TRACK_SIZES[1]),
         }
     }
 }
@@ -76,12 +85,19 @@ impl View {
     pub fn zoom_by(&mut self, k: f64) {
         self.pps = (self.pps * k).clamp(1.0, 1500.0);
     }
+
+    /// Próxima altura de trilha (gira entre as três).
+    pub fn cycle_track_h(&mut self) {
+        let i = TRACK_SIZES.iter().position(|h| *h == self.track_h).unwrap_or(1);
+        self.track_h = TRACK_SIZES[(i + 1) % TRACK_SIZES.len()];
+        let _ = filume_core::settings::set(TRACK_KEY, &format!("{}", self.track_h));
+    }
 }
 
 /// Altura do painel (cresce com o número de trilhas, até um limite).
-pub fn height(p: &Project, ctx: &egui::Context) -> f32 {
+pub fn height(p: &Project, ctx: &egui::Context, track_h: f32) -> f32 {
     let rows = p.tracks.len().clamp(2, 5) as f32 + 0.6;
-    let want = TOOLBAR_H + RULER_H + rows * TRACK_H + 22.0;
+    let want = TOOLBAR_H + RULER_H + rows * track_h + 22.0;
     let max = (ctx.content_rect().height() * 0.42).max(200.0);
     want.min(max)
 }
@@ -127,14 +143,15 @@ impl Editor {
         } else {
             self.project.tracks.iter().flat_map(|tr| tr.items.iter()).any(|i| i.start < t && t < i.end())
         };
-        if widgets::toolbar_button(ui, icons::SCISSORS, "Dividir", p.text, can_split, false).on_hover_text("Divide no cursor (S)").clicked() {
-            self.split_at_playhead();
+        let ctx = ui.ctx().clone();
+        if widgets::toolbar_button(ui, icons::SCISSORS, "Dividir", p.text, can_split, false).on_hover_text(self.keys.tip("Divide no cursor", Action::Split)).clicked() {
+            self.run(&ctx, Action::Split);
         }
-        if widgets::toolbar_button(ui, icons::TRASH, "Excluir", p.text, has_sel, false).on_hover_text("Exclui a seleção (Delete)").clicked() {
-            self.delete_selected();
+        if widgets::toolbar_button(ui, icons::TRASH, "Excluir", p.text, has_sel, false).on_hover_text(self.keys.tip("Exclui a seleção", Action::Delete)).clicked() {
+            self.run(&ctx, Action::Delete);
         }
-        if widgets::toolbar_button(ui, icons::COPY_PLUS, "Duplicar", p.text, has_sel, false).on_hover_text("Ctrl + D").clicked() {
-            self.duplicate();
+        if widgets::toolbar_button(ui, icons::COPY_PLUS, "Duplicar", p.text, has_sel, false).on_hover_text(self.keys.tip("Duplica a seleção", Action::Duplicate)).clicked() {
+            self.run(&ctx, Action::Duplicate);
         }
         let any_gap = self.main_has_gaps();
         if widgets::toolbar_button(ui, icons::ARROW_BAR_TO_LEFT, "Remover vãos", p.text, any_gap, false)
@@ -144,9 +161,19 @@ impl Editor {
             self.close_all_gaps();
         }
         widgets::toolbar_separator(ui);
+        let main_col = if self.project.magnetic { p.primary } else { p.text_muted };
+        if widgets::toolbar_button(ui, icons::STACK, if self.project.magnetic { "Principal colada" } else { "Principal livre" }, main_col, true, false)
+            .on_hover_text(self.keys.tip(
+                "Colada (como no CapCut): os clipes da trilha principal ficam sempre juntos, sem vãos; excluir ou aparar puxa os seguintes, e arrastar um clipe para ela o encaixa entre os outros.\nLivre: os clipes podem ter espaços entre si.",
+                Action::ToggleMagnetic,
+            ))
+            .clicked()
+        {
+            self.run(&ctx, Action::ToggleMagnetic);
+        }
         let mag_col = if self.magnet { p.primary } else { p.text_muted };
-        if widgets::toolbar_button(ui, icons::MAGNET, if self.magnet { "Ímã ligado" } else { "Ímã desligado" }, mag_col, true, false)
-            .on_hover_text("Ligado: os clipes grudam nas bordas dos outros e no cursor, e excluir um clipe puxa os seguintes (sem deixar vão)")
+        if widgets::toolbar_button(ui, icons::MAGNET, if self.magnet { "Encaixe ligado" } else { "Encaixe desligado" }, mag_col, true, false)
+            .on_hover_text(self.keys.tip("Ligado: ao arrastar, os clipes grudam nas bordas dos outros e no cursor (segure Alt para soltar livre)", Action::ToggleSnap))
             .clicked()
         {
             let m = !self.magnet;
@@ -154,17 +181,25 @@ impl Editor {
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if widgets::icon_button_sized(ui, icons::ASPECT_RATIO, "Ajustar à janela (Ctrl + 0)", 34.0, None).clicked() {
+            let size_tip = match TRACK_SIZES.iter().position(|h| *h == self.tl.track_h) {
+                Some(0) => "Altura das trilhas: compacta",
+                Some(2) => "Altura das trilhas: grande",
+                _ => "Altura das trilhas: normal",
+            };
+            if widgets::icon_button_sized(ui, icons::LINE_HEIGHT, size_tip, 34.0, None).clicked() {
+                self.tl.cycle_track_h();
+            }
+            if widgets::icon_button_sized(ui, icons::ASPECT_RATIO, &self.keys.tip("Ajustar à janela", Action::ZoomFit), 34.0, None).clicked() {
                 self.tl.fit_pending = true;
             }
-            if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_PLUS, "Aproximar (Ctrl + roda)", 34.0, None).clicked() {
+            if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_PLUS, &self.keys.tip("Aproximar (ou Ctrl + roda)", Action::ZoomIn), 34.0, None).clicked() {
                 self.tl.zoom_by(1.4);
             }
             let mut z = (self.tl.pps.ln() as f32 - 0.0) / 7.3;
             if widgets::slider(ui, &mut z, 0.0..=1.0, 110.0).changed() {
                 self.tl.pps = ((z * 7.3) as f64).exp().clamp(1.0, 1500.0);
             }
-            if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_MINUS, "Afastar", 34.0, None).clicked() {
+            if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_MINUS, &self.keys.tip("Afastar", Action::ZoomOut), 34.0, None).clicked() {
                 self.tl.zoom_by(1.0 / 1.4);
             }
             ui.add_space(8.0);
@@ -175,6 +210,8 @@ impl Editor {
 
     fn tracks_ui(&mut self, ui: &mut egui::Ui, area: Rect, p: &theme::Palette) {
         let ctx = ui.ctx().clone();
+        let th = self.tl.track_h;
+        let main_ti = self.project.main_track();
         let ruler = Rect::from_min_max(Pos2::new(area.left() + HEAD_W, area.top()), Pos2::new(area.right(), area.top() + RULER_H));
         let body = Rect::from_min_max(Pos2::new(area.left(), ruler.bottom()), area.max);
         let lanes = Rect::from_min_max(Pos2::new(area.left() + HEAD_W, body.top()), body.max);
@@ -189,7 +226,7 @@ impl Editor {
             self.tl.scroll_x = 0.0;
         }
         let n = self.project.tracks.len();
-        let content_h = (n as f32 + 1.0) * TRACK_H;
+        let content_h = (n as f32 + 1.0) * th;
         let max_y = (content_h - lanes.height()).max(0.0);
         let content_w = ((dur as f64 / SEC as f64) * self.tl.pps) as f32 + lanes.width() * 0.6;
         let max_x = (content_w - lanes.width()).max(0.0);
@@ -231,8 +268,8 @@ impl Editor {
         let (sx, sy) = (self.tl.scroll_x, self.tl.scroll_y);
         let x_of = move |t: i64| lanes.left() + (t as f64 / SEC as f64 * pps) as f32 - sx;
         let t_of = move |x: f32| (((x - lanes.left() + sx) as f64 / pps) * SEC as f64).round() as i64;
-        let y_of = move |track: usize| lanes.top() + track as f32 * TRACK_H - sy;
-        let track_of = move |y: f32| ((y - lanes.top() + sy) / TRACK_H).floor() as i32;
+        let y_of = move |track: usize| lanes.top() + track as f32 * th - sy;
+        let track_of = move |y: f32| ((y - lanes.top() + sy) / th).floor() as i32;
 
         // ---------------------------------------------------- régua
         let painter = ui.painter_at(Rect::from_min_max(Pos2::new(area.left(), area.top()), area.max));
@@ -278,8 +315,10 @@ impl Editor {
         let head_painter = ui.painter_at(Rect::from_min_max(Pos2::new(area.left(), lanes.top()), Pos2::new(lanes.left(), lanes.bottom())));
         for ti in 0..=n {
             let y = y_of(ti);
-            let row = Rect::from_min_max(Pos2::new(lanes.left(), y), Pos2::new(lanes.right(), y + TRACK_H));
-            if ti % 2 == 0 {
+            let row = Rect::from_min_max(Pos2::new(lanes.left(), y), Pos2::new(lanes.right(), y + th));
+            if ti < n && ti == main_ti {
+                lane_painter.rect_filled(row, CornerRadius::ZERO, theme::state_layer(p.primary, 0.07));
+            } else if ti % 2 == 0 {
                 lane_painter.rect_filled(row, CornerRadius::ZERO, theme::state_layer(p.text, 0.025));
             }
         }
@@ -293,11 +332,14 @@ impl Editor {
                 return Hit::Empty;
             }
             let tr = &ed.project.tracks[ti as usize];
-            let y = y_of(ti as usize);
-            if pos.y < y + 3.0 || pos.y > y + TRACK_H - 3.0 {
+            if tr.locked {
                 return Hit::Empty;
             }
-            if (pos.y - (y + TRACK_H / 2.0 + TRANS_DY)).abs() <= 11.0 {
+            let y = y_of(ti as usize);
+            if pos.y < y + 3.0 || pos.y > y + th - 3.0 {
+                return Hit::Empty;
+            }
+            if (pos.y - (y + th / 2.0 + TRANS_DY)).abs() <= 11.0 {
                 for it in &tr.items {
                     if let Some((_, d)) = ed.project.transition_len(it.id) {
                         let (a, b) = trans_rect_x(x_of(it.start), d, pps);
@@ -445,10 +487,26 @@ impl Editor {
                         }
                     }
                     let mut pr = before.clone();
-                    pr.move_items(&ids, dt, dtrack);
+                    let main = before.main_track();
+                    let to_main = before.magnetic
+                        && !before.tracks[main].locked
+                        && track_of(pos.y) == main as i32
+                        && ids.iter().all(|id| before.item(*id).is_some_and(|i| i.is_base()));
+                    if to_main {
+                        // trilha principal colada: encaixa entre os clipes, no ponteiro
+                        let at = t_of(pos.x).max(0);
+                        let point = pr.move_to_main(&ids, at);
+                        self.tl.snap_line = None;
+                        self.tl.insert_line = Some(point);
+                    } else {
+                        pr.move_items(&ids, dt, dtrack);
+                        self.tl.insert_line = None;
+                    }
                     self.project = pr;
                 }
-                if !released {
+                if released {
+                    self.tl.insert_line = None;
+                } else {
                     self.tl.drag = Some(Drag::Move { ids, origin, before, track0 });
                 }
             }
@@ -479,10 +537,10 @@ impl Editor {
                 if let Some(pos) = pointer {
                     let r = Rect::from_two_pos(origin, pos);
                     let mut sel = base.clone();
-                    for (ti, tr) in self.project.tracks.iter().enumerate() {
+                    for (ti, tr) in self.project.tracks.iter().enumerate().filter(|(_, t)| !t.locked) {
                         let y = y_of(ti);
                         for it in &tr.items {
-                            let ir = Rect::from_min_max(Pos2::new(x_of(it.start), y + 3.0), Pos2::new(x_of(it.end()), y + TRACK_H - 3.0));
+                            let ir = Rect::from_min_max(Pos2::new(x_of(it.start), y + 3.0), Pos2::new(x_of(it.end()), y + th - 3.0));
                             if ir.intersects(r) && !sel.contains(&it.id) {
                                 sel.push(it.id);
                             }
@@ -520,7 +578,7 @@ impl Editor {
         let thumbs = &self.lib;
         for (ti, tr) in self.project.tracks.iter().enumerate() {
             let y = y_of(ti);
-            if y > lanes.bottom() || y + TRACK_H < lanes.top() {
+            if y > lanes.bottom() || y + th < lanes.top() {
                 continue;
             }
             for it in &tr.items {
@@ -528,9 +586,9 @@ impl Editor {
                 if x1 < lanes.left() || x0 > lanes.right() {
                     continue;
                 }
-                let r = Rect::from_min_max(Pos2::new(x0, y + 3.0), Pos2::new(x1.max(x0 + 2.0), y + TRACK_H - 3.0));
+                let r = Rect::from_min_max(Pos2::new(x0, y + 3.0), Pos2::new(x1.max(x0 + 2.0), y + th - 3.0));
                 let (bg, fg) = kind_colors(p, it);
-                let faded = tr.hidden && it.is_visual() || tr.muted && !it.is_visual();
+                let faded = tr.hidden && it.is_visual() || tr.muted && !it.is_visual() || tr.locked;
                 let bg = if faded { theme::mix(bg, p.layer, 0.6) } else { bg };
                 lane_painter.rect_filled(r, CornerRadius::same(8), bg);
                 // miniaturas em sequência (vídeo/foto)
@@ -612,6 +670,15 @@ impl Editor {
                     let w = (it.fade_out as f64 / SEC as f64 * pps) as f32;
                     lane_painter.add(egui::Shape::convex_polygon(vec![Pos2::new(r.right() - w, r.top()), r.right_top(), r.right_bottom()], fade_col, Stroke::NONE));
                 }
+                if tr.locked {
+                    // listras: travado
+                    let clip = lane_painter.with_clip_rect(r.intersect(lanes));
+                    let mut x = r.left() - r.height();
+                    while x < r.right() {
+                        clip.line_segment([Pos2::new(x, r.bottom()), Pos2::new(x + r.height(), r.top())], Stroke::new(1.0_f32, theme::state_layer(Color32::BLACK, 0.18)));
+                        x += 9.0;
+                    }
+                }
                 if self.sel.contains(&it.id) {
                     lane_painter.rect_stroke(r, CornerRadius::same(8), Stroke::new(2.0_f32, p.primary), StrokeKind::Inside);
                     if r.width() > 24.0 {
@@ -631,10 +698,10 @@ impl Editor {
         let mut near_cut: Option<(u64, Pos2)> = None;
         for (ti, tr) in self.project.tracks.iter().enumerate() {
             let y = y_of(ti);
-            if y > lanes.bottom() || y + TRACK_H < lanes.top() {
+            if y > lanes.bottom() || y + th < lanes.top() {
                 continue;
             }
-            let cy = y + TRACK_H / 2.0 + TRANS_DY;
+            let cy = y + th / 2.0 + TRANS_DY;
             for it in &tr.items {
                 let Some(prev) = self.project.prev_adjacent(it.id) else { continue };
                 let x = x_of(it.start);
@@ -651,14 +718,14 @@ impl Editor {
                     let _ = t;
                 } else if prev.is_visual() {
                     if let Some(h) = hover {
-                        if (h.x - x).abs() < 14.0 && h.y > y + 3.0 && h.y < y + TRACK_H - 3.0 {
+                        if (h.x - x).abs() < 14.0 && h.y > y + 3.0 && h.y < y + th - 3.0 {
                             near_cut = Some((it.id, Pos2::new(x, cy)));
                         }
                     }
                 }
                 // soltar uma transição da biblioteca perto deste corte
                 if let (Some(kind), Some(h)) = (trans_drag, hover) {
-                    if (h.x - x).abs() < 30.0 && h.y > y && h.y < y + TRACK_H {
+                    if (h.x - x).abs() < 30.0 && h.y > y && h.y < y + th {
                         lane_painter.circle(Pos2::new(x, cy), 13.0, theme::state_layer(p.primary, 0.3), Stroke::new(2.0_f32, p.primary));
                         if ctx.input(|i| i.pointer.any_released()) {
                             add_trans = Some((it.id, kind));
@@ -693,7 +760,7 @@ impl Editor {
             if let Some(h) = hover.filter(|h| lanes.contains(*h)) {
                 if let Hit::Gap { track, a, b } = hit_at(self, h) {
                     let y = y_of(track);
-                    let gr = Rect::from_min_max(Pos2::new(x_of(a).max(lanes.left()), y + 3.0), Pos2::new(x_of(b).min(lanes.right()), y + TRACK_H - 3.0));
+                    let gr = Rect::from_min_max(Pos2::new(x_of(a).max(lanes.left()), y + 3.0), Pos2::new(x_of(b).min(lanes.right()), y + th - 3.0));
                     if gr.width() >= 30.0 {
                         lane_painter.rect(gr, CornerRadius::same(8), theme::state_layer(p.text, 0.04), Stroke::new(1.0_f32, p.outline_soft), StrokeKind::Inside);
                         let br = Rect::from_center_size(gr.center(), Vec2::splat(28.0));
@@ -735,7 +802,7 @@ impl Editor {
                 }
                 let ti = track_of(pos.y).clamp(0, n as i32) as usize;
                 let y = y_of(ti);
-                let gr = Rect::from_min_max(Pos2::new(x_of(t), y + 3.0), Pos2::new(x_of(t + len), y + TRACK_H - 3.0));
+                let gr = Rect::from_min_max(Pos2::new(x_of(t), y + 3.0), Pos2::new(x_of(t + len), y + th - 3.0));
                 lane_painter.rect(gr, CornerRadius::same(8), theme::state_layer(p.primary, 0.25), Stroke::new(2.0_f32, p.primary), StrokeKind::Inside);
                 if ctx.input(|i| i.pointer.any_released()) {
                     egui::DragAndDrop::clear_payload(&ctx);
@@ -753,15 +820,44 @@ impl Editor {
             let x = x_of(at);
             lane_painter.line_segment([Pos2::new(x, lanes.top()), Pos2::new(x, lanes.bottom())], Stroke::new(1.5_f32, p.warning));
         }
+        // ponto de inserção na trilha principal
+        if let Some(at) = self.tl.insert_line {
+            let x = x_of(at);
+            let y = y_of(main_ti);
+            lane_painter.line_segment([Pos2::new(x, y - 2.0), Pos2::new(x, y + th + 2.0)], Stroke::new(3.0_f32, p.primary));
+            lane_painter.circle_filled(Pos2::new(x, y - 2.0), 4.0, p.primary);
+            lane_painter.circle_filled(Pos2::new(x, y + th + 2.0), 4.0, p.primary);
+        }
 
         // cabeçalhos das trilhas
-        let mut toggles: Vec<(usize, bool)> = Vec::new();
+        // 0 = esconder, 1 = silenciar, 2 = travar
+        let mut toggles: Vec<(usize, u8)> = Vec::new();
         for (ti, tr) in self.project.tracks.iter().enumerate() {
             let y = y_of(ti);
-            if y > lanes.bottom() || y + TRACK_H < lanes.top() {
+            if y > lanes.bottom() || y + th < lanes.top() {
                 continue;
             }
-            let hr = Rect::from_min_max(Pos2::new(area.left(), y), Pos2::new(lanes.left() - 4.0, y + TRACK_H));
+            let hr = Rect::from_min_max(Pos2::new(area.left(), y), Pos2::new(lanes.left() - 4.0, y + th));
+            if ti == main_ti {
+                // marca da trilha principal
+                let mr = Rect::from_min_max(Pos2::new(hr.left(), y + 4.0), Pos2::new(hr.left() + 3.0, y + th - 4.0));
+                if mr.bottom() > lanes.top() {
+                    head_painter.rect_filled(mr, CornerRadius::same(2), p.primary);
+                }
+            }
+            {
+                let r = Rect::from_min_size(Pos2::new(hr.right() - 28.0, hr.center().y - 14.0), Vec2::splat(28.0));
+                if r.bottom() > lanes.top() + 4.0 {
+                    let b = ui.interact(r, ui.id().with(("lock", tr.id)), Sense::click());
+                    let col = if tr.locked { p.warning } else if b.hovered() { p.text } else { theme::state_layer(p.text_muted, 0.7) };
+                    head_painter.text(r.center(), Align2::CENTER_CENTER, if tr.locked { icons::LOCK } else { icons::LOCK_OPEN }, font(15.0), col);
+                    let main_note = if ti == main_ti { "\nEsta é a trilha principal (vídeo de base)." } else { "" };
+                    let tip = if tr.locked { "Destravar a trilha" } else { "Travar a trilha: os itens dela não podem ser selecionados nem mudados" };
+                    if b.on_hover_text(format!("{tip}{main_note}")).clicked() {
+                        toggles.push((ti, 2));
+                    }
+                }
+            }
             let visual = tr.items.iter().any(|i| i.is_visual());
             let audio = tr.items.iter().any(|i| i.has_audio_part());
             let mut x = hr.left() + 2.0;
@@ -772,7 +868,7 @@ impl Editor {
                     let col = if tr.hidden { p.danger } else if b.hovered() { p.text } else { p.text_muted };
                     head_painter.text(r.center(), Align2::CENTER_CENTER, if tr.hidden { icons::EYE_OFF } else { icons::EYE }, font(15.0), col);
                     if b.on_hover_text(if tr.hidden { "Mostrar a trilha" } else { "Esconder a trilha" }).clicked() {
-                        toggles.push((ti, true));
+                        toggles.push((ti, 0));
                     }
                 }
                 x += 28.0;
@@ -784,22 +880,28 @@ impl Editor {
                     let col = if tr.muted { p.danger } else if b.hovered() { p.text } else { p.text_muted };
                     head_painter.text(r.center(), Align2::CENTER_CENTER, if tr.muted { icons::VOLUME_OFF } else { icons::VOLUME }, font(15.0), col);
                     if b.on_hover_text(if tr.muted { "Ligar o som da trilha" } else { "Silenciar a trilha" }).clicked() {
-                        toggles.push((ti, false));
+                        toggles.push((ti, 1));
                     }
                 }
             }
         }
-        for (ti, hide) in toggles {
+        for (ti, what) in toggles {
             let tr = &mut self.project.tracks[ti];
-            if hide {
-                tr.hidden = !tr.hidden;
-            } else {
-                tr.muted = !tr.muted;
+            match what {
+                0 => tr.hidden = !tr.hidden,
+                1 => tr.muted = !tr.muted,
+                _ => {
+                    tr.locked = !tr.locked;
+                    if tr.locked {
+                        let ids: Vec<u64> = tr.items.iter().map(|i| i.id).collect();
+                        self.sel.retain(|id| !ids.contains(id));
+                    }
+                }
             }
         }
 
         if self.project.is_empty() {
-            let c = Pos2::new(lanes.center().x, lanes.top() + TRACK_H * 0.5);
+            let c = Pos2::new(lanes.center().x, lanes.top() + th * 0.5);
             lane_painter.text(c, Align2::CENTER_CENTER, "Arraste vídeos, fotos e músicas para cá", font(13.5), p.text_muted);
         }
 
@@ -824,16 +926,29 @@ impl Editor {
                 Hit::Item { id, .. } => {
                     let it = self.project.item(id).cloned();
                     let inside = it.as_ref().is_some_and(|i| i.start < self.playhead && self.playhead < i.end());
-                    if widgets::menu_item_enabled(ui, icons::SCISSORS, "Dividir no cursor    S", inside).clicked() {
-                        self.split_at_playhead();
+                    if self.menu_action(ui, icons::SCISSORS, "Dividir no cursor", Action::Split, inside) {
+                        self.run(&ctx, Action::Split);
                         ui.close();
                     }
-                    if widgets::menu_item(ui, icons::COPY_PLUS, "Duplicar    Ctrl + D").clicked() {
-                        self.duplicate();
+                    if self.menu_action(ui, icons::ARROW_BAR_TO_LEFT, "Dividir e apagar a parte da esquerda", Action::SplitDeleteLeft, inside) {
+                        self.run(&ctx, Action::SplitDeleteLeft);
                         ui.close();
                     }
-                    if widgets::menu_item(ui, icons::COPY, "Copiar    Ctrl + C").clicked() {
-                        self.copy();
+                    if self.menu_action(ui, icons::ARROW_BAR_TO_RIGHT, "Dividir e apagar a parte da direita", Action::SplitDeleteRight, inside) {
+                        self.run(&ctx, Action::SplitDeleteRight);
+                        ui.close();
+                    }
+                    ui.separator();
+                    if self.menu_action(ui, icons::COPY_PLUS, "Duplicar", Action::Duplicate, true) {
+                        self.run(&ctx, Action::Duplicate);
+                        ui.close();
+                    }
+                    if self.menu_action(ui, icons::COPY, "Copiar", Action::Copy, true) {
+                        self.run(&ctx, Action::Copy);
+                        ui.close();
+                    }
+                    if self.menu_action(ui, icons::CUT, "Recortar", Action::Cut, true) {
+                        self.run(&ctx, Action::Cut);
                         ui.close();
                     }
                     if it.as_ref().is_some_and(|i| matches!(i.kind, ItemKind::Media { video: true, audio: true, .. })) && widgets::menu_item(ui, icons::MUSIC, "Separar o áudio").clicked() {
@@ -842,19 +957,25 @@ impl Editor {
                         }
                         ui.close();
                     }
-                    if self.sel.len() > 1 && widgets::menu_item(ui, icons::LINK, "Agrupar    Ctrl + G").clicked() {
-                        let s = self.sel.clone();
-                        self.project.group(&s);
+                    if self.sel.len() > 1 && self.menu_action(ui, icons::LINK, "Agrupar", Action::Group, true) {
+                        self.run(&ctx, Action::Group);
                         ui.close();
                     }
-                    if it.as_ref().is_some_and(|i| i.group.is_some()) && widgets::menu_item(ui, icons::UNLINK, "Desagrupar    Ctrl + Shift + G").clicked() {
+                    if it.as_ref().is_some_and(|i| i.group.is_some()) && self.menu_action(ui, icons::UNLINK, "Desagrupar", Action::Ungroup, true) {
+                        self.run(&ctx, Action::Ungroup);
+                        ui.close();
+                    }
+                    let main = self.project.main_track();
+                    let movable = self.project.magnetic && !self.project.tracks[main].locked && self.sel.iter().all(|id| self.project.item(*id).is_some_and(|i| i.is_base()));
+                    let on_main = self.sel.iter().all(|id| self.project.find(*id).is_some_and(|(t, _)| t == main));
+                    if movable && !on_main && widgets::menu_item(ui, icons::STACK, "Pôr na trilha principal").clicked() {
                         let s = self.sel.clone();
-                        self.project.ungroup(&s);
+                        self.project.move_to_main(&s, at);
                         ui.close();
                     }
                     ui.separator();
-                    if widgets::menu_item(ui, icons::TRASH, "Excluir    Delete").clicked() {
-                        self.delete_selected();
+                    if self.menu_action(ui, icons::TRASH, "Excluir", Action::Delete, true) {
+                        self.run(&ctx, Action::Delete);
                         ui.close();
                     }
                 }
@@ -867,7 +988,7 @@ impl Editor {
                         self.close_all_gaps();
                         ui.close();
                     }
-                    if widgets::menu_item_enabled(ui, icons::CLIPBOARD_TEXT, "Colar aqui    Ctrl + V", !self.clipboard.is_empty()).clicked() {
+                    if self.menu_action(ui, icons::CLIPBOARD_TEXT, "Colar aqui", Action::Paste, !self.clipboard.is_empty()) {
                         self.playhead = at;
                         self.paste();
                         ui.close();
@@ -887,7 +1008,7 @@ impl Editor {
                     }
                 }
                 Hit::Empty => {
-                    if widgets::menu_item_enabled(ui, icons::CLIPBOARD_TEXT, "Colar aqui    Ctrl + V", !self.clipboard.is_empty()).clicked() {
+                    if self.menu_action(ui, icons::CLIPBOARD_TEXT, "Colar aqui", Action::Paste, !self.clipboard.is_empty()) {
                         self.seek(at);
                         self.paste();
                         ui.close();
@@ -896,8 +1017,8 @@ impl Editor {
                         self.close_all_gaps();
                         ui.close();
                     }
-                    if widgets::menu_item(ui, icons::SELECT_ALL, "Selecionar tudo    Ctrl + A").clicked() {
-                        self.select_all();
+                    if self.menu_action(ui, icons::SELECT_ALL, "Selecionar tudo", Action::SelectAll, true) {
+                        self.run(&ctx, Action::SelectAll);
                         ui.close();
                     }
                 }

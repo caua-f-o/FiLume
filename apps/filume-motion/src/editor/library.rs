@@ -4,7 +4,7 @@ use super::timeline::{AssetDrag, TransDrag};
 use super::{fmt_len, Editor, LeftTab};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use filume_core::vedit::playback::thumbnail;
-use filume_core::vedit::project::{Anim, AnimKind, Effect, EffectKind, Shape, ShapeKind, TransKind, Transition};
+use filume_core::vedit::project::{Anim, AnimKind, Effect, EffectKind, Filter, Shape, ShapeKind, TransKind, Transition};
 use filume_core::vedit::{AssetKind, Frame, Item, ItemKind, TextAlign, TextStyle, SEC};
 use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{icons, panel, theme, theme::font, theme::font_semibold};
@@ -26,6 +26,124 @@ pub struct Library {
     pub queued: Vec<PathBuf>,
     /// Projeto a abrir assim que o motor ficar pronto.
     pub reopen: Option<PathBuf>,
+    /// Prévias de efeitos e filtros (cena de exemplo).
+    previews: HashMap<String, egui::TextureHandle>,
+}
+
+const RAIL_W: f32 = 58.0;
+const PREV_W: u32 = 128;
+const PREV_H: u32 = 72;
+
+const TABS: [(LeftTab, &str, &str); 7] = [
+    (LeftTab::Media, icons::PHOTO_VIDEO, "Mídia"),
+    (LeftTab::Audio, icons::MUSIC, "Áudio"),
+    (LeftTab::Text, icons::TYPOGRAPHY, "Texto"),
+    (LeftTab::Elements, icons::SHAPE, "Formas"),
+    (LeftTab::Effects, icons::SPARKLE, "Efeitos"),
+    (LeftTab::Filters, icons::FILTER, "Filtros"),
+    (LeftTab::Transitions, icons::ARROWS_EXCHANGE, "Transições"),
+];
+
+fn default_amount(k: EffectKind) -> f32 {
+    match k {
+        EffectKind::Blur | EffectKind::Glitch => 0.4,
+        EffectKind::Vignette | EffectKind::Glow | EffectKind::Vhs => 0.6,
+        _ => 1.0,
+    }
+}
+
+/// Cena de exemplo para as prévias: céu, sol, morros e uma pessoa.
+fn sample_scene() -> &'static Frame {
+    static SCENE: std::sync::OnceLock<Frame> = std::sync::OnceLock::new();
+    SCENE.get_or_init(|| {
+        let (w, h) = (PREV_W, PREV_H);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+                let sky = [70.0 + 120.0 * fy, 130.0 + 70.0 * fy, 220.0 - 40.0 * fy];
+                let mut c = sky;
+                let (sx, sy) = (fx - 0.72, (fy - 0.3) * h as f32 / w as f32);
+                let d = (sx * sx + sy * sy).sqrt();
+                if d < 0.08 {
+                    c = [255.0, 214.0, 90.0];
+                } else if d < 0.16 {
+                    let k = (0.16 - d) / 0.08 * 0.5;
+                    c = [c[0] + (255.0 - c[0]) * k, c[1] + (220.0 - c[1]) * k, c[2] + (120.0 - c[2]) * k];
+                }
+                let hill = 0.62 + 0.08 * (fx * 7.0).sin() + 0.04 * (fx * 15.0 + 1.0).sin();
+                if fy > hill {
+                    let g = (fy - hill) * 2.0;
+                    c = [50.0 + 40.0 * g, 140.0 - 40.0 * g, 60.0];
+                }
+                // pessoa (pele, camiseta vermelha)
+                let (cx, cy) = ((fx - 0.3) * w as f32, (fy - 0.45) * h as f32);
+                if (cx * cx + cy * cy).sqrt() < 6.0 {
+                    c = [232.0, 180.0, 140.0];
+                } else if cx.abs() < 7.0 && cy > 6.0 && cy < 26.0 {
+                    c = [215.0, 45.0, 55.0];
+                }
+                let i = ((y * w + x) * 4) as usize;
+                px[i] = c[0].clamp(0.0, 255.0) as u8;
+                px[i + 1] = c[1].clamp(0.0, 255.0) as u8;
+                px[i + 2] = c[2].clamp(0.0, 255.0) as u8;
+                px[i + 3] = 255;
+            }
+        }
+        Frame { w, h, px }
+    })
+}
+
+/// Botão do trilho de categorias (ícone com o nome embaixo).
+fn rail_button(ui: &mut egui::Ui, p: &theme::Palette, icon: &str, label: &str, on: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(RAIL_W, 54.0), Sense::click());
+    let painter = ui.painter_at(r);
+    let pill = Rect::from_center_size(Pos2::new(r.center().x, r.top() + 18.0), Vec2::new(44.0, 28.0));
+    if on {
+        painter.rect_filled(pill, CornerRadius::same(14), p.secondary_container);
+    } else if resp.hovered() {
+        painter.rect_filled(pill, CornerRadius::same(14), theme::state_layer(p.text, 0.08));
+    }
+    let fg = if on { p.on_secondary_container } else { p.text_muted };
+    painter.text(pill.center(), Align2::CENTER_CENTER, icon, font(18.0), fg);
+    painter.text(Pos2::new(r.center().x, r.bottom() - 6.0), Align2::CENTER_BOTTOM, label, if on { font_semibold(10.5) } else { font(10.5) }, if on { p.text } else { p.text_muted });
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Quadro de prévia de efeito/filtro, marcado quando está aplicado.
+#[allow(clippy::too_many_arguments)]
+fn preview_tile(ui: &mut egui::Ui, p: &theme::Palette, tex: &egui::TextureHandle, name: &str, on: bool, badge: Option<&str>, w: f32, enabled: bool) -> egui::Response {
+    let th = (w * 9.0 / 16.0).round();
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, th + 22.0), if enabled { Sense::click() } else { Sense::hover() });
+    let painter = ui.painter_at(r);
+    let img = Rect::from_min_size(r.min, Vec2::new(w, th));
+    egui::Image::new((tex.id(), img.size())).corner_radius(CornerRadius::same(10)).tint(if enabled { Color32::WHITE } else { Color32::from_gray(150) }).paint_at(ui, img);
+    if let Some(b) = badge {
+        painter.circle_filled(img.center(), 14.0, Color32::from_black_alpha(140));
+        painter.text(img.center(), Align2::CENTER_CENTER, b, font(16.0), Color32::WHITE);
+    }
+    if on {
+        painter.rect_stroke(img, CornerRadius::same(10), Stroke::new(2.5_f32, p.primary), StrokeKind::Inside);
+        painter.circle_filled(img.right_top() + Vec2::new(-12.0, 12.0), 9.0, p.primary);
+        painter.text(img.right_top() + Vec2::new(-12.0, 12.0), Align2::CENTER_CENTER, icons::CHECK, font(12.0), p.on_primary);
+    } else if resp.hovered() && enabled {
+        painter.rect_stroke(img, CornerRadius::same(10), Stroke::new(1.5_f32, p.outline), StrokeKind::Inside);
+    }
+    // nome cortado com "…" se não couber
+    let f = if on { font_semibold(12.0) } else { font(12.0) };
+    let col = if on { p.text } else { p.text_muted };
+    let mut shown = name.to_string();
+    while shown.chars().count() > 3 && painter.layout_no_wrap(shown.clone(), f.clone(), col).size().x > w - 6.0 {
+        shown.pop();
+        shown = format!("{}…", shown.trim_end_matches('…').trim_end());
+    }
+    painter.text(Pos2::new(r.center().x, r.bottom() - 2.0), Align2::CENTER_BOTTOM, shown, f, col);
+    let resp = resp.on_hover_text(name);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
 }
 
 impl Library {
@@ -188,33 +306,169 @@ impl Editor {
         self.lib.receive(&ctx);
         panel::frame(&p).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            let mut tab = self.left_tab;
-            ui.horizontal(|ui| {
-                super::seg_labeled(ui, &mut tab, &[(LeftTab::Media, icons::PHOTO_VIDEO, "Mídia"), (LeftTab::Text, icons::TYPOGRAPHY, "Texto")]);
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                super::seg_labeled(ui, &mut tab, &[(LeftTab::Elements, icons::SHAPE, "Formas"), (LeftTab::Transitions, icons::ARROWS_EXCHANGE, "Transições")]);
-            });
-            self.left_tab = tab;
-            ui.add_space(8.0);
+            let full = ui.max_rect();
+            // trilho de categorias à esquerda (como no CapCut)
+            let rail = Rect::from_min_size(full.min, Vec2::new(RAIL_W, full.height()));
+            let mut r = ui.new_child(egui::UiBuilder::new().max_rect(rail).layout(egui::Layout::top_down(egui::Align::Center)));
+            r.spacing_mut().item_spacing.y = 2.0;
+            for (tab, icon, label) in TABS {
+                if rail_button(&mut r, &p, icon, label, self.left_tab == tab).clicked() {
+                    self.left_tab = tab;
+                }
+            }
+            let sep_x = rail.right() + 6.0;
+            ui.painter().vline(sep_x, full.y_range(), Stroke::new(1.0_f32, p.outline_soft));
+            let body = Rect::from_min_max(Pos2::new(sep_x + 10.0, full.top()), full.max);
+            let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
+            b.set_clip_rect(body.intersect(ui.clip_rect()));
+            let title = TABS.iter().find(|t| t.0 == self.left_tab).map(|t| t.2).unwrap_or("");
+            b.label(RichText::new(title).font(font_semibold(16.0)));
+            b.add_space(6.0);
             match self.left_tab {
-                LeftTab::Media => self.media_tab(ui, &p),
-                LeftTab::Text => self.text_tab(ui, &p),
-                LeftTab::Elements => self.elements_tab(ui, &p),
-                LeftTab::Transitions => self.transitions_tab(ui, &p),
+                LeftTab::Media => self.media_tab(&mut b, &p, false),
+                LeftTab::Audio => self.media_tab(&mut b, &p, true),
+                LeftTab::Text => self.text_tab(&mut b, &p),
+                LeftTab::Elements => self.elements_tab(&mut b, &p),
+                LeftTab::Effects => self.effects_tab(&mut b, &p),
+                LeftTab::Filters => self.filters_tab(&mut b, &p),
+                LeftTab::Transitions => self.transitions_tab(&mut b, &p),
             }
         });
     }
 
-    fn media_tab(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+    /// Itens visuais selecionados (onde efeitos e filtros entram).
+    fn visual_targets(&self) -> Vec<u64> {
+        self.sel.iter().filter(|id| self.project.item(**id).is_some_and(|i| i.is_visual()) && !self.project.is_locked(**id)).copied().collect()
+    }
+
+    fn need_selection(&self, ui: &mut egui::Ui, p: &theme::Palette, what: &str) -> Vec<u64> {
+        let t = self.visual_targets();
+        if t.is_empty() {
+            widgets::tonal_frame(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(icons::POINTER).font(font(15.0)).color(p.primary));
+                    ui.label(RichText::new(format!("Selecione um clipe, texto ou forma na linha do tempo para {what}.")).font(font(12.5)));
+                });
+            });
+            ui.add_space(6.0);
+        } else {
+            let n = t.len();
+            let s = if n == 1 { "Aplicando no item selecionado".to_string() } else { format!("Aplicando nos {n} itens selecionados") };
+            ui.label(RichText::new(s).font(font(12.5)).color(p.text_muted));
+            ui.add_space(4.0);
+        }
+        t
+    }
+
+    /// Miniatura de prévia (cena de exemplo com o efeito/filtro de `it`).
+    fn preview(&mut self, ctx: &egui::Context, key: String, it: &Item) -> egui::TextureHandle {
+        if let Some(t) = self.lib.previews.get(&key) {
+            return t.clone();
+        }
+        let f = filume_core::vedit::fx::apply(sample_scene(), it, SEC, None, Default::default(), 1.0, PREV_H as f32);
+        let img = egui::ColorImage::from_rgba_unmultiplied([f.w as usize, f.h as usize], &f.px);
+        let t = ctx.load_texture(format!("fx-prev-{key}"), img, egui::TextureOptions::LINEAR);
+        self.lib.previews.insert(key, t.clone());
+        t
+    }
+
+    fn effects_tab(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        let targets = self.need_selection(ui, p, "pôr efeitos");
+        let first = targets.first().and_then(|id| self.project.item(*id)).cloned();
         let ctx = ui.ctx().clone();
-        if widgets::button_sized(ui, BtnKind::Filled, Some(icons::UPLOAD), "Importar mídia", 38.0, true).clicked() {
+        let mut toggle = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let w = ((ui.available_width() - 12.0) / 2.0).floor();
+            for row in EffectKind::ALL.chunks(2) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for &k in row {
+                        let mut it = Item::new(0, 0, ItemKind::Shape { shape: Shape::new(ShapeKind::Rectangle), duration: SEC });
+                        it.effects.push(Effect { kind: k, amount: default_amount(k) });
+                        let tex = self.preview(&ctx, format!("e{k:?}"), &it);
+                        let on = first.as_ref().is_some_and(|i| i.effects.iter().any(|e| e.kind == k));
+                        let badge = match k {
+                            EffectKind::ZoomIn => Some(icons::MAGNIFYING_GLASS_PLUS),
+                            EffectKind::ZoomOut => Some(icons::MAGNIFYING_GLASS_MINUS),
+                            EffectKind::Roll => Some(icons::ARROW_UP),
+                            _ => None,
+                        };
+                        if preview_tile(ui, p, &tex, k.name(), on, badge, w, !targets.is_empty()).clicked() {
+                            toggle = Some((k, on));
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+            }
+        });
+        if let Some((k, on)) = toggle {
+            for id in &targets {
+                if let Some(it) = self.project.item_mut(*id) {
+                    if on {
+                        it.effects.retain(|e| e.kind != k);
+                    } else if !it.effects.iter().any(|e| e.kind == k) {
+                        // aproximar e afastar não combinam
+                        match k {
+                            EffectKind::ZoomIn => it.effects.retain(|e| e.kind != EffectKind::ZoomOut),
+                            EffectKind::ZoomOut => it.effects.retain(|e| e.kind != EffectKind::ZoomIn),
+                            _ => {}
+                        }
+                        it.effects.push(Effect { kind: k, amount: default_amount(k) });
+                    }
+                }
+            }
+            self.insp_tab = super::InspTab::Effects;
+        }
+    }
+
+    fn filters_tab(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        let targets = self.need_selection(ui, p, "pôr um filtro");
+        let current = targets.first().and_then(|id| self.project.item(*id)).map(|i| i.filter.map(|f| f.0));
+        let ctx = ui.ctx().clone();
+        let mut chosen: Option<Option<Filter>> = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let w = ((ui.available_width() - 12.0) / 2.0).floor();
+            let all: Vec<Option<Filter>> = std::iter::once(None).chain(Filter::ALL.into_iter().map(Some)).collect();
+            for row in all.chunks(2) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for &f in row {
+                        let mut it = Item::new(0, 0, ItemKind::Shape { shape: Shape::new(ShapeKind::Rectangle), duration: SEC });
+                        it.filter = f.map(|f| (f, 1.0));
+                        let tex = self.preview(&ctx, format!("f{f:?}"), &it);
+                        let name = f.map(|f| f.name()).unwrap_or("Original");
+                        let on = current == Some(f);
+                        if preview_tile(ui, p, &tex, name, on, None, w, !targets.is_empty()).clicked() {
+                            chosen = Some(f);
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+            }
+        });
+        if let Some(f) = chosen {
+            for id in &targets {
+                if let Some(it) = self.project.item_mut(*id) {
+                    let amount = it.filter.map(|(_, a)| a).unwrap_or(1.0);
+                    it.filter = f.map(|f| (f, amount));
+                }
+            }
+            self.insp_tab = super::InspTab::Color;
+        }
+    }
+
+    fn media_tab(&mut self, ui: &mut egui::Ui, p: &theme::Palette, audio: bool) {
+        let ctx = ui.ctx().clone();
+        let label = if audio { "Importar áudio" } else { "Importar mídia" };
+        if widgets::button_sized(ui, BtnKind::Filled, Some(icons::UPLOAD), label, 38.0, true).clicked() {
             self.pick_import();
         }
         ui.add_space(8.0);
-        if self.project.assets.is_empty() {
-            let r = widgets::drop_zone(ui, 200.0, "Solte arquivos aqui", "Vídeos, músicas e fotos");
+        let shown = |a: &filume_core::vedit::Asset| (a.kind == AssetKind::Audio) == audio;
+        if !self.project.assets.iter().any(shown) {
+            let (t, s) = if audio { ("Solte músicas aqui", "MP3, WAV, M4A, FLAC…") } else { ("Solte arquivos aqui", "Vídeos e fotos") };
+            let r = widgets::drop_zone(ui, 200.0, t, s);
             if r.clicked() {
                 self.pick_import();
             }
@@ -236,7 +490,7 @@ impl Editor {
             });
             ui.add_space(6.0);
         }
-        let assets = self.project.assets.clone();
+        let assets: Vec<_> = self.project.assets.iter().filter(|a| shown(a)).cloned().collect();
         let mut add: Option<u64> = None;
         let mut relink: Option<u64> = None;
         let mut remove: Option<u64> = None;

@@ -233,11 +233,22 @@ FIVID (PLAYER DE VÍDEO)
 
 FIMOTION (EDITOR DE VÍDEO)
 --------------------------
-  * O FiMotion abre com um projeto novo; vindo do "Editar" do FiVID, já
-    com o vídeo na linha do tempo. Tudo é salvo sozinho em data\Projetos
-    (ao lado do FiMotion.exe) como .fimotion; "⋯" tem Novo, Abrir, Salvar
-    como e os projetos recentes. Abrir um .fimotion abre o projeto. O
-    FiMotion vem com o motor de edição (engines\ffmpeg).
+  * O FiMotion abre na tela inicial: "Novo projeto" (escolha antes a
+    proporção, ou "Automática" para usar a do primeiro vídeo), "Importar
+    mídia…" (projeto novo já com os arquivos), "Abrir projeto…" e a grade
+    dos seus projetos com miniatura, duração, proporção e data. O "⋮" de
+    cada projeto tem Abrir, Renomear, Duplicar, Mostrar na pasta e Excluir
+    (só o arquivo do projeto; os vídeos usados não são apagados). Soltar
+    vídeos na tela inicial começa um projeto com eles. Vindo do "Editar" do
+    FiVID, abre direto o projeto novo com o vídeo. Tudo é salvo sozinho em
+    data\Projetos (ao lado do FiMotion.exe) como .fimotion; a casinha no
+    topo do editor volta à tela inicial. Projetos de versões anteriores
+    abrem normalmente (são atualizados ao salvar). O FiMotion vem com o
+    motor de edição (engines\ffmpeg).
+    - Trilho de categorias à esquerda: Mídia, Áudio, Texto, Formas,
+      Efeitos, Filtros e Transições. Em Efeitos e Filtros, selecione um
+      clipe, texto ou forma e clique na prévia para aplicar (clicar de novo
+      num efeito o tira); a intensidade fica no painel da direita.
     - Mídia (esquerda): "Importar mídia" ou solte vídeos, músicas e fotos na
       janela. Arraste um arquivo para a linha do tempo (ou clique no +).
       Arquivos que mudaram de lugar aparecem com aviso: "Localizar…" acha o
@@ -255,21 +266,37 @@ FIMOTION (EDITOR DE VÍDEO)
       Transições até o encontro: dissolver, passar pelo preto/branco,
       cortinas, empurrar, zoom e desfocar. A marca na linha do tempo fica
       centrada no corte; arraste as bordas dela para mudar a duração.
-    - Linha do tempo: várias trilhas (a de cima fica na frente). Arraste os
-      clipes para mover (também para outra trilha), as bordas para aparar.
-      S divide no cursor; Delete exclui; Ctrl+C/V/X/D copia, cola, recorta e
-      duplica; Ctrl+A seleciona tudo (ou arraste num espaço vazio para
-      selecionar vários); Ctrl+G agrupa e Ctrl+Shift+G desagrupa. Passe o
-      mouse num vão para removê-lo; "Remover vãos" junta os clipes da trilha
-      do vídeo. Ímã ligado: os clipes grudam nas bordas e no cursor, e
-      excluir puxa o que vem depois (Alt desliga o encaixe durante o
-      arraste). Zoom: Ctrl + roda do mouse; Ctrl+0 ajusta tudo à janela.
-      Olho/alto-falante à esquerda escondem/silenciam a trilha.
+    - Linha do tempo: várias trilhas (a de cima fica na frente). A trilha
+      principal (marcada com uma barrinha à esquerda) é a do vídeo de base e
+      só aceita vídeos e fotos. "Principal colada" (padrão, como no CapCut):
+      os clipes dela ficam sempre juntos, sem vãos; excluir ou aparar puxa
+      os seguintes, e arrastar um clipe para ela o encaixa entre os outros
+      (uma linha mostra onde). "Principal livre": os clipes podem ter
+      espaços. "Encaixe": ao arrastar, os clipes grudam nas bordas e no
+      cursor (Alt solta livre). O cadeado trava a trilha (os itens dela não
+      podem ser selecionados nem mudados); olho/alto-falante escondem e
+      silenciam. O botão de altura (à direita) alterna trilhas compactas,
+      normais e grandes. Arraste os clipes para mover (também para outra
+      trilha), as bordas para aparar. Zoom: Ctrl + roda do mouse.
+    - Atalhos (perfil Padrão): S ou Ctrl+B divide no cursor; Q/W dividem e
+      apagam a parte da esquerda/direita; Delete exclui; Ctrl+C/V/X/D
+      copiam, colam, recortam e duplicam; Ctrl+A seleciona tudo, Esc tira a
+      seleção; Ctrl+G agrupa, Ctrl+Shift+G desagrupa; N liga o encaixe;
+      Ctrl+Z/Ctrl+Y desfazem/refazem; Ctrl+E exporta; Ctrl+0 ajusta a linha
+      do tempo à janela. "⋯ > Atalhos de teclado…" (Ctrl+Alt+K) mostra
+      todos, troca para o perfil Premiere (Ctrl+K divide, Ctrl+M exporta,
+      S liga o encaixe, = e - dão zoom) e deixa gravar suas próprias
+      teclas (clique no +, aperte a tecla; clique numa tecla para tirá-la).
+      O menu do clique direito mostra a tecla de cada ação.
     - Palco: clique num item para selecionar; arraste para mover (gruda no
       centro), cantos para o tamanho, a alça de cima para girar (gruda em
       90°; com Shift, de 15 em 15°). Espaço toca/pausa, ← → andam um quadro
-      (com Shift, 1 s), Home/End vão ao início/fim.
+      (com Shift, 1 s), Home/End vão ao início/fim. O botão de grade na
+      barra do palco mostra guias de composição: regra dos terços, margens
+      de segurança, ou as áreas que os botões e a legenda do Reels, TikTok
+      e Shorts cobrem. Itens de trilhas travadas não são escolhidos.
     - Propriedades (direita), em abas:
+      Clique duplo no nome ou no valor de um ajuste volta ao padrão.
       Geral: caber/preencher, tamanho, posição, giro, espelhar, opacidade,
       mesclagem (normal, clarear, multiplicar, sobrepor), imagem na imagem
       (cantos prontos), recorte, velocidade de 0,1× a 16×, volume de 0 a

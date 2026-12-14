@@ -4,9 +4,11 @@
 pub mod compose;
 pub mod fx;
 pub mod media;
+pub mod migrate;
 pub mod mix;
 pub mod playback;
 pub mod project;
+pub mod props;
 pub mod render;
 pub mod text;
 

@@ -1,8 +1,9 @@
 //! Palco: a prévia do quadro, com alças para mover, escalar e girar o item
 //! selecionado, e a barra de reprodução logo abaixo.
 
+use super::actions::Action;
 use super::{fmt_time, Editor};
-use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use filume_core::vedit::compose::{geometry, visible_at, Geo};
 use filume_core::vedit::project::ASPECTS;
 use filume_core::vedit::{Item, ItemKind, Transform};
@@ -20,12 +21,103 @@ enum SDrag {
     Rotate { id: u64, start: f32, a0: f32, center: Pos2 },
 }
 
+/// Guias de composição (como as do CapCut/Premiere).
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layout2 {
+    #[default]
+    None,
+    /// Regra dos terços.
+    Thirds,
+    /// Margens de segurança de ação (90%) e de título (80%).
+    Safe,
+    /// Onde os botões e legendas de Reels/TikTok/Shorts cobrem o vídeo.
+    Social,
+}
+
+const GUIDES_KEY: &str = "motion.palco.guias";
+
+impl Layout2 {
+    const ALL: [(Layout2, &'static str, &'static str); 4] = [
+        (Layout2::None, "Sem guias", ""),
+        (Layout2::Thirds, "Regra dos terços", "Linhas que dividem o quadro em 3×3"),
+        (Layout2::Safe, "Margens de segurança", "Ação (90%) e títulos (80%)"),
+        (Layout2::Social, "Reels, TikTok e Shorts", "Áreas cobertas pelos botões e legendas do app"),
+    ];
+    pub fn load() -> Layout2 {
+        match filume_core::settings::get(GUIDES_KEY).as_deref() {
+            Some("tercos") => Layout2::Thirds,
+            Some("seguranca") => Layout2::Safe,
+            Some("social") => Layout2::Social,
+            _ => Layout2::None,
+        }
+    }
+    fn save(self) {
+        let v = match self {
+            Layout2::None => "",
+            Layout2::Thirds => "tercos",
+            Layout2::Safe => "seguranca",
+            Layout2::Social => "social",
+        };
+        let _ = filume_core::settings::set(GUIDES_KEY, v);
+    }
+}
+
+/// Desenha as guias de composição sobre o quadro.
+fn paint_layout(painter: &egui::Painter, c: Rect, g: Layout2) {
+    let line = Stroke::new(1.0_f32, Color32::from_white_alpha(140));
+    let shadow = Stroke::new(1.0_f32, Color32::from_black_alpha(90));
+    let vline = |x: f32| {
+        painter.line_segment([Pos2::new(x + 1.0, c.top()), Pos2::new(x + 1.0, c.bottom())], shadow);
+        painter.line_segment([Pos2::new(x, c.top()), Pos2::new(x, c.bottom())], line);
+    };
+    let hline = |y: f32| {
+        painter.line_segment([Pos2::new(c.left(), y + 1.0), Pos2::new(c.right(), y + 1.0)], shadow);
+        painter.line_segment([Pos2::new(c.left(), y), Pos2::new(c.right(), y)], line);
+    };
+    match g {
+        Layout2::None => {}
+        Layout2::Thirds => {
+            for k in [1.0 / 3.0, 2.0 / 3.0] {
+                vline(c.left() + c.width() * k);
+                hline(c.top() + c.height() * k);
+            }
+        }
+        Layout2::Safe => {
+            for (k, a) in [(0.9, 150u8), (0.8, 110)] {
+                let r = Rect::from_center_size(c.center(), c.size() * k);
+                painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_white_alpha(a)), StrokeKind::Middle);
+            }
+            let m = 8.0;
+            painter.line_segment([c.center() - Vec2::new(m, 0.0), c.center() + Vec2::new(m, 0.0)], line);
+            painter.line_segment([c.center() - Vec2::new(0.0, m), c.center() + Vec2::new(0.0, m)], line);
+        }
+        Layout2::Social => {
+            // proporções medidas sobre 1080×1920; em outras proporções é só uma referência
+            let (w, h) = (c.width(), c.height());
+            let shade = Color32::from_black_alpha(95);
+            let top = Rect::from_min_size(c.min, Vec2::new(w, h * 0.08));
+            let bottom = Rect::from_min_max(Pos2::new(c.left(), c.bottom() - h * 0.2), c.max);
+            let side = Rect::from_min_max(Pos2::new(c.right() - w * 0.15, c.top() + h * 0.42), Pos2::new(c.right(), bottom.top()));
+            for r in [top, bottom, side] {
+                painter.rect_filled(r, CornerRadius::ZERO, shade);
+            }
+            let safe = Rect::from_min_max(Pos2::new(c.left() + w * 0.05, top.bottom()), Pos2::new(side.left(), bottom.top()));
+            painter.rect_stroke(safe, CornerRadius::same(4), Stroke::new(1.0_f32, Color32::from_white_alpha(170)), StrokeKind::Middle);
+            let f = egui::FontId::proportional(10.5);
+            painter.text(bottom.center(), Align2::CENTER_CENTER, "legenda e nome do perfil", f.clone(), Color32::from_white_alpha(170));
+            painter.text(side.center(), Align2::CENTER_CENTER, "botões", f, Color32::from_white_alpha(170));
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     drag: Option<SDrag>,
     /// Tamanho da prévia a pedir (px).
     pub want: Option<(u32, u32)>,
     guides: (bool, bool),
+    /// Guias de composição sobre a prévia.
+    pub layout: Layout2,
     /// Conta-gotas da cor do fundo verde, para o item.
     pub eyedrop: Option<u64>,
 }
@@ -38,6 +130,12 @@ pub fn aspect_label(w: u32, h: u32) -> String {
         }
     }
     format!("{w}×{h}")
+}
+
+impl State {
+    pub fn new() -> State {
+        State { layout: Layout2::load(), ..Default::default() }
+    }
 }
 
 impl Editor {
@@ -143,6 +241,9 @@ impl Editor {
             let y = (pos.y - canvas.top()) / s;
             let items: Vec<Item> = visible_at(&ed.project, t).into_iter().cloned().collect();
             for it in items.iter().rev() {
+                if ed.project.is_locked(it.id) {
+                    continue;
+                }
                 if let Some(g) = ed.item_geo(it) {
                     if g.contains(x, y) {
                         return Some(it.id);
@@ -294,6 +395,7 @@ impl Editor {
 
         // desenha guias e alças (a geometria já com a mudança deste quadro)
         let canvas_painter = ui.painter_at(canvas.expand(40.0).intersect(outer));
+        paint_layout(&ui.painter_at(canvas), canvas, self.stage.layout);
         if self.stage.guides.0 {
             canvas_painter.line_segment([Pos2::new(canvas.center().x, canvas.top()), Pos2::new(canvas.center().x, canvas.bottom())], Stroke::new(1.0_f32, p.warning));
         }
@@ -340,7 +442,7 @@ impl Editor {
     fn play_bar(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
         let white = Color32::from_gray(235);
         ui.spacing_mut().item_spacing.x = 4.0;
-        if widgets::icon_button_sized(ui, icons::SKIP_BACK, "Início (Home)", 36.0, Some(white)).clicked() {
+        if widgets::icon_button_sized(ui, icons::SKIP_BACK, &self.keys.tip("Início", Action::GoStart), 36.0, Some(white)).clicked() {
             self.seek(0);
         }
         let playing = self.playing();
@@ -348,10 +450,10 @@ impl Editor {
         let hov = resp.hovered();
         ui.painter().circle_filled(r.center(), 20.0, if hov { theme::mix(p.primary, Color32::WHITE, 0.12) } else { p.primary });
         ui.painter().text(r.center(), Align2::CENTER_CENTER, if playing { icons::PAUSE } else { icons::PLAY }, font(19.0), p.on_primary);
-        if resp.on_hover_text(if playing { "Pausar (Espaço)" } else { "Reproduzir (Espaço)" }).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        if resp.on_hover_text(self.keys.tip(if playing { "Pausar" } else { "Reproduzir" }, Action::TogglePlay)).on_hover_cursor(CursorIcon::PointingHand).clicked() {
             self.toggle_play();
         }
-        if widgets::icon_button_sized(ui, icons::SKIP_FORWARD, "Fim (End)", 36.0, Some(white)).clicked() {
+        if widgets::icon_button_sized(ui, icons::SKIP_FORWARD, &self.keys.tip("Fim", Action::GoEnd), 36.0, Some(white)).clicked() {
             let d = self.duration();
             self.pause();
             self.seek(d);
@@ -390,6 +492,23 @@ impl Editor {
                     }
                 }
             });
+            let on = self.stage.layout != Layout2::None;
+            let gb = widgets::icon_button_sized(ui, icons::LAYOUT_GRID, "Guias de composição", 34.0, Some(if on { p.primary } else { white }));
+            egui::Popup::menu(&gb).show(|ui| {
+                ui.set_min_width(260.0);
+                for (g, name, desc) in Layout2::ALL {
+                    let mark = if self.stage.layout == g { icons::CHECK } else { "   " };
+                    let mut job = RichText::new(format!("{mark}  {name}")).font(font(13.0));
+                    if !desc.is_empty() {
+                        job = RichText::new(format!("{mark}  {name}\n      {desc}")).font(font(12.5));
+                    }
+                    if ui.add(egui::Button::new(job).frame(false).min_size(Vec2::new(260.0, 30.0))).clicked() {
+                        self.stage.layout = g;
+                        g.save();
+                        ui.close();
+                    }
+                }
+            });
         });
     }
 
@@ -401,6 +520,8 @@ impl Editor {
         let (nw, nh) = (filume_core::vedit::project::even(nw.round() as u32), filume_core::vedit::project::even(nh.round() as u32));
         self.project.canvas.width = nw.min(7680);
         self.project.canvas.height = nh.min(7680);
+        // escolhida à mão: o próximo vídeo importado não muda mais
+        self.project.canvas_fixed = true;
         self.preview_key = None;
     }
 }

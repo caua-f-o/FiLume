@@ -129,19 +129,29 @@ Não adotar:
 
 Cada fase termina com testes (unitários e Xvfb), pacote dev e commit, como nas anteriores. A ordem prioriza a estrutura, porque keyframes e máscaras dependem dela.
 
-### F0. Tela inicial e casca (CapCut)
+### F0. Tela inicial e casca (CapCut) — feita (dez/2026)
 - Tela inicial do FiMotion: projetos recentes com miniatura, duração e data; "Novo projeto" com proporção (16:9, 9:16, 1:1, 4:5...); abrir `.fimotion`; renomear, duplicar e excluir.
 - Barra de categorias com ícones à esquerda (mídia, áudio, texto, formas, efeitos, transições, filtros, ajustes, legendas). As que ainda não têm conteúdo ficam ocultas, sem "em breve".
 - Guias de layout no palco (zona segura, TikTok/Reels/Shorts).
 
-### F1. Fundação de edição (OpenCut)
+### F1. Fundação de edição (OpenCut) — feita (dez/2026)
 - Migrações do `.fimotion` por versão, com testes.
 - **Registro de ações e atalhos** com a janela "Atalhos", perfis "Padrão" e "Premiere", e menu de contexto na timeline.
 - **Registro de propriedades** para o inspetor gerado por ele; desfazer agrupado durante o arraste.
 - Trilha principal explícita e capacidades por trilha; travar trilha; altura de trilha.
 
+Como ficou a F0+F1:
+- `.fimotion` versão 2: `vedit/migrate.rs` sobe projetos antigos um passo por versão (v1→v2 marca a trilha principal e deixa a principal "livre", para não mexer na montagem), recusa arquivos de versões mais novas e tem teste com um projeto v1 real.
+- Trilha principal (`Track.main`) só aceita vídeo e foto; com "Principal colada" (`Project.magnetic`, padrão em projetos novos, como no CapCut) os clipes dela ficam juntos: excluir, aparar e mudar a velocidade puxam os seguintes, e arrastar um clipe para ela o encaixa entre os outros (`move_to_main`). O ímã virou só "Encaixe".
+- Trilha travada (`Track.locked`): os itens não são selecionados nem mudados (linha do tempo, palco, efeitos). Altura das trilhas em três tamanhos.
+- Registro de ações (`editor/actions.rs`, no molde de `actions/definitions.ts`): 33 ações, perfis Padrão (CapCut) e Premiere, teclas próprias gravadas nas configurações; janela "Atalhos de teclado" (Ctrl+Alt+K) para trocar o perfil e gravar teclas. Menus e dicas mostram a tecla do mapa atual. Q/W (dividir e apagar à esquerda/direita) entraram já aqui.
+- Registro de propriedades (`vedit/props.rs`): caminho estável por propriedade (`transform.x`, `color.exposure`…), faixa, padrão e formato; o inspetor de posição, tamanho, giro, opacidade, volume, recorte e cor é gerado por ele (clique duplo volta ao padrão). O desfazer já agrupava o arraste (o gesto fecha ao soltar).
+- Tela inicial (`editor/home.rs`): criar com a proporção, importar mídia ou soltar arquivos, abrir; grade dos projetos com miniatura (gravada ao sair do projeto), duração, proporção e data; buscar, ordenar, renomear, duplicar, mostrar na pasta e excluir. A casa no topo do editor volta para ela.
+- Trilho de categorias à esquerda: Mídia, Áudio, Texto, Formas, Efeitos, Filtros e Transições. Efeitos e Filtros mostram a prévia numa cena de exemplo (pelo mesmo código da exportação) e aplicam nos itens selecionados. Ajustes e Legendas ainda não têm aba (ajustes ficam no inspetor; legendas são da F6).
+- Guias de composição no palco: regra dos terços, margens de segurança (90%/80%) e áreas cobertas no Reels/TikTok/Shorts.
+
 ### F2. Timeline profissional (Premiere + OpenCut)
-- Modo ripple ligável (por diff), dividir e apagar esquerda/direita (Q/W), congelar quadro, reverso.
+- Modo ripple ligável (por diff) também fora da principal, congelar quadro, reverso (Q/W já entraram na F1).
 - Ferramentas Navalha, Roll, Slip e Slide; J/K/L; marcar I/O e inserir/sobrescrever.
 - Snapping em bordas, agulha, marcadores e keyframes, com limiar em pixels.
 - Marcadores (nota, cor, duração) e capítulos no MP4/MKV.

@@ -16,14 +16,17 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 Desde a separação, o FiMotion (`apps/filume-motion`) é só o editor. O player, o Dividir, o Comprimir, a legenda automática e a associação de vídeos ficaram no FiVID (`apps/filume-vid`).
 
-Próximo passo: as fases F0–F6 de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais):
-- F0. Tela inicial com projetos, barra de categorias à esquerda, guias de layout.
-- F1. Migrações do `.fimotion`, registro de ações e atalhos (perfis Padrão e Premiere), registro de propriedades, trilha principal explícita.
-- F2. Ripple ligável, Q/W, congelar, reverso, Navalha/Roll/Slip/Slide, J/K/L, I/O, marcadores e capítulos, miniaturas e forma de onda.
+Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0 e F1 estão feitas (tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades). Próximas:
+- F2. Ripple ligável fora da principal, congelar, reverso, Navalha/Roll/Slip/Slide, J/K/L, I/O, marcadores e capítulos, miniaturas e forma de onda.
 - F3. Keyframes por propriedade (linear, hold, bezier) com editor de curvas.
 - F4. Máscaras, camada de ajuste, 17 modos de mesclagem.
 - F5. Compositor na GPU (wgpu) e proxies.
 - F6. Legendas automáticas no editor, SRT/ASS, editar pela transcrição, remover silêncios, áudio (crossfade, LUFS, ducking, RNNoise), sequência aninhada.
+
+Pendências da F0/F1:
+- A miniatura do projeto só é gravada ao sair do projeto pelo editor (projetos fechados com o processo encerrado à força ficam sem ela até a próxima vez).
+- A data na tela inicial usa o fuso do Windows; em outros sistemas sai em UTC.
+- No Xvfb (Linux) os atalhos só chegam com a janela focada à força; no Windows não testado.
 
 Pendências da E2, que entram nessas fases:
 - O áudio não faz crossfade nas transições (F6).
