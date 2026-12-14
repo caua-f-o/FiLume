@@ -1,5 +1,6 @@
 //! Biblioteca do projeto (arquivos importados, com miniaturas) e modelos de texto.
 
+use super::actions::Action;
 use super::timeline::{AssetDrag, TransDrag};
 use super::{fmt_len, Editor, LeftTab};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
@@ -28,6 +29,8 @@ pub struct Library {
     pub reopen: Option<PathBuf>,
     /// Prévias de efeitos e filtros (cena de exemplo).
     previews: HashMap<String, egui::TextureHandle>,
+    /// Arquivo escolhido (um clique) para Inserir/Sobrescrever no cursor.
+    pub picked: Option<u64>,
 }
 
 const RAIL_W: f32 = 58.0;
@@ -494,6 +497,7 @@ impl Editor {
         let mut add: Option<u64> = None;
         let mut relink: Option<u64> = None;
         let mut remove: Option<u64> = None;
+        let mut pick: Option<(u64, bool)> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let w = ui.available_width() - 4.0;
             let cw = ((w - 8.0) / 2.0).floor();
@@ -587,14 +591,28 @@ impl Editor {
                         if resp.clicked() && a.missing {
                             relink = Some(a.id);
                         }
+                        if resp.clicked() && !a.missing {
+                            self.lib.picked = Some(a.id);
+                        }
+                        if self.lib.picked == Some(a.id) {
+                            painter.rect_stroke(thumb, CornerRadius::same(12), Stroke::new(2.0_f32, p.primary), StrokeKind::Inside);
+                        }
                         let resp = resp.on_hover_text(if a.missing {
                             format!("Não encontrado: {}\nClique para localizar.", a.path.display())
                         } else {
-                            format!("{}\nArraste para a linha do tempo ou clique no +", a.path.display())
+                            format!("{}\nArraste para a linha do tempo ou clique no +.\nCom um clique ele fica escolhido para Inserir (,) ou Sobrescrever (.) no cursor.", a.path.display())
                         });
                         resp.context_menu(|ui| {
                             if !a.missing && widgets::menu_item(ui, icons::PLUS, "Adicionar ao fim do vídeo").clicked() {
                                 add = Some(a.id);
+                                ui.close();
+                            }
+                            if !a.missing && self.menu_action(ui, icons::COLUMN_INSERT_RIGHT, "Inserir no cursor", Action::Insert, true) {
+                                pick = Some((a.id, false));
+                                ui.close();
+                            }
+                            if !a.missing && self.menu_action(ui, icons::REPLACE, "Sobrescrever no cursor", Action::Overwrite, true) {
+                                pick = Some((a.id, true));
                                 ui.close();
                             }
                             if widgets::menu_item(ui, icons::SEARCH, "Localizar o arquivo…").clicked() {
@@ -611,6 +629,10 @@ impl Editor {
                 ui.add_space(6.0);
             }
         });
+        if let Some((id, over)) = pick {
+            self.lib.picked = Some(id);
+            self.insert_asset(over);
+        }
         if let Some(id) = add {
             if let Some(it) = self.project.item_for_asset(id, 0) {
                 let nid = it.id;

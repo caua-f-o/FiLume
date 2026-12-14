@@ -128,7 +128,7 @@ impl Drop for AudioReader {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct WriterOptions {
     /// 0 × 0: só áudio.
     pub width: u32,
@@ -142,6 +142,8 @@ pub struct WriterOptions {
     pub speed: i32,
     /// 0: sem áudio.
     pub audio_kbps: i32,
+    /// Capítulos (início µs, fim µs, título); MP4/MKV/MOV.
+    pub chapters: Vec<(i64, i64, String)>,
 }
 
 /// Grava quadros RGBA e PCM num arquivo (o formato vem da extensão).
@@ -154,6 +156,9 @@ unsafe impl Send for Writer {}
 impl Writer {
     pub fn create(path: &Path, o: &WriterOptions) -> Result<Writer> {
         let c = path_c(path)?;
+        let titles: Vec<std::ffi::CString> = o.chapters.iter().map(|(_, _, t)| std::ffi::CString::new(t.replace('\0', "")).unwrap_or_default()).collect();
+        let chs: Vec<ffi::FlVChapter> =
+            o.chapters.iter().zip(&titles).map(|((a, b, _), t)| ffi::FlVChapter { start_us: *a, end_us: *b, title: t.as_ptr() }).collect();
         let opts = ffi::FlVWriterOptions {
             width: o.width as i32,
             height: o.height as i32,
@@ -163,6 +168,8 @@ impl Writer {
             crf: o.crf,
             speed: o.speed,
             audio_kbps: o.audio_kbps,
+            chapters: if chs.is_empty() { std::ptr::null() } else { chs.as_ptr() },
+            chapter_count: chs.len() as i32,
         };
         let p = unsafe { ffi::fl_vwriter_open(c.as_ptr(), &opts) };
         Ok(Writer { ptr: NonNull::new(p).ok_or_else(last_error)? })

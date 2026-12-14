@@ -419,3 +419,29 @@ pub const ARROW_BAR_TO_RIGHT: &str = "\u{ec8a}";
 pub const POINTER: &str = "\u{f265}";
 /// ti-border-outer
 pub const SAFE_ZONE: &str = "\u{ea41}";
+/// ti-snowflake
+pub const SNOWFLAKE: &str = "\u{ec0b}";
+/// ti-arrows-left-right
+pub const ARROWS_LEFT_RIGHT: &str = "\u{edb0}";
+/// ti-arrows-move-horizontal
+pub const ARROWS_MOVE_HORIZONTAL: &str = "\u{f22d}";
+/// ti-brackets-contain-start
+pub const BRACKET_IN: &str = "\u{f1e4}";
+/// ti-brackets-contain-end
+pub const BRACKET_OUT: &str = "\u{f1e3}";
+/// ti-bookmark
+pub const BOOKMARK: &str = "\u{ea3a}";
+/// ti-bookmark-plus
+pub const BOOKMARK_PLUS: &str = "\u{fa60}";
+/// ti-ripple
+pub const RIPPLE: &str = "\u{ed82}";
+/// ti-slice
+pub const SLICE: &str = "\u{ebdb}";
+/// ti-arrow-back-up
+pub const ARROW_BACK_UP: &str = "\u{eb77}";
+/// ti-music-plus
+pub const MUSIC_PLUS: &str = "\u{fbe2}";
+/// ti-column-insert-right
+pub const COLUMN_INSERT_RIGHT: &str = "\u{ee45}";
+/// ti-keyframe
+pub const KEYFRAME: &str = "\u{f576}";

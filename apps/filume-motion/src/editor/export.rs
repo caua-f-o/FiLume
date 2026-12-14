@@ -53,7 +53,7 @@ enum Outcome {
 }
 
 /// Opções que mudam o tamanho do arquivo.
-type EstKey = (u32, u32, Format, Quality);
+type EstKey = (u32, u32, Format, Quality, bool);
 
 /// Cálculo do tamanho estimado em andamento.
 struct EstJob {
@@ -75,12 +75,16 @@ pub struct Export {
     quality: Quality,
     job: Option<Job>,
     outcome: Option<Outcome>,
+    /// Intervalo entre as marcas I/O quando o diálogo abriu.
+    range: Option<(i64, i64)>,
+    only_range: bool,
+    chapters: bool,
 }
 
 impl Default for Export {
     fn default() -> Self {
         let res = core::settings::get("motion.editor.export.res").and_then(|s| s.parse().ok()).unwrap_or(1080);
-        Export { dialog: false, est: None, est_done: None, est_changed: None, res, fps: 0, format: Format::Mp4, quality: Quality::Balanced, job: None, outcome: None }
+        Export { dialog: false, est: None, est_done: None, est_changed: None, res, fps: 0, format: Format::Mp4, quality: Quality::Balanced, job: None, outcome: None, range: None, only_range: false, chapters: true }
     }
 }
 
@@ -101,6 +105,9 @@ impl Export {
         }
         self.dialog = true;
         self.outcome = None;
+        self.range = p.marked_range();
+        // só começa no trecho se as duas marcas estão postas (uma sozinha é fácil de esquecer)
+        self.only_range = self.range.is_some() && p.mark_in.is_some() && p.mark_out.is_some();
         // o projeto pode ter mudado desde a última estimativa
         self.est_done = None;
         self.est_changed = None;
@@ -114,7 +121,7 @@ impl Export {
     }
 
     fn key(&self) -> EstKey {
-        (self.res, self.fps, self.format, self.quality)
+        (self.res, self.fps, self.format, self.quality, self.only_range)
     }
 
     /// Opções de exportação para as escolhas atuais.
@@ -128,6 +135,8 @@ impl Export {
             speed: if self.quality == Quality::High { 2 } else { 1 },
             audio_kbps: if self.quality == Quality::Small { 128 } else { 192 },
             audio_only: self.format == Format::M4a,
+            range: if self.only_range { self.range } else { None },
+            chapters: self.chapters,
         }
     }
 
@@ -319,8 +328,23 @@ impl Editor {
                         widgets::segmented(ui, &mut e.quality, &[(Quality::Small, "Arquivo menor"), (Quality::Balanced, "Equilibrada"), (Quality::High, "Alta")]);
                     });
                 }
+                if let Some((a, b)) = e.range {
+                    ui.add_space(8.0);
+                    widgets::section_label(ui, "Trecho");
+                    ui.horizontal_wrapped(|ui| {
+                        let part = format!("Entre as marcas ({})", fmt_len(b - a));
+                        widgets::segmented(ui, &mut e.only_range, &[(false, "Projeto inteiro"), (true, part.as_str())]);
+                    });
+                }
+                if !self.project.markers.is_empty() && e.format != Format::M4a {
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut e.chapters, RichText::new(format!("Marcadores viram capítulos ({})", self.project.markers.len())).font(font(13.0)));
+                }
                 ui.add_space(10.0);
-                let d = self.project.duration();
+                let d = match (e.only_range, e.range) {
+                    (true, Some((a, b))) => b - a,
+                    _ => self.project.duration(),
+                };
                 ui.label(RichText::new(format!("{} {}  ·  {}", icons::CLOCK, fmt_len(d), self.project.name)).font(font(12.5)).color(p.text_muted));
                 ui.add_space(6.0);
                 self.estimate_line(ui, p);

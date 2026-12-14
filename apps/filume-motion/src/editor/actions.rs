@@ -48,6 +48,31 @@ pub enum Action {
     ToggleSnap,
     ToggleMagnetic,
     Shortcuts,
+    ToolSelect,
+    ToolRazor,
+    ToolRoll,
+    ToolSlip,
+    ToolSlide,
+    ToggleRipple,
+    RippleDelete,
+    ShuttleBack,
+    ShuttleStop,
+    ShuttleForward,
+    MarkIn,
+    MarkOut,
+    ClearInOut,
+    GoIn,
+    GoOut,
+    Lift,
+    Extract,
+    Insert,
+    Overwrite,
+    AddMarker,
+    NextMarker,
+    PrevMarker,
+    FreezeFrame,
+    Reverse,
+    RestoreAudio,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,17 +80,21 @@ pub enum Category {
     Project,
     Edit,
     Timeline,
+    Tools,
+    Marks,
     Playback,
     View,
 }
 
 impl Category {
-    pub const ALL: [Category; 5] = [Category::Project, Category::Edit, Category::Timeline, Category::Playback, Category::View];
+    pub const ALL: [Category; 7] = [Category::Project, Category::Edit, Category::Timeline, Category::Tools, Category::Marks, Category::Playback, Category::View];
     pub fn name(self) -> &'static str {
         match self {
             Category::Project => "Projeto",
             Category::Edit => "Edição",
             Category::Timeline => "Linha do tempo",
+            Category::Tools => "Ferramentas",
+            Category::Marks => "Marcas e marcadores",
             Category::Playback => "Reprodução",
             Category::View => "Exibição",
         }
@@ -137,6 +166,31 @@ pub const DEFS: &[Def] = &[
     pr(rep(d(A::ZoomOut, "ver.afastar", "Afastar a linha do tempo", C::View, &["Ctrl+Minus"])), &["Minus"]),
     pr(d(A::ZoomFit, "ver.ajustar", "Ajustar a linha do tempo à janela", C::View, &["Ctrl+Num0"]), &["Backslash"]),
     d(A::Shortcuts, "ver.atalhos", "Atalhos de teclado", C::View, &["Ctrl+Alt+K"]),
+    pr(d(A::ToolSelect, "ferramenta.selecao", "Ferramenta Seleção", C::Tools, &["A"]), &["V"]),
+    pr(d(A::ToolRazor, "ferramenta.navalha", "Ferramenta Navalha (corta onde clicar)", C::Tools, &["B"]), &["C"]),
+    pr(d(A::ToolRoll, "ferramenta.roll", "Ferramenta Roll (move o ponto de corte)", C::Tools, &["R"]), &["N"]),
+    d(A::ToolSlip, "ferramenta.slip", "Ferramenta Slip (troca o trecho do clipe)", C::Tools, &["Y"]),
+    d(A::ToolSlide, "ferramenta.slide", "Ferramenta Slide (desliza entre os vizinhos)", C::Tools, &["U"]),
+    d(A::ToggleRipple, "timeline.ripple", "Ligar/desligar o modo ripple", C::Timeline, &["Ctrl+Shift+R"]),
+    d(A::RippleDelete, "timeline.excluir_ripple", "Excluir e puxar os seguintes (ripple)", C::Timeline, &["Shift+Delete"]),
+    d(A::FreezeFrame, "timeline.congelar", "Congelar quadro", C::Timeline, &["Alt+F"]),
+    d(A::Reverse, "timeline.reverter", "Reverter o clipe (de trás para frente)", C::Timeline, &[]),
+    d(A::RestoreAudio, "timeline.recuperar_audio", "Recuperar o áudio separado", C::Timeline, &[]),
+    d(A::Insert, "timeline.inserir", "Inserir o arquivo escolhido no cursor", C::Timeline, &["Comma"]),
+    d(A::Overwrite, "timeline.sobrescrever", "Sobrescrever com o arquivo escolhido no cursor", C::Timeline, &["Period"]),
+    d(A::MarkIn, "marcas.entrada", "Marcar entrada", C::Marks, &["I"]),
+    d(A::MarkOut, "marcas.saida", "Marcar saída", C::Marks, &["O"]),
+    d(A::ClearInOut, "marcas.limpar", "Limpar entrada e saída", C::Marks, &["Ctrl+Shift+X"]),
+    d(A::GoIn, "marcas.ir_entrada", "Ir para a entrada", C::Marks, &["Shift+I"]),
+    d(A::GoOut, "marcas.ir_saida", "Ir para a saída", C::Marks, &["Shift+O"]),
+    d(A::Lift, "marcas.levantar", "Levantar o trecho marcado (deixa o vão)", C::Marks, &["Semicolon"]),
+    d(A::Extract, "marcas.extrair", "Extrair o trecho marcado (fecha o vão)", C::Marks, &["Quote"]),
+    d(A::AddMarker, "marcas.marcador", "Adicionar marcador", C::Marks, &["M"]),
+    d(A::NextMarker, "marcas.proximo", "Próximo marcador", C::Marks, &["Shift+M"]),
+    d(A::PrevMarker, "marcas.anterior", "Marcador anterior", C::Marks, &["Ctrl+Shift+M"]),
+    d(A::ShuttleBack, "play.j", "Tocar para trás (J; repita para acelerar)", C::Playback, &["J"]),
+    d(A::ShuttleStop, "play.k", "Parar (K)", C::Playback, &["K"]),
+    d(A::ShuttleForward, "play.l", "Tocar para a frente (L; repita para acelerar)", C::Playback, &["L"]),
 ];
 
 pub fn def(a: Action) -> &'static Def {
@@ -224,6 +278,11 @@ impl Chord {
             Key::Equals => "=",
             Key::Backslash => "\\",
             Key::Slash => "/",
+            Key::Semicolon => ";",
+            Key::Quote => "'",
+            Key::Comma => ",",
+            Key::Period => ".",
+            Key::Delete => "Del",
             Key::Num0 => "0",
             Key::Num1 => "1",
             Key::Num2 => "2",
@@ -429,7 +488,7 @@ mod tests {
 
     #[test]
     fn chord_text_round_trip() {
-        for t in ["Ctrl+Shift+Z", "Space", "Ctrl+Plus", "Alt+ArrowLeft", "Ctrl+Num0"] {
+        for t in ["Ctrl+Shift+Z", "Space", "Ctrl+Plus", "Alt+ArrowLeft", "Ctrl+Num0", "Semicolon", "Quote", "Comma", "Period"] {
             let c = Chord::parse(t).unwrap();
             assert_eq!(Chord::parse(&c.to_text()), Some(c), "{t}");
         }

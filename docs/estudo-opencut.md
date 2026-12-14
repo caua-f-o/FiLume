@@ -150,12 +150,21 @@ Como ficou a F0+F1:
 - Trilho de categorias à esquerda: Mídia, Áudio, Texto, Formas, Efeitos, Filtros e Transições. Efeitos e Filtros mostram a prévia numa cena de exemplo (pelo mesmo código da exportação) e aplicam nos itens selecionados. Ajustes e Legendas ainda não têm aba (ajustes ficam no inspetor; legendas são da F6).
 - Guias de composição no palco: regra dos terços, margens de segurança (90%/80%) e áreas cobertas no Reels/TikTok/Shorts.
 
-### F2. Timeline profissional (Premiere + OpenCut)
+### F2. Timeline profissional (Premiere + OpenCut) — feita (dez/2026)
 - Modo ripple ligável (por diff) também fora da principal, congelar quadro, reverso (Q/W já entraram na F1).
 - Ferramentas Navalha, Roll, Slip e Slide; J/K/L; marcar I/O e inserir/sobrescrever.
 - Snapping em bordas, agulha, marcadores e keyframes, com limiar em pixels.
 - Marcadores (nota, cor, duração) e capítulos no MP4/MKV.
 - Miniaturas nos clipes e forma de onda no áudio; recuperar o áudio separado.
+
+Como ficou a F2:
+- Núcleo (`vedit/project.rs`): `Project.ripple` (aparar e excluir puxam os seguintes da mesma trilha; extrair puxa todas), `roll`, `slip`, `slide`, `insert_ripple`, `overwrite`, `lift_range` (levantar/extrair entre I e O, levando os marcadores), `freeze` (abre 3 s e põe a foto do quadro com as propriedades do clipe), `set_reversed` (guarda o trecho original em `reverse_of`, para voltar na hora), áudio separado com `linked` e `restore_audio`. Tudo com testes de unidade.
+- Marcadores (`Marker{time, duration, note, color}`) gravados no `.fimotion` sem mudar a versão (campos opcionais). Viram capítulos no MP4/MKV: `FlVWriterOptions` ganhou `chapters` (C++ cria `AVChapter` antes do cabeçalho); a exportação também aceita só o trecho entre I e O. Teste com ffprobe.
+- Reverso: `render::reverse_clip` decodifica em blocos de até ~256 MB do fim para o começo e grava H.264 com o áudio invertido (o decodificador só busca para trás pelo quadro-chave anterior, então inverter na prévia seria lento demais). Congelar usa `render::save_frame` (PNG). Teste de ouro confere os quadros 74−k.
+- Interface: ferramentas Seleção/Navalha/Roll/Slip/Slide na barra, botão Ripple, J/K/L com 1×-8× (para trás por busca manual), I/O na régua, inserir/sobrescrever pela aba Mídia, marcadores na régua com janelinha de nota/cor/duração, 25 ações novas no registro (duas categorias novas: Ferramentas e Marcas).
+- Encaixe: bordas, agulha, marcadores (início e fim) e I/O, com limiar em pixels. Keyframes entram no encaixe com a F3.
+- Tira de quadros (`editor/strip.rs`): uma thread decodifica quadros de 64 px por posição (cache LRU de 900 texturas, só os pedidos mais novos); outra lê os picos de áudio a cada 10 ms para a forma de onda real (com ganho e fades desenhados por cima).
+- Sem teste no Windows; o Slide foi testado no núcleo, não arrastando na interface.
 
 ### F3. Keyframes
 - Canais por propriedade (posição, escala, rotação, opacidade, volume, cor, parâmetros de efeito) com linear, *hold* e bezier.

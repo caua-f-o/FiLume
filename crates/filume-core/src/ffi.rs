@@ -947,7 +947,7 @@ pub struct FlAOut {
     _p: [u8; 0],
 }
 #[repr(C)]
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct FlVWriterOptions {
     pub width: i32,
     pub height: i32,
@@ -957,6 +957,14 @@ pub struct FlVWriterOptions {
     pub crf: i32,
     pub speed: i32,
     pub audio_kbps: i32,
+    pub chapters: *const FlVChapter,
+    pub chapter_count: i32,
+}
+#[repr(C)]
+pub struct FlVChapter {
+    pub start_us: i64,
+    pub end_us: i64,
+    pub title: *const c_char,
 }
 pub type FlAudioPull = unsafe extern "C" fn(user: *mut c_void, out: *mut c_float, frames: i32) -> i32;
 

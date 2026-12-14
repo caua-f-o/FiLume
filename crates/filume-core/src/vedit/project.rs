@@ -570,7 +570,30 @@ pub struct Item {
     pub anim_out: Option<Anim>,
     #[serde(default)]
     pub transition: Option<Transition>,
+    /// Áudio separado: id do vídeo de onde veio (para recuperar o áudio).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked: Option<u64>,
+    /// Trecho invertido: (arquivo, entrada, saída) originais, para desfazer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse_of: Option<(u64, i64, i64)>,
 }
+
+/// Marcador na régua (com nota, cor e duração opcional). Vira capítulo ao exportar.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Marker {
+    pub id: u64,
+    pub time: i64,
+    #[serde(default)]
+    pub duration: i64,
+    #[serde(default)]
+    pub note: String,
+    /// Índice em `MARKER_COLORS`.
+    #[serde(default)]
+    pub color: u8,
+}
+
+/// Cores dos marcadores (RGB).
+pub const MARKER_COLORS: [[u8; 3]; 6] = [[0x4c, 0xaf, 0x50], [0xe5, 0x39, 0x35], [0x1e, 0x88, 0xe5], [0xfd, 0xd8, 0x35], [0x8e, 0x24, 0xaa], [0xfb, 0x8c, 0x00]];
 
 fn one() -> f64 {
     1.0
@@ -602,6 +625,8 @@ impl Item {
             anim_in: None,
             anim_out: None,
             transition: None,
+            linked: None,
+            reverse_of: None,
         }
     }
     pub fn duration(&self) -> i64 {
@@ -646,6 +671,34 @@ impl Item {
         match &self.kind {
             ItemKind::Media { src_in, .. } => src_in + ((t - self.start) as f64 * self.speed).round() as i64,
             _ => t - self.start,
+        }
+    }
+    /// Quanto (na timeline) dá para estender o começo para trás e o fim para
+    /// a frente sem passar das pontas do arquivo (`src_len`).
+    pub fn room(&self, src_len: i64) -> (i64, i64) {
+        match &self.kind {
+            ItemKind::Media { src_in, src_out, .. } => {
+                let sp = self.speed.max(0.01);
+                ((*src_in as f64 / sp).floor() as i64, (((src_len - src_out).max(0)) as f64 / sp).floor() as i64)
+            }
+            _ => (i64::MAX / 4, i64::MAX / 4),
+        }
+    }
+    /// Move o fim em `d` (o começo fica).
+    pub fn resize_end(&mut self, d: i64) {
+        let sp = self.speed;
+        match &mut self.kind {
+            ItemKind::Media { src_out, .. } => *src_out += (d as f64 * sp).round() as i64,
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration += d,
+        }
+    }
+    /// Move o começo em `d` (o fim fica).
+    pub fn resize_start(&mut self, d: i64) {
+        let sp = self.speed;
+        self.start += d;
+        match &mut self.kind {
+            ItemKind::Media { src_in, .. } => *src_in += (d as f64 * sp).round() as i64,
+            ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } => *duration -= d,
         }
     }
     /// Multiplicador de entrada/saída gradual (0..1) em `t`.
@@ -723,6 +776,16 @@ pub struct Project {
     /// Proporção escolhida pelo usuário: o primeiro vídeo importado não a muda.
     #[serde(default, skip_serializing_if = "is_false")]
     pub canvas_fixed: bool,
+    /// Modo ripple: apagar e aparar empurram/puxam os seguintes da mesma trilha.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ripple: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Marker>,
+    /// Marcas de entrada e saída (I/O).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark_in: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark_out: Option<i64>,
 }
 
 impl Default for Project {
@@ -742,6 +805,10 @@ impl Project {
             next_id: 1,
             magnetic: true,
             canvas_fixed: false,
+            ripple: false,
+            markers: Vec::new(),
+            mark_in: None,
+            mark_out: None,
         }
     }
 
@@ -1063,6 +1130,9 @@ impl Project {
         let Some((ti, ii)) = self.find(id) else { return };
         let it = self.tracks[ti].items[ii].clone();
         // limite: itens vizinhos e o começo do arquivo
+        if self.ripple && !self.on_magnetic_main(id) {
+            return self.ripple_trim(id, new_start, true);
+        }
         let free = self.on_magnetic_main(id);
         let prev_end = if free { i64::MIN / 4 } else { self.tracks[ti].items.iter().filter(|o| o.id != id && o.end() <= it.start).map(|o| o.end()).max().unwrap_or(0) };
         let mut ns = new_start.clamp(prev_end, it.end() - MIN_LEN);
@@ -1093,6 +1163,9 @@ impl Project {
     pub fn trim_end(&mut self, id: u64, new_end: i64) {
         let Some((ti, ii)) = self.find(id) else { return };
         let it = self.tracks[ti].items[ii].clone();
+        if self.ripple && !self.on_magnetic_main(id) {
+            return self.ripple_trim(id, new_end, false);
+        }
         let free = self.on_magnetic_main(id);
         let next_start = if free { i64::MAX } else { self.tracks[ti].items.iter().filter(|o| o.id != id && o.start >= it.end()).map(|o| o.start).min().unwrap_or(i64::MAX) };
         let ne = new_end.clamp(it.start + MIN_LEN, next_start);
@@ -1298,6 +1371,7 @@ impl Project {
         a.kind = ItemKind::Media { asset, src_in, src_out, video: false, audio: true };
         a.tf = Transform::default();
         a.group = None;
+        a.linked = Some(id);
         // trilha logo abaixo (ou nova)
         let below = ti + 1;
         if below < self.tracks.len() && self.tracks[below].fits(&a) {
@@ -1329,6 +1403,373 @@ impl Project {
         } else {
             self.tracks[ti].items[ii].speed = speed;
         }
+    }
+
+
+    // ------------------------------------------------------------ ripple e ferramentas
+
+    /// Itens da mesma trilha de `id` que começam em `from` ou depois (menos ele).
+    fn followers(&self, ti: usize, from: i64, skip: u64) -> Vec<u64> {
+        self.tracks[ti].items.iter().filter(|o| o.id != skip && o.start >= from).map(|o| o.id).collect()
+    }
+
+    fn shift(&mut self, ids: &[u64], d: i64) {
+        for t in &mut self.tracks {
+            for i in &mut t.items {
+                if ids.contains(&i.id) {
+                    i.start += d;
+                }
+            }
+        }
+    }
+
+    /// Aparar em modo ripple fora da principal magnética: o começo do item
+    /// fica onde está e os seguintes andam junto com a borda.
+    fn ripple_trim(&mut self, id: u64, to: i64, left: bool) {
+        let Some((ti, ii)) = self.find(id) else { return };
+        let it = self.tracks[ti].items[ii].clone();
+        let src_len = it.asset().and_then(|a| self.asset(a)).map(|a| a.duration).unwrap_or(i64::MAX / 4);
+        let (before, after) = it.room(src_len);
+        let follow = self.followers(ti, it.end(), id);
+        let d = if left {
+            // arrastar a borda esquerda para a direita encurta (d > 0)
+            (to - it.start).clamp(-before, it.duration() - MIN_LEN)
+        } else {
+            (to - it.end()).clamp(MIN_LEN - it.duration(), after)
+        };
+        let old_end = it.end();
+        let item = &mut self.tracks[ti].items[ii];
+        if left {
+            item.resize_start(d);
+            item.start = it.start;
+        } else {
+            item.resize_end(d);
+        }
+        let new_end = self.tracks[ti].items[ii].end();
+        self.shift(&follow, new_end - old_end);
+        self.tidy();
+    }
+
+    /// Apaga em modo ripple: em cada trilha, os seguintes são puxados para
+    /// ocupar o lugar dos apagados.
+    pub fn ripple_remove(&mut self, ids: &[u64]) {
+        for ti in 0..self.tracks.len() {
+            let gone: Vec<(i64, i64)> = self.tracks[ti].items.iter().filter(|i| ids.contains(&i.id)).map(|i| (i.start, i.end())).collect();
+            if gone.is_empty() {
+                continue;
+            }
+            self.tracks[ti].items.retain(|i| !ids.contains(&i.id));
+            for i in &mut self.tracks[ti].items {
+                let pull: i64 = gone.iter().filter(|(_, b)| *b <= i.start).map(|(a, b)| b - a).sum();
+                i.start -= pull;
+            }
+        }
+        self.settle();
+    }
+
+    /// Apaga respeitando o modo ripple.
+    pub fn delete(&mut self, ids: &[u64]) {
+        if self.ripple {
+            self.ripple_remove(ids)
+        } else {
+            self.remove(ids)
+        }
+    }
+
+    /// Roll: move o ponto de edição entre `left` e o item colado depois dele
+    /// (um encurta e o outro cresce). Devolve o novo ponto.
+    pub fn roll(&mut self, left: u64, to: i64) -> Option<i64> {
+        let (ti, ii) = self.find(left)?;
+        let a = self.tracks[ti].items[ii].clone();
+        let b = self.tracks[ti].items.get(ii + 1)?.clone();
+        if (b.start - a.end()).abs() > ADJACENT {
+            return None;
+        }
+        let len = |x: &Item| x.asset().and_then(|id| self.asset(id)).map(|s| s.duration).unwrap_or(i64::MAX / 4);
+        let (_, a_after) = a.room(len(&a));
+        let (b_before, _) = b.room(len(&b));
+        let d = (to - a.end()).clamp((MIN_LEN - a.duration()).max(-b_before), a_after.min(b.duration() - MIN_LEN));
+        self.tracks[ti].items[ii].resize_end(d);
+        let end = self.tracks[ti].items[ii].end();
+        let nb = &mut self.tracks[ti].items[ii + 1];
+        nb.resize_start(d);
+        nb.start = end;
+        Some(end)
+    }
+
+    /// Slip: troca o trecho do arquivo mostrado, sem mudar lugar nem duração.
+    /// `d` é o deslocamento na timeline (positivo = mostra um trecho mais adiante).
+    pub fn slip(&mut self, id: u64, d: i64) -> bool {
+        let Some((ti, ii)) = self.find(id) else { return false };
+        let it = self.tracks[ti].items[ii].clone();
+        let Some(asset) = it.asset().and_then(|a| self.asset(a)).filter(|_| matches!(it.kind, ItemKind::Media { .. })) else { return false };
+        let (before, after) = it.room(asset.duration);
+        let d = d.clamp(-before, after);
+        let item = &mut self.tracks[ti].items[ii];
+        item.resize_start(d);
+        item.resize_end(d);
+        item.start = it.start;
+        d != 0
+    }
+
+    /// Slide: move o item entre os vizinhos colados; o de antes cresce (ou
+    /// encurta) e o de depois começa mais tarde (ou mais cedo).
+    pub fn slide(&mut self, id: u64, d: i64) -> i64 {
+        let Some((ti, ii)) = self.find(id) else { return 0 };
+        let it = self.tracks[ti].items[ii].clone();
+        let len = |x: &Item| x.asset().and_then(|a| self.asset(a)).map(|s| s.duration).unwrap_or(i64::MAX / 4);
+        let prev = ii.checked_sub(1).map(|k| self.tracks[ti].items[k].clone());
+        let next = self.tracks[ti].items.get(ii + 1).cloned();
+        let (mut lo, mut hi) = (-it.start, i64::MAX / 4);
+        let mut glued = (false, false);
+        if let Some(p) = &prev {
+            if (it.start - p.end()).abs() <= ADJACENT {
+                glued.0 = true;
+                lo = lo.max(MIN_LEN - p.duration());
+                hi = hi.min(p.room(len(p)).1);
+            } else {
+                lo = lo.max(p.end() - it.start);
+            }
+        }
+        if let Some(n) = &next {
+            if (n.start - it.end()).abs() <= ADJACENT {
+                glued.1 = true;
+                hi = hi.min(n.duration() - MIN_LEN);
+                lo = lo.max(-n.room(len(n)).0);
+            } else {
+                hi = hi.min(n.start - it.end());
+            }
+        }
+        if lo > hi {
+            return 0;
+        }
+        let d = d.clamp(lo, hi);
+        if glued.0 {
+            self.tracks[ti].items[ii - 1].resize_end(d);
+        }
+        if glued.1 {
+            self.tracks[ti].items[ii + 1].resize_start(d);
+        }
+        self.tracks[ti].items[ii].start += d;
+        d
+    }
+
+    /// Limpa o intervalo [a, b) da trilha (corta o que cruza as bordas).
+    pub fn clear_range(&mut self, ti: usize, a: i64, b: i64) {
+        if ti >= self.tracks.len() || b <= a || self.tracks[ti].locked {
+            return;
+        }
+        let ids: Vec<u64> = self.tracks[ti].items.iter().filter(|i| i.start < b && i.end() > a).map(|i| i.id).collect();
+        for id in ids {
+            let Some(it) = self.item(id).cloned() else { continue };
+            if it.start < a && it.end() > b {
+                self.split(id, b);
+            }
+            let Some(it) = self.item(id).cloned() else { continue };
+            if it.start >= a && it.end() <= b {
+                self.tracks[ti].items.retain(|i| i.id != id);
+            } else if it.start < a {
+                let item = self.item_mut(id).unwrap();
+                item.resize_end(a - it.end());
+            } else {
+                let item = self.item_mut(id).unwrap();
+                item.resize_start(b - it.start);
+            }
+        }
+        self.tracks[ti].sort();
+    }
+
+    /// Abre espaço de `len` em `at` na trilha (divide o que cruza e empurra o resto).
+    pub fn open_space(&mut self, ti: usize, at: i64, len: i64) {
+        if ti >= self.tracks.len() {
+            return;
+        }
+        let cross: Vec<u64> = self.tracks[ti].items.iter().filter(|i| i.start < at && i.end() > at).map(|i| i.id).collect();
+        for id in cross {
+            self.split(id, at);
+        }
+        for i in &mut self.tracks[ti].items {
+            if i.start >= at {
+                i.start += len;
+            }
+        }
+    }
+
+    /// Insere o item em `at` na trilha `ti`, empurrando o que vem depois.
+    pub fn insert_ripple(&mut self, item: Item, ti: usize) -> usize {
+        let at = item.start;
+        if ti < self.tracks.len() && self.tracks[ti].accepts(&item) {
+            if self.tracks[ti].main && self.magnetic {
+                let id = item.id;
+                self.open_space(ti, at, item.duration());
+                self.tracks[ti].items.push(item);
+                self.tracks[ti].sort();
+                self.settle();
+                return self.find(id).map(|(t, _)| t).unwrap_or(ti);
+            }
+            self.open_space(ti, at, item.duration());
+            return self.put(item, ti);
+        }
+        self.place(item, ti)
+    }
+
+    /// Sobrescreve: o item ocupa [at, at+dur) na trilha, cortando o que havia.
+    pub fn overwrite(&mut self, item: Item, ti: usize) -> usize {
+        if ti < self.tracks.len() && self.tracks[ti].accepts(&item) {
+            // na principal colada, o item entra no vão deixado pelo trecho tirado
+            self.clear_range(ti, item.start, item.end());
+            return self.put(item, ti);
+        }
+        self.place(item, ti)
+    }
+
+    /// Levantar (sem fechar o vão) ou extrair (fechando) o intervalo [a, b)
+    /// das trilhas destravadas.
+    pub fn lift_range(&mut self, a: i64, b: i64, close: bool) {
+        for ti in 0..self.tracks.len() {
+            if self.tracks[ti].locked {
+                continue;
+            }
+            self.clear_range(ti, a, b);
+            if close {
+                for i in &mut self.tracks[ti].items {
+                    if i.start >= b {
+                        i.start -= b - a;
+                    }
+                }
+            }
+        }
+        if close {
+            for m in &mut self.markers {
+                if m.time >= b {
+                    m.time -= b - a;
+                }
+            }
+        }
+        self.settle();
+    }
+
+    /// Congelar quadro: divide o clipe em `t` e põe entre as partes a foto
+    /// `image` (o quadro de `t`) por `len`, com os mesmos ajustes do clipe.
+    /// O resto da trilha é empurrado. Devolve o id do item congelado.
+    pub fn freeze(&mut self, id: u64, t: i64, image: u64, len: i64) -> Option<u64> {
+        let (ti, _) = self.find(id)?;
+        let it = self.item(id)?.clone();
+        if t < it.start || t >= it.end() || !it.is_base() {
+            return None;
+        }
+        self.open_space(ti, t, len);
+        let nid = self.id();
+        let mut f = it.clone();
+        f.id = nid;
+        f.start = t;
+        f.kind = ItemKind::Image { asset: image, duration: len };
+        f.speed = 1.0;
+        f.fade_in = 0;
+        f.fade_out = 0;
+        f.anim_in = None;
+        f.anim_out = None;
+        f.transition = None;
+        f.linked = None;
+        f.reverse_of = None;
+        f.muted = true;
+        self.tracks[ti].items.push(f);
+        self.tracks[ti].sort();
+        // o som da mesma trilha (outras trilhas) não anda: só esta
+        self.settle();
+        Some(nid)
+    }
+
+    /// Troca o trecho do item pelo arquivo invertido `asset` (de duração
+    /// `len`); chamado de novo com o original, desfaz.
+    pub fn set_reversed(&mut self, id: u64, asset: u64, len: i64) -> bool {
+        let Some(it) = self.item_mut(id) else { return false };
+        let ItemKind::Media { asset: a0, src_in, src_out, video, audio } = it.kind.clone() else { return false };
+        if let Some((oa, oi, oo)) = it.reverse_of.take() {
+            it.kind = ItemKind::Media { asset: oa, src_in: oi, src_out: oo, video, audio };
+        } else {
+            it.reverse_of = Some((a0, src_in, src_out));
+            it.kind = ItemKind::Media { asset, src_in: 0, src_out: len.max(MIN_LEN), video, audio };
+        }
+        self.settle();
+        true
+    }
+
+    /// Recupera o áudio separado: apaga o item de áudio vinculado e devolve o
+    /// som ao vídeo. Aceita o id do vídeo ou do áudio.
+    pub fn restore_audio(&mut self, id: u64) -> bool {
+        let it = match self.item(id) {
+            Some(i) => i.clone(),
+            None => return false,
+        };
+        let video_id = it.linked.unwrap_or(id);
+        let has_sound = self.item(video_id).and_then(|v| v.asset()).and_then(|a| self.asset(a)).is_some_and(|a| a.has_audio);
+        let Some(v) = self.item_mut(video_id) else { return false };
+        let ItemKind::Media { video: true, audio, .. } = &mut v.kind else { return false };
+        if *audio || !has_sound {
+            return false;
+        }
+        *audio = true;
+        let gone: Vec<u64> = self.tracks.iter().flat_map(|t| t.items.iter()).filter(|i| i.linked == Some(video_id)).map(|i| i.id).collect();
+        self.remove(&gone);
+        true
+    }
+
+    /// O vídeo tem áudio separado (ou desligado) que pode voltar?
+    pub fn can_restore_audio(&self, id: u64) -> bool {
+        let Some(it) = self.item(id) else { return false };
+        let vid = it.linked.unwrap_or(id);
+        let Some(v) = self.item(vid) else { return false };
+        matches!(v.kind, ItemKind::Media { video: true, audio: false, .. }) && v.asset().and_then(|a| self.asset(a)).is_some_and(|a| a.has_audio)
+    }
+
+    // ------------------------------------------------------------ marcadores
+
+    /// Intervalo entre as marcas I/O (sem uma delas, do começo / até o fim).
+    pub fn marked_range(&self) -> Option<(i64, i64)> {
+        if self.mark_in.is_none() && self.mark_out.is_none() {
+            return None;
+        }
+        let a = self.mark_in.unwrap_or(0).max(0);
+        let b = self.mark_out.unwrap_or_else(|| self.duration());
+        (b > a).then_some((a, b))
+    }
+
+    pub fn add_marker(&mut self, time: i64) -> u64 {
+        let id = self.id();
+        self.markers.push(Marker { id, time: time.max(0), duration: 0, note: String::new(), color: 0 });
+        self.markers.sort_by_key(|m| m.time);
+        id
+    }
+
+    pub fn marker_mut(&mut self, id: u64) -> Option<&mut Marker> {
+        self.markers.iter_mut().find(|m| m.id == id)
+    }
+
+    pub fn remove_marker(&mut self, id: u64) {
+        self.markers.retain(|m| m.id != id);
+    }
+
+    /// Capítulos para a exportação do intervalo [a, b): (início, fim, título)
+    /// relativos a `a`. Um marcador sem duração vai até o próximo.
+    pub fn chapters(&self, a: i64, b: i64) -> Vec<(i64, i64, String)> {
+        let ms: Vec<&Marker> = self.markers.iter().filter(|m| m.time >= a && m.time < b).collect();
+        let mut out = Vec::new();
+        for (k, m) in ms.iter().enumerate() {
+            let next = ms.get(k + 1).map(|n| n.time).unwrap_or(b);
+            let end = if m.duration > 0 { (m.time + m.duration).min(next).min(b) } else { next };
+            let title = if m.note.trim().is_empty() { format!("Capítulo {}", k + 1) } else { m.note.lines().next().unwrap_or("").trim().to_string() };
+            out.push((m.time - a, end.max(m.time + 1) - a, title));
+        }
+        // começa no zero: os players esperam o primeiro capítulo no início
+        if let Some(f) = out.first_mut() {
+            if f.0 > 0 && f.0 < 1_000_000 {
+                f.0 = 0;
+            } else if f.0 > 0 {
+                out.insert(0, (0, ms[0].time - a, "Início".into()));
+            }
+        }
+        out
     }
 
     // ------------------------------------------------------------ arquivo
@@ -1765,5 +2206,135 @@ mod tests {
         assert_eq!(c.frame_time(30), SEC);
         assert_eq!(c.frame_at(SEC), 30);
         assert_eq!(c.frame_at(c.frame_time(7)), 7);
+    }
+
+    fn img(p: &mut Project, start: i64, len: i64) -> Item {
+        let id = p.id();
+        Item::new(id, start, ItemKind::Image { asset: 1, duration: len })
+    }
+
+    fn starts(p: &Project, ti: usize) -> Vec<(i64, i64)> {
+        p.tracks[ti].items.iter().map(|i| (i.start, i.end())).collect()
+    }
+
+    #[test]
+    fn ripple_delete_and_trim() {
+        let mut p = proj();
+        p.ripple = true;
+        for k in 0..3 {
+            let it = media(&mut p, k * 2 * SEC, 2 * SEC);
+            p.place(it, 0);
+        }
+        // um texto em outra trilha não anda
+        let id = p.id();
+        p.place(Item::new(id, 3 * SEC, ItemKind::Text { text: "a".into(), style: TextStyle::default(), duration: SEC }), 0);
+        let ti = p.tracks.iter().position(|t| t.items.len() == 3).unwrap();
+        let ids: Vec<u64> = p.tracks[ti].items.iter().map(|i| i.id).collect();
+        p.delete(&[ids[1]]);
+        let ti = p.find(ids[0]).unwrap().0;
+        assert_eq!(starts(&p, ti), vec![(0, 2 * SEC), (2 * SEC, 4 * SEC)]);
+        assert_eq!(p.item(id).unwrap().start, 3 * SEC);
+        // encurta a direita do primeiro: o seguinte vem junto
+        p.trim_end(ids[0], SEC);
+        assert_eq!(starts(&p, ti), vec![(0, SEC), (SEC, 3 * SEC)]);
+        // cresce de novo (há arquivo sobrando)
+        p.trim_end(ids[0], 3 * SEC);
+        assert_eq!(starts(&p, ti), vec![(0, 3 * SEC), (3 * SEC, 5 * SEC)]);
+        // borda esquerda: o começo fica, o resto anda para trás
+        p.trim_start(ids[2], 3 * SEC + SEC / 2);
+        assert_eq!(starts(&p, ti)[1], (3 * SEC, 4 * SEC + SEC / 2));
+    }
+
+    #[test]
+    fn roll_slip_slide() {
+        let mut p = proj();
+        let mut a = media(&mut p, 0, 2 * SEC);
+        a.kind = ItemKind::Media { asset: 1, src_in: SEC, src_out: 3 * SEC, video: true, audio: true };
+        let mut b = media(&mut p, 2 * SEC, 2 * SEC);
+        b.kind = ItemKind::Media { asset: 1, src_in: 5 * SEC, src_out: 7 * SEC, video: true, audio: true };
+        let mut c = media(&mut p, 4 * SEC, 2 * SEC);
+        c.kind = ItemKind::Media { asset: 1, src_in: 10 * SEC, src_out: 12 * SEC, video: true, audio: true };
+        let (ia, ib, ic) = (a.id, b.id, c.id);
+        p.place(a, 0);
+        p.place(b, 0);
+        p.place(c, 0);
+        // roll: ponto de 2 s para 2,5 s
+        assert_eq!(p.roll(ia, 2 * SEC + SEC / 2), Some(2 * SEC + SEC / 2));
+        assert_eq!(starts(&p, 0), vec![(0, 2 * SEC + SEC / 2), (2 * SEC + SEC / 2, 4 * SEC), (4 * SEC, 6 * SEC)]);
+        assert!(matches!(p.item(ib).unwrap().kind, ItemKind::Media { src_in, .. } if src_in == 5 * SEC + SEC / 2));
+        // slip: o trecho anda, o lugar não; limitado ao começo do arquivo
+        assert!(p.slip(ic, -20 * SEC));
+        assert!(matches!(p.item(ic).unwrap().kind, ItemKind::Media { src_in: 0, src_out, .. } if src_out == 2 * SEC));
+        // sem arquivo antes do começo de c, o slide para a esquerda não anda
+        assert_eq!(p.slide(ib, -SEC / 2), 0);
+        p.slip(ic, SEC);
+        assert_eq!(p.item(ic).unwrap().start, 4 * SEC);
+        // slide do meio 0,5 s para a esquerda
+        let d = p.slide(ib, -SEC / 2);
+        assert_eq!(d, -SEC / 2);
+        assert_eq!(starts(&p, 0), vec![(0, 2 * SEC), (2 * SEC, 3 * SEC + SEC / 2), (3 * SEC + SEC / 2, 6 * SEC)]);
+        assert!(matches!(p.item(ic).unwrap().kind, ItemKind::Media { src_in, .. } if src_in == SEC / 2));
+    }
+
+    #[test]
+    fn insert_overwrite_lift_extract() {
+        let mut p = proj();
+        let it = img(&mut p, 0, 6 * SEC);
+        let first = it.id;
+        p.place(it, 0);
+        let mut x = img(&mut p, 2 * SEC, SEC);
+        x.kind = ItemKind::Image { asset: 1, duration: SEC };
+        p.insert_ripple(x, 0);
+        assert_eq!(starts(&p, 0), vec![(0, 2 * SEC), (2 * SEC, 3 * SEC), (3 * SEC, 7 * SEC)]);
+        let y = img(&mut p, SEC, SEC);
+        p.overwrite(y, 0);
+        assert_eq!(starts(&p, 0), vec![(0, SEC), (SEC, 2 * SEC), (2 * SEC, 3 * SEC), (3 * SEC, 7 * SEC)]);
+        p.lift_range(4 * SEC, 5 * SEC, false);
+        assert_eq!(starts(&p, 0)[3..], [(3 * SEC, 4 * SEC), (5 * SEC, 7 * SEC)]);
+        p.markers.push(Marker { id: 999, time: 6 * SEC, duration: 0, note: String::new(), color: 0 });
+        p.lift_range(0, SEC, true);
+        assert_eq!(p.tracks[0].items[0].id != first, true);
+        assert_eq!(p.markers[0].time, 5 * SEC);
+    }
+
+    #[test]
+    fn freeze_reverse_and_audio_link() {
+        let mut p = proj();
+        p.magnetic = true;
+        let a = media(&mut p, 0, 4 * SEC);
+        let ia = a.id;
+        p.append(a);
+        let f = p.freeze(ia, SEC, 1, 2 * SEC).unwrap();
+        let main = p.main_track();
+        assert_eq!(starts(&p, main), vec![(0, SEC), (SEC, 3 * SEC), (3 * SEC, 6 * SEC)]);
+        assert!(matches!(p.item(f).unwrap().kind, ItemKind::Image { .. }));
+        // reverso e volta
+        assert!(p.set_reversed(ia, 77, SEC));
+        assert!(matches!(p.item(ia).unwrap().kind, ItemKind::Media { asset: 77, .. }));
+        assert!(p.set_reversed(ia, 0, 0));
+        assert!(matches!(p.item(ia).unwrap().kind, ItemKind::Media { asset: 1, src_out, .. } if src_out == SEC));
+        // áudio separado volta
+        let aud = p.detach_audio(ia).unwrap();
+        assert_eq!(p.item(aud).unwrap().linked, Some(ia));
+        assert!(p.can_restore_audio(aud) && p.can_restore_audio(ia));
+        assert!(p.restore_audio(aud));
+        assert!(p.item(aud).is_none());
+        assert!(p.item(ia).unwrap().has_audio_part());
+    }
+
+    #[test]
+    fn markers_to_chapters() {
+        let mut p = proj();
+        let m = p.add_marker(10 * SEC);
+        p.marker_mut(m).unwrap().note = "Abertura\nlinha 2".into();
+        p.add_marker(30 * SEC);
+        let ch = p.chapters(0, 60 * SEC);
+        assert_eq!(ch.len(), 3);
+        assert_eq!(ch[0], (0, 10 * SEC, "Início".into()));
+        assert_eq!(ch[1], (10 * SEC, 30 * SEC, "Abertura".into()));
+        assert_eq!(ch[2].1, 60 * SEC);
+        // intervalo: relativos ao começo
+        let ch = p.chapters(10 * SEC, 40 * SEC);
+        assert_eq!(ch[0], (0, 20 * SEC, "Abertura".into()));
     }
 }

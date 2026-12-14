@@ -48,7 +48,7 @@ fn tone(s: i64) -> f32 {
 fn make_source(path: &Path) {
     let mut w = Writer::create(
         path,
-        &WriterOptions { width: W, height: H, fps_num: FPS, fps_den: 1, hevc: false, crf: 4, speed: 0, audio_kbps: 192 },
+        &WriterOptions { width: W, height: H, fps_num: FPS, fps_den: 1, hevc: false, crf: 4, speed: 0, audio_kbps: 192, chapters: Vec::new() },
     )
     .unwrap();
     let spf = 48000 / FPS as i64;
@@ -133,7 +133,7 @@ fn engine_end_to_end() {
     let out = d.join("saida.mp4");
     let ok = export(
         &p,
-        &ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 4, speed: 0, audio_kbps: 192, audio_only: false },
+        &ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 4, speed: 0, audio_kbps: 192, audio_only: false, range: None, chapters: false },
         |_| true,
     )
     .unwrap();
@@ -172,7 +172,7 @@ fn engine_end_to_end() {
     let m4a = d.join("audio.m4a");
     assert!(export(
         &p,
-        &ExportOptions { path: m4a.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: true },
+        &ExportOptions { path: m4a.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: true, range: None, chapters: false },
         |_| true
     )
     .unwrap());
@@ -183,7 +183,7 @@ fn engine_end_to_end() {
     let cancel = d.join("cancelado.mp4");
     let r = export(
         &p,
-        &ExportOptions { path: cancel.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: false },
+        &ExportOptions { path: cancel.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false },
         |f| f < 0.3,
     )
     .unwrap();
@@ -218,7 +218,7 @@ fn size_estimate_matches_export() {
     it.effects = vec![Effect { kind: EffectKind::Vhs, amount: 1.0 }, Effect { kind: EffectKind::Glitch, amount: 0.6 }];
     p.place(it, 0);
     let out = d.join("estimativa.mp4");
-    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 23, speed: 0, audio_kbps: 128, audio_only: false };
+    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 23, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false };
     let t0 = std::time::Instant::now();
     let est = estimate(&p, &o, |_| true).unwrap().unwrap();
     let t_est = t0.elapsed();
@@ -232,5 +232,84 @@ fn size_estimate_matches_export() {
     // só áudio: pela taxa
     let m = ExportOptions { audio_only: true, ..o };
     assert!(estimate(&p, &m, |_| true).is_err() || estimate(&p, &m, |_| true).unwrap().is_some());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn reverse_freeze_and_chapters() {
+    if !ready() {
+        return;
+    }
+    // pasta própria: o outro teste confere que não sobram temporários na dele
+    let d = std::env::temp_dir().join(format!("fimotion-reverso-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("fonte-rev.mp4");
+    make_source(&src);
+    // ---- reverso de [0,5 s, 2,5 s)
+    let rev = d.join("reverso.mp4");
+    assert!(filume_core::vedit::render::reverse_clip(&src, SEC / 2, 5 * SEC / 2, &rev, |_| true).unwrap());
+    let mut r = Reader::open(&rev).unwrap();
+    assert!((r.info.duration_us - 2 * SEC).abs() < 100_000, "{}", r.info.duration_us);
+    for k in [0u32, 1, 30, 59] {
+        let t = (k as i64 * SEC + SEC / 60) / FPS as i64;
+        let (f, _) = r.frame(t, 160, 160, false).unwrap();
+        assert_eq!(which(&center(&f)), Some(74 - k), "quadro {k} do reverso");
+    }
+    // som invertido: começa com o tom do fim do trecho
+    let mut a = AudioReader::open(&rev).unwrap();
+    let mut buf = vec![0f32; 4800 * 2];
+    a.read_samples(4800, &mut buf);
+    let peak = buf.iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(peak > 0.3, "pico {peak}");
+    // ---- congelar quadro: PNG do quadro 45
+    let png = d.join("quadro.png");
+    filume_core::vedit::render::save_frame(&src, (45 * SEC + SEC / 60) / FPS as i64, &png).unwrap();
+    let img = image::open(&png).unwrap().to_rgba8();
+    assert_eq!((img.width(), img.height()), (W, H));
+    let c = img.get_pixel(W / 2, H / 2).0;
+    assert_eq!(which(&c[..3]), Some(45));
+    // ---- exportar só o trecho entre as marcas, com capítulos
+    let mut p = Project::new("cap");
+    p.canvas.width = W;
+    p.canvas.height = H;
+    let asset = p.import(&src).unwrap();
+    let it = p.item_for_asset(asset, 0).unwrap();
+    p.place(it, 0);
+    let m = p.add_marker(2 * SEC);
+    p.marker_mut(m).unwrap().note = "Meio".into();
+    p.mark_in = Some(SEC / 2);
+    p.mark_out = Some(5 * SEC / 2);
+    for ext in ["mp4", "mkv"] {
+        let out = d.join(format!("trecho.{ext}"));
+        let ok = export(
+            &p,
+            &ExportOptions {
+                path: out.clone(),
+                short_side: 0,
+                fps: None,
+                hevc: false,
+                crf: 4,
+                speed: 0,
+                audio_kbps: 128,
+                audio_only: false,
+                range: p.marked_range(),
+                chapters: true,
+            },
+            |_| true,
+        )
+        .unwrap();
+        assert!(ok);
+        let mut r = Reader::open(&out).unwrap();
+        assert!((r.info.duration_us - 2 * SEC).abs() < 100_000, "{ext}: {}", r.info.duration_us);
+        let (f, _) = r.frame(SEC / 60, 160, 160, false).unwrap();
+        assert_eq!(which(&center(&f)), Some(15), "{ext}: começa no quadro da marca de entrada");
+        // capítulos (confere com o ffprobe do sistema, se houver)
+        if let Ok(o) = std::process::Command::new("ffprobe").args(["-v", "error", "-show_chapters", "-of", "csv=p=0"]).arg(&out).output() {
+            let s = String::from_utf8_lossy(&o.stdout);
+            let lines: Vec<&str> = s.lines().filter(|l| !l.trim().is_empty()).collect();
+            assert_eq!(lines.len(), 2, "{ext}: {s} {}", out.display());
+            assert!(lines[1].contains("Meio"), "{ext}: {s}");
+        }
+    }
     let _ = std::fs::remove_dir_all(&d);
 }

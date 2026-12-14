@@ -525,6 +525,22 @@ struct FlVWriter {
       af = F.av_frame_alloc();
     }
     if (!vs && !as) return (err = "nada para gravar"), false;
+    if (o.chapters && ext != "m4a") {
+      for (int32_t c = 0; c < o.chapter_count; c++) {
+        const FlVChapter& ch = o.chapters[c];
+        auto** arr = (AVChapter**)F.av_realloc_array(oc->chapters, oc->nb_chapters + 1, sizeof(AVChapter*));
+        if (!arr) return (err = "sem memória"), false;
+        oc->chapters = arr;
+        AVChapter* n = (AVChapter*)F.av_mallocz(sizeof(AVChapter));
+        if (!n) return (err = "sem memória"), false;
+        n->id = c + 1;
+        n->time_base = US;
+        n->start = std::max<int64_t>(0, ch.start_us);
+        n->end = std::max<int64_t>(n->start + 1, ch.end_us);
+        if (ch.title && *ch.title) F.av_dict_set(&n->metadata, "title", ch.title, 0);
+        oc->chapters[oc->nb_chapters++] = n;
+      }
+    }
     if ((r = F.avio_open(&oc->pb, tmp_path.c_str(), AVIO_FLAG_WRITE)) < 0)
       return (err = "não foi possível criar " + fl::file_name_of(out_path) + " (" + av_err(r) + ")"), false;
     AVDictionary* mo = nullptr;

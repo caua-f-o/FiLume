@@ -15,6 +15,8 @@ mod export;
 pub mod home;
 mod inspector;
 mod keys_ui;
+mod ops;
+mod strip;
 mod library;
 mod stage;
 mod timeline;
@@ -130,6 +132,14 @@ pub struct Editor {
     keys_ui: keys_ui::State,
     /// Pedido para o app (voltar ao início).
     event: Option<Event>,
+    /// Ferramenta da linha do tempo.
+    tool: ops::Tool,
+    /// J/L rápido: velocidade (negativa = para trás); 0 = parado.
+    shuttle: f64,
+    shuttle_t: Option<f64>,
+    reverse_job: Option<ops::ReverseJob>,
+    /// Quadros por posição e formas de onda da linha do tempo.
+    strips: strip::Strips,
 }
 
 /// Pasta onde ficam os projetos gravados sozinhos.
@@ -236,6 +246,11 @@ impl Editor {
             keys: Keymap::load(),
             keys_ui: keys_ui::State::default(),
             event: None,
+            tool: ops::Tool::Select,
+            shuttle: 0.0,
+            shuttle_t: None,
+            reverse_job: None,
+            strips: strip::Strips::default(),
         };
         e.start_engine(ctx);
         e
@@ -482,6 +497,7 @@ impl Editor {
     }
 
     fn toggle_play(&mut self) {
+        self.shuttle = 0.0;
         let Some(pb) = &self.playback else { return };
         if pb.is_playing() {
             pb.pause();
@@ -583,7 +599,7 @@ impl Editor {
                 continue;
             }
             if let Some(right) = self.project.split(id, t) {
-                self.project.remove(&[if keep_right { id } else { right }]);
+                self.project.delete(&[if keep_right { id } else { right }]);
                 any = true;
             }
         }
@@ -609,8 +625,8 @@ impl Editor {
             return;
         }
         let ids: Vec<u64> = self.sel.iter().copied().filter(|id| !self.project.is_locked(*id)).collect();
-        // na trilha principal magnética o que vem depois encosta (sem vão)
-        self.project.remove(&ids);
+        // na trilha principal magnética (e no modo ripple) o que vem depois encosta
+        self.project.delete(&ids);
         self.sel.clear();
     }
 
@@ -787,6 +803,7 @@ impl Editor {
             pv.forget(asset);
         }
         self.lib.forget(asset);
+        self.strips.forget(asset);
         self.preview_key = None;
     }
 
@@ -831,6 +848,9 @@ impl Editor {
 
         if self.engine == Engine::Ready {
             self.shortcuts(ctx);
+            self.shuttle_tick(ctx);
+            self.reverse_tick(ctx);
+            self.strips.begin(ctx);
             let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
             if !dropped.is_empty() {
                 let projects: Vec<&PathBuf> = dropped.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(PROJECT_EXT))).collect();
@@ -1142,6 +1162,31 @@ impl Editor {
             }
             Action::ToggleMagnetic => self.toggle_magnetic(),
             Action::Shortcuts => self.keys_ui.open = true,
+            Action::ToolSelect => self.set_tool(ops::Tool::Select),
+            Action::ToolRazor => self.set_tool(ops::Tool::Razor),
+            Action::ToolRoll => self.set_tool(ops::Tool::Roll),
+            Action::ToolSlip => self.set_tool(ops::Tool::Slip),
+            Action::ToolSlide => self.set_tool(ops::Tool::Slide),
+            Action::ToggleRipple => self.toggle_ripple(),
+            Action::RippleDelete => self.ripple_delete(),
+            Action::ShuttleBack => self.shuttle(-1),
+            Action::ShuttleStop => self.shuttle(0),
+            Action::ShuttleForward => self.shuttle(1),
+            Action::MarkIn => self.mark(false),
+            Action::MarkOut => self.mark(true),
+            Action::ClearInOut => self.clear_marks(),
+            Action::GoIn => self.go_mark(false),
+            Action::GoOut => self.go_mark(true),
+            Action::Lift => self.lift(false),
+            Action::Extract => self.lift(true),
+            Action::Insert => self.insert_asset(false),
+            Action::Overwrite => self.insert_asset(true),
+            Action::AddMarker => self.add_marker(),
+            Action::NextMarker => self.jump_marker(true),
+            Action::PrevMarker => self.jump_marker(false),
+            Action::FreezeFrame => self.freeze_frame(),
+            Action::Reverse => self.reverse(),
+            Action::RestoreAudio => self.restore_audio(),
         }
     }
 
@@ -1161,8 +1206,8 @@ impl Editor {
 
     /// Teclas apertadas neste quadro viram ações, pelo mapa de atalhos.
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        // com um menu aberto, Esc e as setas são dele
-        if ctx.wants_keyboard_input() || self.export.modal_open() || self.keys_ui.blocks_keys() || egui::Popup::is_any_open(ctx) {
+        // com um menu (ou a janelinha do marcador) aberto, Esc e as setas são dele
+        if ctx.wants_keyboard_input() || self.export.modal_open() || self.keys_ui.blocks_keys() || egui::Popup::is_any_open(ctx) || self.tl.marker_edit.is_some() {
             return;
         }
         let pressed: Vec<(egui::Key, egui::Modifiers, bool)> = ctx.input(|i| {

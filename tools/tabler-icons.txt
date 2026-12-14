@@ -207,3 +207,16 @@ CUT cut
 ARROW_BAR_TO_RIGHT arrow-bar-to-right
 POINTER pointer
 SAFE_ZONE border-outer
+SNOWFLAKE snowflake
+ARROWS_LEFT_RIGHT arrows-left-right
+ARROWS_MOVE_HORIZONTAL arrows-move-horizontal
+BRACKET_IN brackets-contain-start
+BRACKET_OUT brackets-contain-end
+BOOKMARK bookmark
+BOOKMARK_PLUS bookmark-plus
+RIPPLE ripple
+SLICE slice
+ARROW_BACK_UP arrow-back-up
+MUSIC_PLUS music-plus
+COLUMN_INSERT_RIGHT column-insert-right
+KEYFRAME keyframe

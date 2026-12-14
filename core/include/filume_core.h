@@ -967,6 +967,11 @@ FlAReader* fl_areader_open(const char* path, int64_t* duration_us);
 int32_t fl_areader_read(FlAReader* a, int64_t start_us, float* out, int32_t frames);
 void fl_areader_close(FlAReader* a);
 
+typedef struct FlVChapter {
+  int64_t start_us, end_us;
+  const char* title;       /* UTF-8 */
+} FlVChapter;
+
 typedef struct FlVWriterOptions {
   int32_t width, height;   /* 0: só áudio */
   int32_t fps_num, fps_den;
@@ -974,6 +979,8 @@ typedef struct FlVWriterOptions {
   int32_t crf;
   int32_t speed;           /* 0 rápida · 1 normal · 2 lenta */
   int32_t audio_kbps;      /* 0: sem áudio */
+  const FlVChapter* chapters;  /* capítulos (MP4/MKV/MOV); pode ser NULL */
+  int32_t chapter_count;
 } FlVWriterOptions;
 
 /* Formato pela extensão: mp4, mkv, mov ou m4a. Grava num temporário. */

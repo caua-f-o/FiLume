@@ -2,11 +2,13 @@
 //! cursor de reprodução, vãos e zoom.
 
 use super::actions::Action;
+use super::ops::Tool;
+use super::strip;
 use super::{fmt_len, fmt_time, Editor};
 use egui::{Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
-use filume_core::vedit::project::{TransKind, Transition, DEFAULT_STILL, MIN_LEN};
+use filume_core::vedit::project::{TransKind, Transition, ADJACENT, DEFAULT_STILL, MARKER_COLORS, MIN_LEN};
 use filume_core::vedit::{AssetKind, Item, ItemKind, Project, SEC};
-use filume_ui::widgets;
+use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{icons, theme, theme::font, theme::font_semibold};
 
 const TOOLBAR_H: f32 = 64.0;
@@ -34,6 +36,12 @@ enum Drag {
     Marquee { origin: Pos2, base: Vec<u64> },
     /// Duração da transição (arrastando a borda da marca).
     TransLen { id: u64, origin: Pos2, d0: i64, left: bool },
+    /// Marcador arrastado na régua.
+    Marker { id: u64, origin: Pos2, t0: i64, moved: bool },
+    /// Ferramentas Roll, Slip e Slide.
+    Roll { left: u64, origin: Pos2, before: Project },
+    Slip { id: u64, origin: Pos2, before: Project },
+    Slide { id: u64, origin: Pos2, before: Project },
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +69,10 @@ pub struct View {
     view_w: f32,
     /// Altura de cada trilha (px).
     pub track_h: f32,
+    /// Marcador com a janelinha de edição aberta.
+    pub marker_edit: Option<u64>,
+    /// Posição (tela) do marcador em edição, para a janelinha.
+    marker_pos: Pos2,
 }
 
 impl Default for View {
@@ -76,6 +88,8 @@ impl Default for View {
             snap_line: None,
             insert_line: None,
             view_w: 800.0,
+            marker_edit: None,
+            marker_pos: Pos2::ZERO,
             track_h: filume_core::settings::get(TRACK_KEY).and_then(|v| v.parse::<f32>().ok()).filter(|h| TRACK_SIZES.contains(h)).unwrap_or(TRACK_SIZES[1]),
         }
     }
@@ -179,8 +193,46 @@ impl Editor {
             let m = !self.magnet;
             self.set_magnet(m);
         }
+        let rip_col = if self.project.ripple { p.primary } else { p.text_muted };
+        if widgets::toolbar_button(ui, icons::RIPPLE, if self.project.ripple { "Ripple ligado" } else { "Ripple desligado" }, rip_col, true, false)
+            .on_hover_text(self.keys.tip(
+                "Ligado: em todas as trilhas, excluir puxa o que vem depois e aparar empurra/puxa os seguintes da mesma trilha (como o ripple do Premiere).\nDesligado: fica o vão. A trilha principal colada já funciona assim sempre.",
+                Action::ToggleRipple,
+            ))
+            .clicked()
+        {
+            self.run(&ctx, Action::ToggleRipple);
+        }
+        widgets::toolbar_separator(ui);
+        // ferramentas
+        for (tool, icon, a) in [
+            (Tool::Select, icons::POINTER, Action::ToolSelect),
+            (Tool::Razor, icons::SLICE, Action::ToolRazor),
+            (Tool::Roll, icons::ARROWS_HORIZONTAL, Action::ToolRoll),
+            (Tool::Slip, icons::ARROWS_LEFT_RIGHT, Action::ToolSlip),
+            (Tool::Slide, icons::ARROWS_MOVE_HORIZONTAL, Action::ToolSlide),
+        ] {
+            let on = self.tool == tool;
+            let r = Rect::from_center_size(ui.cursor().min + Vec2::new(17.0, ui.available_height() / 2.0), Vec2::splat(34.0));
+            if on {
+                ui.painter().rect_filled(r, CornerRadius::same(10), theme::state_layer(p.primary, 0.16));
+            }
+            let tip = self.keys.tip(&format!("{}: {}", tool.name(), tool.help()), a);
+            if widgets::icon_button_sized(ui, icon, &tip, 34.0, Some(if on { p.primary } else { p.text_muted })).clicked() {
+                self.run(&ctx, a);
+            }
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
+            if let Some(j) = &self.reverse_job {
+                let f = j.fraction();
+                if widgets::icon_button_sized(ui, icons::X, "Cancelar a reversão", 30.0, None).clicked() {
+                    j.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                ui.label(RichText::new(format!("{} {:.0}%", icons::ARROW_BACK_UP, f * 100.0)).font(font(12.5)).color(p.primary))
+                    .on_hover_text("Revertendo o clipe (gerando a versão de trás para frente)");
+                ui.add_space(6.0);
+            }
             let size_tip = match TRACK_SIZES.iter().position(|h| *h == self.tl.track_h) {
                 Some(0) => "Altura das trilhas: compacta",
                 Some(2) => "Altura das trilhas: grande",
@@ -202,9 +254,12 @@ impl Editor {
             if widgets::icon_button_sized(ui, icons::MAGNIFYING_GLASS_MINUS, &self.keys.tip("Afastar", Action::ZoomOut), 34.0, None).clicked() {
                 self.tl.zoom_by(1.0 / 1.4);
             }
-            ui.add_space(8.0);
-            let txt = format!("{}  /  {}", fmt_time(self.playhead), fmt_time(self.duration()));
-            ui.label(RichText::new(txt).font(font(13.0)).color(p.text_muted));
+            // durante a reversão o tempo cede o lugar (o player também mostra)
+            if self.reverse_job.is_none() {
+                ui.add_space(8.0);
+                let txt = format!("{}  /  {}", fmt_time(self.playhead), fmt_time(self.duration()));
+                ui.label(RichText::new(txt).font(font(13.0)).color(p.text_muted));
+            }
         });
     }
 
@@ -296,10 +351,102 @@ impl Editor {
             }
             k += 1;
         }
+        // entrada/saída (I/O)
+        let (mi, mo) = (self.project.mark_in, self.project.mark_out);
+        if mi.is_some() || mo.is_some() {
+            let a = x_of(mi.unwrap_or(0)).max(ruler.left());
+            let b = x_of(mo.unwrap_or_else(|| dur.max(mi.unwrap_or(0)))).min(ruler.right());
+            if b > a {
+                let band = Rect::from_min_max(Pos2::new(a, ruler.top() + 1.0), Pos2::new(b, ruler.bottom()));
+                painter.rect_filled(band, CornerRadius::same(3), theme::state_layer(p.primary, 0.16));
+                let low = Rect::from_min_max(Pos2::new(a, area.bottom() - 3.0), Pos2::new(b, area.bottom()));
+                painter.rect_filled(low, CornerRadius::ZERO, theme::state_layer(p.primary, 0.5));
+            }
+            for (t, open) in [(mi, true), (mo, false)] {
+                let Some(t) = t else { continue };
+                let x = x_of(t);
+                if x < ruler.left() - 2.0 || x > ruler.right() + 2.0 {
+                    continue;
+                }
+                let (y0, y1) = (ruler.top() + 2.0, ruler.bottom());
+                let dx = if open { 5.0 } else { -5.0 };
+                let st = Stroke::new(2.0_f32, p.primary);
+                painter.line_segment([Pos2::new(x, y0), Pos2::new(x, y1)], st);
+                painter.line_segment([Pos2::new(x, y0), Pos2::new(x + dx, y0)], st);
+                painter.line_segment([Pos2::new(x, y1), Pos2::new(x + dx, y1)], st);
+            }
+        }
+        // marcadores
+        let mut marker_hit: Option<u64> = None;
+        let rhover = ctx.input(|i| i.pointer.hover_pos()).filter(|h| ruler.contains(*h));
+        for m in &self.project.markers {
+            let x = x_of(m.time);
+            let c = MARKER_COLORS[m.color as usize % MARKER_COLORS.len()];
+            let col = Color32::from_rgb(c[0], c[1], c[2]);
+            if m.duration > 0 {
+                let x2 = x_of(m.time + m.duration);
+                let r = Rect::from_min_max(Pos2::new(x, ruler.top() + 3.0), Pos2::new(x2, ruler.top() + 9.0));
+                painter.rect_filled(r.intersect(ruler), CornerRadius::same(3), theme::state_layer(col, 0.55));
+            }
+            if x < ruler.left() - 8.0 || x > ruler.right() + 8.0 {
+                continue;
+            }
+            let top = ruler.top() + 3.0;
+            let flag = vec![Pos2::new(x - 5.0, top), Pos2::new(x + 5.0, top), Pos2::new(x + 5.0, top + 9.0), Pos2::new(x, top + 14.0), Pos2::new(x - 5.0, top + 9.0)];
+            let on = self.tl.marker_edit == Some(m.id);
+            painter.add(egui::Shape::convex_polygon(flag, col, if on { Stroke::new(1.5_f32, p.text) } else { Stroke::new(1.0_f32, theme::state_layer(Color32::BLACK, 0.35)) }));
+            if !m.note.is_empty() && x + 8.0 < ruler.right() {
+                let g = painter.layout_no_wrap(m.note.lines().next().unwrap_or("").to_string(), font(10.5), p.text);
+                let w = g.size().x.min(120.0);
+                let clip = painter.with_clip_rect(Rect::from_min_size(Pos2::new(x + 7.0, ruler.top()), Vec2::new(w, RULER_H)).intersect(ruler));
+                clip.galley(Pos2::new(x + 7.0, ruler.bottom() - 14.0), g, p.text);
+            }
+            if rhover.is_some_and(|h| (h.x - x).abs() <= 7.0 && h.y < ruler.top() + 18.0) {
+                marker_hit = Some(m.id);
+            }
+            if on {
+                self.tl.marker_pos = Pos2::new(x, ruler.bottom());
+            }
+        }
         let rr = ui.interact(ruler, ui.id().with("ruler"), Sense::click_and_drag());
-        if rr.drag_started() || rr.clicked() {
+        let press_marker = ctx
+            .input(|i| i.pointer.press_origin())
+            .or(rr.interact_pointer_pos())
+            .filter(|o| ruler.contains(*o))
+            .and_then(|o| self.project.markers.iter().find(|m| (x_of(m.time) - o.x).abs() <= 7.0 && o.y < ruler.top() + 18.0).map(|m| (m.id, m.time, o)));
+        if (rr.drag_started() || rr.clicked()) && press_marker.is_some() {
+            let (id, t0, o) = press_marker.unwrap();
+            if rr.clicked() {
+                self.tl.marker_edit = if self.tl.marker_edit == Some(id) { None } else { Some(id) };
+            } else {
+                self.tl.drag = Some(Drag::Marker { id, origin: o, t0, moved: false });
+            }
+        } else if rr.drag_started() || rr.clicked() {
             self.tl.drag = Some(Drag::Scrub);
         }
+        if marker_hit.is_some() && self.tl.drag.is_none() {
+            ctx.set_cursor_icon(CursorIcon::Grab);
+        }
+        rr.context_menu(|ui| {
+            ui.set_min_width(240.0);
+            if self.menu_action(ui, icons::BOOKMARK_PLUS, "Adicionar marcador no cursor", Action::AddMarker, true) {
+                self.run(&ctx, Action::AddMarker);
+                ui.close();
+            }
+            if self.menu_action(ui, icons::BRACKET_IN, "Marcar entrada no cursor", Action::MarkIn, true) {
+                self.run(&ctx, Action::MarkIn);
+                ui.close();
+            }
+            if self.menu_action(ui, icons::BRACKET_OUT, "Marcar saída no cursor", Action::MarkOut, true) {
+                self.run(&ctx, Action::MarkOut);
+                ui.close();
+            }
+            let marks = self.project.mark_in.is_some() || self.project.mark_out.is_some();
+            if self.menu_action(ui, icons::X, "Limpar entrada e saída", Action::ClearInOut, marks) {
+                self.run(&ctx, Action::ClearInOut);
+                ui.close();
+            }
+        });
         if let (Some(Drag::Scrub), Some(pos)) = (&self.tl.drag, rr.interact_pointer_pos().or(ctx.input(|i| i.pointer.hover_pos()))) {
             let t = t_of(pos.x);
             let snapped = self.project.canvas.frame_time(self.project.canvas.frame_at(t.max(0)));
@@ -382,8 +529,124 @@ impl Editor {
             Hit::Empty
         };
 
+        // corte (entre dois clipes colados) sob o ponteiro: para o Roll
+        let cut_at = |ed: &Editor, pos: Pos2| -> Option<u64> {
+            let ti = track_of(pos.y);
+            if ti < 0 || ti as usize >= ed.project.tracks.len() || ed.project.tracks[ti as usize].locked {
+                return None;
+            }
+            let items = &ed.project.tracks[ti as usize].items;
+            let mut best: Option<(f32, u64)> = None;
+            for w in items.windows(2) {
+                if (w[1].start - w[0].end()).abs() > ADJACENT {
+                    continue;
+                }
+                let d = (x_of(w[0].end()) - pos.x).abs();
+                if d <= 10.0 && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, w[0].id));
+                }
+            }
+            best.map(|b| b.1)
+        };
+        // instante do corte da navalha (no quadro, grudando se o encaixe estiver ligado)
+        let razor_t = |ed: &Editor, x: f32, snap: bool| -> i64 {
+            let t = t_of(x).max(0);
+            if snap {
+                if let Some(c) = candidates(&ed.project, &[], ed.playhead).into_iter().min_by_key(|c| (c - t).abs()) {
+                    if ((c - t) as f64 / SEC as f64 * pps).abs() < SNAP_PX as f64 {
+                        return c;
+                    }
+                }
+            }
+            ed.project.canvas.frame_time(ed.project.canvas.frame_at(t))
+        };
+        let snap_on = self.magnet && !ctx.input(|i| i.modifiers.alt);
+        // linhas desenhadas por cima dos clipes (navalha, roll)
+        let mut overlay: Vec<([Pos2; 2], Stroke)> = Vec::new();
+        if self.tool != Tool::Select && self.tl.drag.is_none() {
+            if let Some(h) = hover.filter(|h| lanes.contains(*h)) {
+                match self.tool {
+                    Tool::Razor => {
+                        if let Hit::Item { id, .. } = hit_at(self, h) {
+                            ctx.set_cursor_icon(CursorIcon::Crosshair);
+                            let t = razor_t(self, h.x, snap_on);
+                            let x = x_of(t);
+                            let all = ctx.input(|i| i.modifiers.shift);
+                            for (ti, tr) in self.project.tracks.iter().enumerate() {
+                                for it in &tr.items {
+                                    if (it.id == id || all && !tr.locked) && it.start < t && t < it.end() {
+                                        let y = y_of(ti);
+                                        overlay.push(([Pos2::new(x, y + 2.0), Pos2::new(x, y + th - 2.0)], Stroke::new(2.0_f32, p.danger)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Tool::Roll => {
+                        if let Some(left) = cut_at(self, h) {
+                            ctx.set_cursor_icon(CursorIcon::ResizeColumn);
+                            if let Some((ti, _)) = self.project.find(left) {
+                                let x = x_of(self.project.item(left).map(|i| i.end()).unwrap_or(0));
+                                let y = y_of(ti);
+                                overlay.push(([Pos2::new(x, y + 1.0), Pos2::new(x, y + th - 1.0)], Stroke::new(3.0_f32, p.warning)));
+                            }
+                        }
+                    }
+                    Tool::Slip | Tool::Slide => {
+                        if let Hit::Item { .. } = hit_at(self, h) {
+                            ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                        }
+                    }
+                    Tool::Select => {}
+                }
+            }
+        }
+        if self.tool != Tool::Select && resp.drag_started() {
+            let origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or_default();
+            self.pause();
+            match self.tool {
+                Tool::Roll => {
+                    if let Some(left) = cut_at(self, origin) {
+                        self.tl.drag = Some(Drag::Roll { left, origin, before: self.project.clone() });
+                    }
+                }
+                Tool::Slip => {
+                    if let Hit::Item { id, .. } = hit_at(self, origin) {
+                        if matches!(self.project.item(id).map(|i| &i.kind), Some(ItemKind::Media { .. })) {
+                            self.select(id, false);
+                            self.tl.drag = Some(Drag::Slip { id, origin, before: self.project.clone() });
+                        } else {
+                            self.notes.push((false, "Slip funciona com vídeos e áudios (troca o trecho do arquivo)".into()));
+                        }
+                    }
+                }
+                Tool::Slide => {
+                    if let Hit::Item { id, .. } = hit_at(self, origin) {
+                        self.select(id, false);
+                        self.tl.drag = Some(Drag::Slide { id, origin, before: self.project.clone() });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.tool == Tool::Razor && resp.clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if let Hit::Item { id, .. } = hit_at(self, pos) {
+                    let t = razor_t(self, pos.x, snap_on);
+                    let ids: Vec<u64> = if ctx.input(|i| i.modifiers.shift) {
+                        self.unlocked_items().filter(|i| i.start < t && t < i.end()).map(|i| i.id).collect()
+                    } else {
+                        self.project.with_groups(&[id])
+                    };
+                    for i in ids {
+                        self.project.split(i, t);
+                    }
+                }
+            }
+        }
+
         // cursor do mouse
-        if self.tl.drag.is_none() {
+        if self.tl.drag.is_none() && self.tool == Tool::Select {
             if let Some(h) = hover.filter(|h| lanes.contains(*h)) {
                 match hit_at(self, h) {
                     Hit::Item { edge: Some(_), .. } => ctx.set_cursor_icon(CursorIcon::ResizeHorizontal),
@@ -396,7 +659,7 @@ impl Editor {
         }
 
         let shift_or_ctrl = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
-        if resp.drag_started() {
+        if resp.drag_started() && self.tool == Tool::Select {
             let origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or_default();
             match hit_at(self, origin) {
                 Hit::Item { id, edge: Some(left) } => {
@@ -425,7 +688,7 @@ impl Editor {
                 }
             }
         }
-        if resp.clicked() {
+        if resp.clicked() && self.tool != Tool::Razor {
             if let Some(pos) = resp.interact_pointer_pos() {
                 match hit_at(self, pos) {
                     Hit::Item { id, .. } => self.select(id, shift_or_ctrl),
@@ -571,11 +834,99 @@ impl Editor {
                     self.tl.drag = Some(Drag::TransLen { id, origin, d0, left });
                 }
             }
+            Some(Drag::Marker { id, origin, t0, moved }) => {
+                let mut moved = moved;
+                if let Some(pos) = pointer {
+                    if (pos.x - origin.x).abs() > 2.0 || moved {
+                        moved = true;
+                        let mut t = (t0 + ((pos.x - origin.x) as f64 / pps * SEC as f64).round() as i64).max(0);
+                        if snap {
+                            if let Some(c) = candidates(&self.project, &[], playhead).into_iter().filter(|c| *c != t0).min_by_key(|c| (c - t).abs()) {
+                                if ((c - t) as f64 / SEC as f64 * pps).abs() < SNAP_PX as f64 {
+                                    t = c;
+                                    self.tl.snap_line = Some(c);
+                                }
+                            }
+                        }
+                        let t = if self.tl.snap_line.is_some() { t } else { self.project.canvas.frame_time(self.project.canvas.frame_at(t)) };
+                        if let Some(m) = self.project.marker_mut(id) {
+                            m.time = t;
+                        }
+                        ctx.set_cursor_icon(CursorIcon::Grabbing);
+                    }
+                }
+                if released {
+                    self.project.markers.sort_by_key(|m| m.time);
+                    if !moved {
+                        self.tl.marker_edit = Some(id);
+                    }
+                } else {
+                    self.tl.drag = Some(Drag::Marker { id, origin, t0, moved });
+                }
+            }
+            Some(Drag::Roll { left, origin, before }) => {
+                if let (Some(pos), Some(a)) = (pointer, before.item(left)) {
+                    let edge = a.end();
+                    let mut dt = ((pos.x - origin.x) as f64 / pps * SEC as f64).round() as i64;
+                    if snap {
+                        let next = before.find(left).and_then(|(ti, ii)| before.tracks[ti].items.get(ii + 1)).map(|i| i.id).unwrap_or(left);
+                        if let Some((d, at)) = snap_delta(&before, &[left, next], &[edge], dt, playhead, pps) {
+                            dt = d;
+                            self.tl.snap_line = Some(at);
+                        }
+                    }
+                    let mut pr = before.clone();
+                    if let Some(at) = pr.roll(left, edge + dt) {
+                        self.project = pr;
+                        self.seek(at);
+                    }
+                    ctx.set_cursor_icon(CursorIcon::ResizeColumn);
+                }
+                if !released {
+                    self.tl.drag = Some(Drag::Roll { left, origin, before });
+                }
+            }
+            Some(Drag::Slip { id, origin, before }) => {
+                if let Some(pos) = pointer {
+                    let dt = ((pos.x - origin.x) as f64 / pps * SEC as f64).round() as i64;
+                    let mut pr = before.clone();
+                    // arrastar para a esquerda mostra um trecho mais adiante (como no Premiere)
+                    pr.slip(id, -dt);
+                    if let Some(it) = pr.item(id) {
+                        let t = if self.playhead >= it.start && self.playhead < it.end() { self.playhead } else { it.start };
+                        self.project = pr;
+                        self.seek(t);
+                    }
+                    ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                }
+                if !released {
+                    self.tl.drag = Some(Drag::Slip { id, origin, before });
+                }
+            }
+            Some(Drag::Slide { id, origin, before }) => {
+                if let (Some(pos), Some(it)) = (pointer, before.item(id)) {
+                    let mut dt = ((pos.x - origin.x) as f64 / pps * SEC as f64).round() as i64;
+                    if snap {
+                        if let Some((d, at)) = snap_delta(&before, &[id], &[it.start, it.end()], dt, playhead, pps) {
+                            dt = d;
+                            self.tl.snap_line = Some(at);
+                        }
+                    }
+                    let mut pr = before.clone();
+                    pr.slide(id, dt);
+                    self.project = pr;
+                    ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                }
+                if !released {
+                    self.tl.drag = Some(Drag::Slide { id, origin, before });
+                }
+            }
             other => self.tl.drag = other,
         }
 
         // ---------------------------------------------------- clipes
         let thumbs = &self.lib;
+        let strips = &mut self.strips;
         for (ti, tr) in self.project.tracks.iter().enumerate() {
             let y = y_of(ti);
             if y > lanes.bottom() || y + th < lanes.top() {
@@ -591,43 +942,93 @@ impl Editor {
                 let faded = tr.hidden && it.is_visual() || tr.muted && !it.is_visual() || tr.locked;
                 let bg = if faded { theme::mix(bg, p.layer, 0.6) } else { bg };
                 lane_painter.rect_filled(r, CornerRadius::same(8), bg);
-                // miniaturas em sequência (vídeo/foto)
+                // miniaturas: no vídeo, um quadro por posição; na foto, a mesma imagem
                 if let (Some(a), true) = (it.asset(), it.is_visual()) {
-                    if let Some(tex) = thumbs.texture(a) {
-                        let th = r.height() - 18.0;
-                        let size = tex.size_vec2();
-                        let tw = (th * size.x / size.y.max(1.0)).max(8.0);
-                        let strip = Rect::from_min_max(Pos2::new(r.left() + 1.0, r.top() + 17.0), Pos2::new(r.right() - 1.0, r.bottom() - 1.0));
-                        let clip = lane_painter.with_clip_rect(strip.intersect(lanes));
-                        let mut x = strip.left();
-                        let start_vis = lanes.left() - tw;
-                        if x < start_vis {
-                            x += ((start_vis - x) / tw).floor() * tw;
+                    let asset = self.project.asset(a);
+                    let tile_h = r.height() - 18.0;
+                    let aspect = asset.filter(|x| x.width > 0 && x.height > 0).map(|x| x.width as f32 / x.height as f32).or_else(|| thumbs.texture(a).map(|t| t.size_vec2().x / t.size_vec2().y.max(1.0))).unwrap_or(16.0 / 9.0);
+                    let tw = (tile_h * aspect).max(8.0);
+                    let strip_r = Rect::from_min_max(Pos2::new(r.left() + 1.0, r.top() + 17.0), Pos2::new(r.right() - 1.0, r.bottom() - 1.0));
+                    let clip = lane_painter.with_clip_rect(strip_r.intersect(lanes));
+                    let video = matches!(it.kind, ItemKind::Media { video: true, .. }) && asset.is_some_and(|x| !x.missing);
+                    let path = asset.map(|x| x.path.clone()).unwrap_or_default();
+                    let step = strip::step_for(tw as f64 / pps * SEC as f64 * it.speed);
+                    let src_max = asset.map(|x| x.duration).unwrap_or(0);
+                    let tint = Color32::from_white_alpha(if faded { 90 } else { 230 });
+                    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                    let mut x = strip_r.left();
+                    let start_vis = lanes.left() - tw;
+                    if x < start_vis {
+                        x += ((start_vis - x) / tw).floor() * tw;
+                    }
+                    while x < strip_r.right().min(lanes.right()) {
+                        let tr = Rect::from_min_size(Pos2::new(x, strip_r.top()), Vec2::new(tw, tile_h));
+                        let mut drawn = false;
+                        if video {
+                            let t = t_of(x + tw / 2.0).clamp(it.start, it.end() - 1);
+                            let src = it.source_time(t).clamp(0, (src_max - 1).max(0));
+                            let q = (src + step / 2) / step * step;
+                            if let Some(tex) = strips.frame(&ctx, a, &path, q.min((src_max - 1).max(0))) {
+                                clip.image(tex.id(), tr, uv, tint);
+                                drawn = true;
+                            }
                         }
-                        while x < strip.right().min(lanes.right()) {
-                            let tr = Rect::from_min_size(Pos2::new(x, strip.top()), Vec2::new(tw, th));
-                            clip.image(tex.id(), tr, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::from_white_alpha(if faded { 90 } else { 230 }));
-                            x += tw;
+                        if !drawn {
+                            if let Some(tex) = thumbs.texture(a) {
+                                clip.image(tex.id(), tr, uv, if video { Color32::from_white_alpha(110) } else { tint });
+                            }
                         }
+                        x += tw;
                     }
                 }
                 if !it.is_visual() {
-                    // onda simbólica do áudio
-                    let mid = r.center().y + 6.0;
                     let clip = lane_painter.with_clip_rect(r.intersect(lanes));
-                    let mut x = r.left().max(lanes.left()) + 2.0;
-                    let mut s = (it.id as u32).wrapping_mul(2654435761);
-                    while x < r.right().min(lanes.right()) - 2.0 {
-                        s = s.wrapping_mul(1103515245).wrapping_add(12345);
-                        let a = 3.0 + ((s >> 16) % 11) as f32 * it.volume.min(1.5);
-                        clip.line_segment([Pos2::new(x, mid - a), Pos2::new(x, mid + a)], Stroke::new(1.5_f32, theme::state_layer(fg, 0.55)));
-                        x += 3.0;
+                    let mid = r.center().y + 6.0;
+                    let half = ((r.height() - 18.0) / 2.0 - 1.0).max(3.0);
+                    let col = theme::state_layer(fg, 0.6);
+                    let wave = it.asset().and_then(|a| self.project.asset(a).filter(|x| !x.missing).map(|x| (a, x.path.clone()))).and_then(|(a, path)| strips.wave(&ctx, a, &path));
+                    let x_end = r.right().min(lanes.right()) - 1.0;
+                    let mut x = r.left().max(lanes.left()) + 1.0;
+                    match wave {
+                        Some(w) if !w.is_empty() => {
+                            // forma de onda de verdade (pico de cada coluna de 2 px)
+                            let gain = it.volume.min(2.0) * if it.muted { 0.3 } else { 1.0 };
+                            while x < x_end {
+                                let (t0, t1) = (t_of(x), t_of(x + 2.0));
+                                let (s0, s1) = (it.source_time(t0.max(it.start)), it.source_time(t1.min(it.end())));
+                                let i0 = (s0.max(0) * strip::PEAKS_PER_SEC / SEC) as usize;
+                                let i1 = ((s1.max(0) * strip::PEAKS_PER_SEC / SEC) as usize).max(i0 + 1).min(w.len());
+                                let v = w.get(i0..i1).and_then(|sl| sl.iter().max().copied()).unwrap_or(0) as f32 / 255.0;
+                                let fade = it.fade((t0 + t1) / 2);
+                                let a = (v * gain * fade).min(1.0) * half;
+                                if a > 0.4 {
+                                    clip.line_segment([Pos2::new(x, mid - a), Pos2::new(x, mid + a)], Stroke::new(1.6_f32, col));
+                                }
+                                x += 2.0;
+                            }
+                        }
+                        _ => {
+                            // ainda lendo: uma onda simbólica bem clara
+                            let mut s = (it.id as u32).wrapping_mul(2654435761);
+                            while x < x_end - 1.0 {
+                                s = s.wrapping_mul(1103515245).wrapping_add(12345);
+                                let a = 3.0 + ((s >> 16) % 11) as f32 * it.volume.min(1.5);
+                                clip.line_segment([Pos2::new(x, mid - a), Pos2::new(x, mid + a)], Stroke::new(1.5_f32, theme::state_layer(fg, 0.2)));
+                                x += 3.0;
+                            }
+                        }
                     }
                 }
                 // rótulo
                 let label_clip = lane_painter.with_clip_rect(r.shrink(2.0).intersect(lanes));
                 let lx = r.left().max(lanes.left()) + 8.0;
                 let mut label = it.label(&self.project);
+                if it.reverse_of.is_some() {
+                    label = format!("{}  {label}", icons::ARROW_BACK_UP);
+                }
+                if it.asset().and_then(|a| self.project.asset(a)).is_some_and(|a| a.path.ancestors().nth(2).and_then(|d| d.file_name()).is_some_and(|n| n == ".quadros")) {
+                    label = format!("{}  {label}", icons::SNOWFLAKE);
+                }
                 if (it.speed - 1.0).abs() > 0.001 {
                     label = format!("{label}  ·  {}×", format!("{:.2}", it.speed).trim_end_matches('0').trim_end_matches('.').replace('.', ","));
                 }
@@ -815,6 +1216,21 @@ impl Editor {
             }
         }
 
+        for (seg, st) in overlay {
+            lane_painter.line_segment(seg, st);
+        }
+        // marcadores e entrada/saída atravessando as trilhas
+        for m in &self.project.markers {
+            let x = x_of(m.time);
+            if x >= lanes.left() && x <= lanes.right() {
+                let c = MARKER_COLORS[m.color as usize % MARKER_COLORS.len()];
+                lane_painter.line_segment([Pos2::new(x, lanes.top()), Pos2::new(x, lanes.bottom())], Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 110)));
+            }
+        }
+        for t in [self.project.mark_in, self.project.mark_out].into_iter().flatten() {
+            let x = x_of(t);
+            lane_painter.line_segment([Pos2::new(x, lanes.top()), Pos2::new(x, lanes.bottom())], Stroke::new(1.0_f32, theme::state_layer(p.primary, 0.45)));
+        }
         // linha de encaixe
         if let Some(at) = self.tl.snap_line {
             let x = x_of(at);
@@ -957,6 +1373,29 @@ impl Editor {
                         }
                         ui.close();
                     }
+                    if self.project.can_restore_audio(id) && self.menu_action(ui, icons::MUSIC_PLUS, "Recuperar o áudio", Action::RestoreAudio, true) {
+                        self.sel = vec![id];
+                        self.run(&ctx, Action::RestoreAudio);
+                        ui.close();
+                    }
+                    let video = it.as_ref().is_some_and(|i| matches!(i.kind, ItemKind::Media { video: true, .. }));
+                    if video {
+                        if self.menu_action(ui, icons::SNOWFLAKE, "Congelar quadro (no cursor)", Action::FreezeFrame, true) {
+                            self.sel = vec![id];
+                            if !it.as_ref().is_some_and(|i| i.start <= self.playhead && self.playhead < i.end()) {
+                                self.seek(at);
+                            }
+                            self.run(&ctx, Action::FreezeFrame);
+                            ui.close();
+                        }
+                        let rev = it.as_ref().is_some_and(|i| i.reverse_of.is_some());
+                        let busy = self.reverse_job.is_some();
+                        if self.menu_action(ui, icons::ARROW_BACK_UP, if rev { "Voltar a tocar para a frente" } else { "Reverter (de trás para frente)" }, Action::Reverse, !busy) {
+                            self.sel = vec![id];
+                            self.run(&ctx, Action::Reverse);
+                            ui.close();
+                        }
+                    }
                     if self.sel.len() > 1 && self.menu_action(ui, icons::LINK, "Agrupar", Action::Group, true) {
                         self.run(&ctx, Action::Group);
                         ui.close();
@@ -976,6 +1415,10 @@ impl Editor {
                     ui.separator();
                     if self.menu_action(ui, icons::TRASH, "Excluir", Action::Delete, true) {
                         self.run(&ctx, Action::Delete);
+                        ui.close();
+                    }
+                    if !self.project.ripple && self.menu_action(ui, icons::RIPPLE, "Excluir e puxar os seguintes", Action::RippleDelete, true) {
+                        self.run(&ctx, Action::RippleDelete);
                         ui.close();
                     }
                 }
@@ -1008,6 +1451,10 @@ impl Editor {
                     }
                 }
                 Hit::Empty => {
+                    if self.menu_action(ui, icons::BOOKMARK_PLUS, "Adicionar marcador no cursor", Action::AddMarker, true) {
+                        self.run(&ctx, Action::AddMarker);
+                        ui.close();
+                    }
                     if self.menu_action(ui, icons::CLIPBOARD_TEXT, "Colar aqui", Action::Paste, !self.clipboard.is_empty()) {
                         self.seek(at);
                         self.paste();
@@ -1024,6 +1471,100 @@ impl Editor {
                 }
             }
         });
+        self.marker_popup(&ctx, p);
+    }
+}
+
+impl Editor {
+    /// Janelinha de edição do marcador (nota, cor, duração, excluir).
+    fn marker_popup(&mut self, ctx: &egui::Context, p: &theme::Palette) {
+        let Some(id) = self.tl.marker_edit else { return };
+        let Some(m) = self.project.markers.iter().find(|m| m.id == id).cloned() else {
+            self.tl.marker_edit = None;
+            return;
+        };
+        // acima da régua (abaixo dela ficaria por cima das trilhas e da própria régua)
+        let pos = self.tl.marker_pos + Vec2::new(-20.0, -RULER_H - 6.0);
+        // o campo de texto consome o Esc: lê antes de desenhá-lo
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut close = false;
+        let mut delete = false;
+        let area = egui::Area::new(egui::Id::new(("marker-edit", id))).order(egui::Order::Foreground).fixed_pos(pos).pivot(Align2::LEFT_BOTTOM).constrain(true).show(ctx, |ui| {
+            egui::Frame::new().fill(p.surface_high).stroke(Stroke::new(1.0_f32, p.outline_soft)).corner_radius(CornerRadius::same(14)).inner_margin(12.0).shadow(egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(60) }).show(ui, |ui| {
+                ui.set_width(260.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{} Marcador em {}", icons::BOOKMARK, fmt_time(m.time))).font(font_semibold(13.0)).color(p.text));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::icon_button_sized(ui, icons::X, "Fechar", 26.0, None).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                let mut note = m.note.clone();
+                let te = ui.add(egui::TextEdit::multiline(&mut note).hint_text("Nota (vira o nome do capítulo ao exportar)").desired_rows(2).desired_width(f32::INFINITY).font(font(13.0)));
+                if self.tl.marker_edit == Some(id) && ui.memory(|mem| mem.focused().is_none()) && m.note.is_empty() {
+                    te.request_focus();
+                }
+                ui.add_space(6.0);
+                let mut color = m.color;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (k, c) in MARKER_COLORS.iter().enumerate() {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        let col = Color32::from_rgb(c[0], c[1], c[2]);
+                        ui.painter().circle_filled(r.center(), 9.0, col);
+                        if color as usize == k {
+                            ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(2.0_f32, p.text));
+                        }
+                        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            color = k as u8;
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                let mut secs = m.duration as f64 / SEC as f64;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Duração").font(font(12.5)).color(p.text_muted));
+                    ui.add(egui::DragValue::new(&mut secs).range(0.0..=3600.0).speed(0.05).max_decimals(2).suffix(" s"));
+                    ui.label(RichText::new("(0 = ponto)").font(font(11.5)).color(p.text_muted));
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if widgets::button_small(ui, BtnKind::Text, Some(icons::TRASH), "Excluir").clicked() {
+                        delete = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button_small(ui, BtnKind::Tonal, None, "Pronto").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                if let Some(mm) = self.project.marker_mut(id) {
+                    if mm.note != note {
+                        mm.note = note;
+                    }
+                    mm.color = color;
+                    let d = (secs * SEC as f64).round() as i64;
+                    if mm.duration != d {
+                        mm.duration = d.max(0);
+                    }
+                }
+            });
+        });
+        // clique fora ou Esc fecha
+        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|q| !area.response.rect.contains(q)));
+        let near_marker = ctx.input(|i| i.pointer.interact_pos()).is_some_and(|q| (q.x - self.tl.marker_pos.x).abs() < 8.0 && q.y < self.tl.marker_pos.y && q.y > self.tl.marker_pos.y - RULER_H);
+        if esc || (outside && !near_marker) {
+            close = true;
+        }
+        if delete {
+            self.project.remove_marker(id);
+            close = true;
+        }
+        if close {
+            self.tl.marker_edit = None;
+        }
     }
 }
 
@@ -1042,9 +1583,19 @@ fn span(p: &Project, ids: &[u64]) -> (i64, i64) {
     (its.iter().map(|i| i.start).min().unwrap_or(0), its.iter().map(|i| i.end()).max().unwrap_or(0))
 }
 
-/// Pontos onde dá para grudar: bordas dos outros itens, o cursor e o zero.
+/// Pontos onde dá para grudar: bordas dos outros itens, o cursor, o zero,
+/// os marcadores e as marcas de entrada/saída.
 fn candidates(p: &Project, skip: &[u64], playhead: i64) -> Vec<i64> {
     let mut v = vec![0, playhead];
+    // marcadores e entrada/saída
+    for m in &p.markers {
+        v.push(m.time);
+        if m.duration > 0 {
+            v.push(m.time + m.duration);
+        }
+    }
+    v.extend(p.mark_in);
+    v.extend(p.mark_out);
     for t in &p.tracks {
         for i in &t.items {
             if !skip.contains(&i.id) {

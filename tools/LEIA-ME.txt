@@ -288,6 +288,34 @@ FIMOTION (EDITOR DE VÍDEO)
       S liga o encaixe, = e - dão zoom) e deixa gravar suas próprias
       teclas (clique no +, aperte a tecla; clique numa tecla para tirá-la).
       O menu do clique direito mostra a tecla de cada ação.
+    - Ferramentas (botões na barra da linha do tempo): Seleção (A),
+      Navalha (B; clique corta ali, com Shift corta todas as trilhas),
+      Roll (R; arraste um corte entre dois clipes: um encurta e o outro
+      cresce, a duração total não muda), Slip (Y; arraste um clipe para
+      mudar o trecho do arquivo que ele mostra, sem sair do lugar) e Slide
+      (U; move o clipe entre os vizinhos, que se ajustam). No perfil
+      Premiere: V, C, N, Y, U.
+    - Ripple (botão "Ripple", Ctrl+Shift+R): ligado, excluir puxa o que
+      vem depois e aparar empurra/puxa os seguintes, em qualquer trilha.
+      Shift+Delete exclui e puxa mesmo com ele desligado.
+    - J/K/L: L toca (apertar de novo acelera 2x, 4x, 8x), J toca para trás,
+      K para. I/O marcam entrada e saída (faixa clara na régua; Shift+I e
+      Shift+O vão até elas; Ctrl+Shift+X limpa). Com as marcas, ";" levanta
+      o trecho (fica o vão) e "'" extrai (fecha o vão em todas as trilhas).
+      Clique num arquivo da aba Mídia e aperte "," para inserir no cursor
+      (empurra o resto) ou "." para sobrescrever.
+    - Marcadores: M põe um no cursor e abre a janelinha (nota, cor e
+      duração; Esc ou clique fora fecha). Clique no marcador na régua para
+      editar, arraste para mover; Shift+M e Ctrl+Shift+M pulam entre eles.
+      Ao exportar MP4/MKV, os marcadores viram capítulos (a nota é o nome).
+      Com I/O marcados, a exportação oferece "Entre as marcas".
+    - No clipe (clique direito): Congelar quadro (Alt+F; 3 s parados no
+      cursor, apare para mudar), Reverter (gera uma cópia de trás para
+      frente, com o som também invertido; a barra mostra o andamento; de
+      novo volta ao normal) e Recuperar o áudio (junta de volta o áudio
+      separado). As cópias ficam em data\Projetos\.quadros e .reversos.
+    - Os clipes de vídeo mostram os quadros de cada trecho e os de áudio a
+      forma de onda real (carregam aos poucos, em segundo plano).
     - Palco: clique num item para selecionar; arraste para mover (gruda no
       centro), cantos para o tamanho, a alça de cima para girar (gruda em
       90°; com Shift, de 15 em 15°). Espaço toca/pausa, ← → andam um quadro

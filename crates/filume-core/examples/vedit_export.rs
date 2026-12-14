@@ -20,6 +20,8 @@ fn main() {
         speed: 1,
         audio_kbps: 160,
         audio_only: a[1].ends_with(".m4a"),
+        range: None,
+        chapters: true,
     };
     let t = std::time::Instant::now();
     let ok = export(&p, &o, |_| true).expect("exportação");
