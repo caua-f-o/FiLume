@@ -947,6 +947,7 @@ typedef struct FlVMediaInfo {
   int32_t rotation;      /* 0, 90, 180, 270 (horário) */
   double fps;
   int32_t has_video, has_audio;
+  int32_t codec; /* 0 outro, 1 H.264, 2 H.265, 3 AV1, 4 VP9, 5 ProRes */
 } FlVMediaInfo;
 
 typedef struct FlVReader FlVReader;

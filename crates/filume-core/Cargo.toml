@@ -19,3 +19,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff", "bmp", "ico", "tga", "pnm", "qoi", "hdr", "exr", "dds", "ff"] }
 resvg = "0.45"
 jxl-oxide = "0.12"
+# F5: compositor na placa de vídeo (mesma versão do egui-wgpu)
+wgpu = { version = "=27.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "gles", "wgsl"] }
+pollster = "0.4"

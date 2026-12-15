@@ -500,7 +500,7 @@ fn fmt_secs(s: f64) -> String {
     }
 }
 
-fn fmt_size(b: u64) -> String {
+pub(super) fn fmt_size(b: u64) -> String {
     let mb = b as f64 / (1024.0 * 1024.0);
     if mb >= 1024.0 {
         format!("{:.2} GB", mb / 1024.0).replace('.', ",")

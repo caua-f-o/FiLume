@@ -7,6 +7,7 @@
 //! os picos a cada 10 ms.
 
 use filume_core::vedit::media::{AudioReader, Reader};
+use filume_core::vedit::proxy::{self, ThumbPack};
 use filume_core::vedit::{Frame, SEC};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -164,6 +165,8 @@ fn spawn_frames(ctx: &egui::Context, rx_out: &mut Option<Receiver<(Key, Option<F
     let c = ctx.clone();
     std::thread::spawn(move || {
         let mut readers: HashMap<u64, Reader> = HashMap::new();
+        // miniaturas já guardadas em disco (abrir o projeto de novo é instantâneo)
+        let mut packs: HashMap<u64, ThumbPack> = HashMap::new();
         loop {
             let batch: Vec<(Key, PathBuf)> = {
                 let mut g = q2.0.lock().unwrap();
@@ -179,11 +182,24 @@ fn spawn_frames(ctx: &egui::Context, rx_out: &mut Option<Receiver<(Key, Option<F
                 b
             };
             for (k, path) in batch {
+                if packs.len() > 32 {
+                    packs.clear();
+                }
+                let pack = packs.entry(k.0).or_insert_with(|| ThumbPack::open(&path, FRAME_H));
+                if let Some(f) = pack.get(k.1) {
+                    if done.send((k, Some((*f).clone()))).is_err() {
+                        return;
+                    }
+                    c.request_repaint();
+                    continue;
+                }
                 if !readers.contains_key(&k.0) {
                     if readers.len() > 6 {
                         readers.clear();
                     }
-                    if let Ok(r) = Reader::open(&path) {
+                    // o proxy, quando existe, decodifica bem mais rápido
+                    let src = proxy::ready(&path).unwrap_or_else(|| path.clone());
+                    if let Ok(r) = Reader::open(&src).or_else(|_| Reader::open(&path)) {
                         readers.insert(k.0, r);
                     }
                 }
@@ -192,6 +208,9 @@ fn spawn_frames(ctx: &egui::Context, rx_out: &mut Option<Receiver<(Key, Option<F
                     let mw = ((FRAME_H as f32 * w / h).round() as u32).clamp(16, 200);
                     r.frame(k.1.max(0), mw, FRAME_H, false).ok().map(|(f, _)| f)
                 });
+                if let Some(f) = &f {
+                    pack.put(k.1, f);
+                }
                 if done.send((k, f)).is_err() {
                     return;
                 }
@@ -204,6 +223,15 @@ fn spawn_frames(ctx: &egui::Context, rx_out: &mut Option<Receiver<(Key, Option<F
 
 /// Lê o som inteiro e guarda o pico de cada 10 ms (0..255).
 fn peaks(path: &PathBuf) -> Option<Vec<u8>> {
+    if let Some(w) = proxy::wave_get(path) {
+        return Some(w);
+    }
+    let w = read_peaks(path)?;
+    proxy::wave_put(path, &w);
+    Some(w)
+}
+
+fn read_peaks(path: &PathBuf) -> Option<Vec<u8>> {
     let mut a = AudioReader::open(path).ok()?;
     let total = a.duration_us.max(0) * 48 / 1000; // amostras a 48 kHz
     let per = (48_000 / PEAKS_PER_SEC) as usize;

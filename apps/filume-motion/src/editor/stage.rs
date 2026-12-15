@@ -518,6 +518,7 @@ impl Editor {
                     }
                 }
             });
+            self.perf_menu(ui, p, white);
             let on = self.stage.layout != Layout2::None;
             let gb = widgets::icon_button_sized(ui, icons::LAYOUT_GRID, "Guias de composição", 34.0, Some(if on { p.primary } else { white }));
             egui::Popup::menu(&gb).show(|ui| {
@@ -538,6 +539,92 @@ impl Editor {
         });
     }
 
+    /// Desempenho: placa de vídeo, proxies e cache.
+    fn perf_menu(&mut self, ui: &mut egui::Ui, p: &theme::Palette, white: Color32) {
+        use filume_core::vedit::{gpu, proxy};
+        let (busy, cur) = proxy::busy();
+        let col = if busy > 0 { p.primary } else { white };
+        let b = widgets::icon_button_sized(ui, icons::GAUGE, "Desempenho (placa de vídeo, proxies)", 34.0, Some(col));
+        if busy > 0 {
+            // anel de progresso do proxy sendo gerado
+            let c = b.rect.center();
+            let k = cur.unwrap_or(0.0).clamp(0.0, 1.0);
+            let pts: Vec<Pos2> = (0..=40)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + k * std::f32::consts::TAU * i as f32 / 40.0;
+                    c + Vec2::new(a.cos(), a.sin()) * 15.0
+                })
+                .collect();
+            ui.painter().add(egui::Shape::line(pts, Stroke::new(2.0_f32, p.primary)));
+        }
+        egui::Popup::menu(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_min_width(330.0);
+            ui.set_max_width(330.0);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let title = |ui: &mut egui::Ui, t: &str| {
+                ui.label(RichText::new(t).font(font_semibold(13.5)));
+            };
+            let note = |ui: &mut egui::Ui, t: String| {
+                // o menu justifica o texto quebrado: aqui fica alinhado à esquerda
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.add(egui::Label::new(RichText::new(t).font(font(12.0)).color(p.text_muted)).wrap());
+                });
+            };
+            title(ui, "Placa de vídeo");
+            let mut on = gpu::is_enabled();
+            if switch_row(ui, "Desenhar a prévia e a exportação na placa de vídeo", &mut on) {
+                gpu::set_enabled(on);
+                let _ = filume_core::settings::set_bool("motion.gpu", on);
+                self.preview_key = None;
+            }
+            note(ui, gpu::status());
+            note(ui, "Se a placa falhar, o FiMotion volta sozinho ao processador.".into());
+            ui.separator();
+            title(ui, "Proxies");
+            let mut pon = proxy::enabled();
+            if switch_row(ui, "Cópias leves de vídeos 4K e H.265 para a prévia", &mut pon) {
+                proxy::set_enabled(pon);
+                let _ = filume_core::settings::set_bool("motion.proxies", pon);
+                self.preview_key = None;
+            }
+            let mut lines = Vec::new();
+            for a in &self.project.assets {
+                if a.kind != filume_core::vedit::AssetKind::Video {
+                    continue;
+                }
+                let name = a.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let st = match proxy::state(&a.path) {
+                    Some(proxy::State::Ready(_)) => "proxy pronto".to_string(),
+                    Some(proxy::State::Making(k)) => format!("gerando proxy… {:.0}%", k * 100.0),
+                    Some(proxy::State::Queued) => "na fila".to_string(),
+                    Some(proxy::State::Failed(e)) if e != "cancelado" => format!("falhou: {e}"),
+                    Some(proxy::State::NotNeeded) => "leve, usa o original".to_string(),
+                    _ => continue,
+                };
+                lines.push(format!("{name}: {st}"));
+            }
+            if lines.is_empty() {
+                note(ui, "A prévia usa a cópia leve quando ela fica pronta; a exportação sempre usa o arquivo original.".into());
+            } else {
+                for l in lines.iter().take(8) {
+                    note(ui, l.clone());
+                }
+                if lines.len() > 8 {
+                    note(ui, format!("e mais {}", lines.len() - 8));
+                }
+            }
+            ui.separator();
+            title(ui, "Cache");
+            let size = proxy::cache_size();
+            note(ui, format!("Proxies, miniaturas e formas de onda: {}", super::export::fmt_size(size)));
+            if widgets::button_sized(ui, BtnKind::Tonal, Some(icons::TRASH), "Limpar o cache", 30.0, size > 0).clicked() {
+                proxy::clear_cache();
+                self.strips = Default::default();
+                self.preview_key = None;
+            }
+        });
+    }
+
     /// Muda a proporção mantendo o lado menor do projeto.
     pub(super) fn set_aspect(&mut self, w: u32, h: u32) {
         let c = &self.project.canvas;
@@ -550,4 +637,14 @@ impl Editor {
         self.project.canvas_fixed = true;
         self.preview_key = None;
     }
+}
+
+/// Linha com texto à esquerda e interruptor à direita. Devolve se mudou.
+fn switch_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_sized(Vec2::new(ui.available_width() - 60.0, 32.0), egui::Label::new(RichText::new(text).font(font(13.0))).wrap());
+        changed = widgets::switch(ui, on).changed();
+    });
+    changed
 }

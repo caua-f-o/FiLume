@@ -65,6 +65,11 @@ impl Lut3 {
         Ok(Lut3 { n, data, min, max })
     }
 
+    /// Lado do cubo, valores (r varia mais rápido) e domínio (mín., máx.).
+    pub fn raw(&self) -> (usize, &[[f32; 3]], [f32; 3], [f32; 3]) {
+        (self.n, &self.data, self.min, self.max)
+    }
+
     /// Cor de saída (0..1) para a cor de entrada (0..1), interpolação trilinear.
     fn sample(&self, c: [f32; 3]) -> [f32; 3] {
         let n = self.n;
@@ -115,6 +120,11 @@ pub fn active(it: &Item) -> bool {
         || it.lut.as_ref().is_some_and(|l| l.amount > 0.0)
         || it.chroma.is_some()
         || it.effects.iter().any(|e| !e.kind.is_motion() && e.amount > 0.0)
+}
+
+/// Maior intensidade (0..1) de um efeito no item.
+pub fn amount(it: &Item, k: EffectKind) -> f32 {
+    it.effects.iter().filter(|e| e.kind == k).map(|e| e.amount.clamp(0.0, 1.0)).fold(0.0, f32::max)
 }
 
 #[inline]

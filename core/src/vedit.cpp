@@ -822,6 +822,14 @@ FlVReader* fl_vreader_open(const char* path, FlVMediaInfo* info) {
     mi.rotation = r->rotation;
     mi.fps = r->fps;
     mi.has_video = 1;
+    switch (p->codec_id) {
+      case AV_CODEC_ID_H264: mi.codec = 1; break;
+      case AV_CODEC_ID_HEVC: mi.codec = 2; break;
+      case AV_CODEC_ID_AV1: mi.codec = 3; break;
+      case AV_CODEC_ID_VP9: mi.codec = 4; break;
+      case AV_CODEC_ID_PRORES: mi.codec = 5; break;
+      default: mi.codec = 0;
+    }
   }
   if (info) *info = mi;
   return r;

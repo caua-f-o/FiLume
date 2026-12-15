@@ -1205,9 +1205,11 @@ dependencies = [
  "cc",
  "image",
  "jxl-oxide",
+ "pollster",
  "resvg",
  "serde",
  "serde_json",
+ "wgpu",
  "zip",
 ]
 

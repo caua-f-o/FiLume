@@ -194,9 +194,22 @@ Como ficou a F4:
 - Testes: máscaras (todas as formas, suavizar, expandir, inverter, girar, livre com curva/canto, serde), valores de referência dos 17 modos, máscara no compositor (inclusive animada), camada de ajuste (opacidade, máscara, duração, camada acima não afetada) e propriedades da máscara.
 - Pendente: alças bezier manuais na máscara livre; máscara de texto (a do OpenCut); camadas de ajuste também processam a área fora da máscara (custo, não resultado); nada testado no Windows.
 
-### F5. Desempenho (GPU)
+### F5. Desempenho (GPU) — feita, dez/2026
 - Compositor wgpu (o egui já usa wgpu), com efeitos como passes, no modelo do `crates/effects` do OpenCut. A CPU fica como alternativa e como referência dos testes de ouro.
 - Proxies automáticos para 4K/HEVC e cache de miniaturas.
+
+Como ficou a F5:
+- O compositor virou plano + execução: `compose::plan` resolve o projeto (camadas, keyframes, animações, transições, imagens, textos, máscaras) e o plano é desenhado pela CPU (`run_cpu`, o código de antes) ou pela placa (`vedit/gpu.rs`). Assim os dois caminhos nunca divergem na lógica, só nas contas de pixel.
+- Placa: wgpu 27 (a mesma do egui), DirectX 12 ou Vulkan no Windows, Vulkan ou OpenGL no Linux; um dispositivo por processo, com a melhor placa (dedicada > integrada); rasterizadores de software (WARP, llvmpipe) são recusados, porque perdem para a CPU dividindo o processador com a decodificação.
+- Passos (WGSL): composição de camada (transformação inversa, cobertura de borda, as 17 mesclagens, máscaras por SDF — retângulo, elipse, cinema e divisão calculados no shader, polígonos pela grade de distâncias enviada como textura), cor (fundo verde, ajustes, filtros, LUT 3D, P&B, sépia, VHS, vinheta, escurecer/clarear das transições), desfoque igual ao da CPU (pré-multiplica, reduz pela metade, 3× caixa, amplia), brilho e deslocamento de cor do VHS. O glitch continua na CPU (só a camada que o usa).
+- Texturas de imagens, textos e formas ficam guardadas enquanto o `Arc` existir; quadros de vídeo são enviados a cada quadro; texturas de trabalho voltam a um *pool*.
+- Alternativa automática: qualquer erro do driver, de validação ou pânico desliga a placa no processo e o quadro sai pela CPU (aviso no menu Desempenho). Opção do usuário para desligar; `FILUME_GPU=off|force`.
+- Testes de ouro: 30 casos (transformações, 17 mesclagens, todas as máscaras, cada efeito na camada e na camada de ajuste, fundo desfocado, transições) comparando placa × CPU; diferença máxima medida de 3 níveis em 255, média ≤ 0,09. Sem placa, os testes avisam e passam.
+- Medida (aqui, só com llvmpipe, sem placa real): 1080p com 4 camadas + ajuste, CPU 137 ms, llvmpipe 86 ms. Numa placa real o esperado é bem menos, mas não foi medido.
+- Proxies (`vedit/proxy.rs`): vídeos 4K, ou H.265/AV1/VP9/ProRes/50-60 qps acima de 720p, ganham em segundo plano uma cópia H.264 de 1280 px (GOP de 2 s) em `<dados>/cache/fimotion/proxies`, identificada por caminho + tamanho + data. A prévia e a tira de miniaturas usam o proxy assim que fica pronto; a exportação lê sempre o original. O núcleo C++ passou a informar o codec (`FlVMediaInfo.codec`).
+- Cache em disco das miniaturas da tira (um pacote por arquivo) e dos picos da forma de onda: reabrir um projeto não decodifica tudo de novo. Limites: 20 GB de proxies, 400 MB de miniaturas (sai o mais antigo).
+- Interface: botão Desempenho na barra do palco (placa usada, liga/desliga placa e proxies, situação de cada proxy com anel de progresso, tamanho do cache e "Limpar o cache").
+- Pendente: prévia sem cópia de volta para a CPU (textura compartilhada com o egui-wgpu); decodificação por hardware; encoder de hardware; nada testado no Windows nem numa placa real.
 
 ### F6. Texto, legendas e áudio
 - Legendas automáticas (whisper, que já existe no FiVID) dentro do editor, numa trilha de legendas, com estilos prontos; importar e exportar SRT/ASS.

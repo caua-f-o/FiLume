@@ -929,6 +929,7 @@ pub struct FlVMediaInfo {
     pub fps: c_double,
     pub has_video: i32,
     pub has_audio: i32,
+    pub codec: i32,
 }
 #[repr(C)]
 pub struct FlVReader {

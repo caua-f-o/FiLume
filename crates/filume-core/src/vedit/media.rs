@@ -39,6 +39,8 @@ pub struct MediaInfo {
     pub fps: f64,
     pub has_video: bool,
     pub has_audio: bool,
+    /// 0 outro, 1 H.264, 2 H.265, 3 AV1, 4 VP9, 5 ProRes
+    pub codec: i32,
 }
 
 /// Quadros de um vídeo em qualquer instante.
@@ -66,6 +68,7 @@ impl Reader {
                 fps: mi.fps,
                 has_video: mi.has_video != 0,
                 has_audio: mi.has_audio != 0,
+                codec: mi.codec,
             },
         })
     }

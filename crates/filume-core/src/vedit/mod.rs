@@ -3,6 +3,7 @@
 
 pub mod compose;
 pub mod fx;
+pub mod gpu;
 pub mod keyframe;
 pub mod mask;
 pub mod media;
@@ -10,6 +11,7 @@ pub mod migrate;
 pub mod mix;
 pub mod playback;
 pub mod project;
+pub mod proxy;
 pub mod props;
 pub mod render;
 pub mod text;

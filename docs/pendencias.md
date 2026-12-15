@@ -16,8 +16,7 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 Desde a separação, o FiMotion (`apps/filume-motion`) é só o editor. O player, o Dividir, o Comprimir, a legenda automática e a associação de vídeos ficaram no FiVID (`apps/filume-vid`).
 
-Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0 a F4 estão feitas (máscaras prontas e livre com suavizar/expandir/inverter e keyframes, camada de ajuste, 17 modos de mesclagem; keyframes por propriedade com curvas e editor de curvas, além de tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades; ripple, Navalha/Roll/Slip/Slide, J/K/L, I/O com inserir/sobrescrever/levantar/extrair, marcadores e capítulos, congelar, reverso, recuperar áudio, tira de quadros e forma de onda). Próximas:
-- F5. Compositor na GPU (wgpu) e proxies.
+Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0 a F5 estão feitas (compositor na placa de vídeo com queda automática para o processador, proxies de 4K/H.265, cache de miniaturas e formas de onda; máscaras prontas e livre com suavizar/expandir/inverter e keyframes, camada de ajuste, 17 modos de mesclagem; keyframes por propriedade com curvas e editor de curvas, além de tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades; ripple, Navalha/Roll/Slip/Slide, J/K/L, I/O com inserir/sobrescrever/levantar/extrair, marcadores e capítulos, congelar, reverso, recuperar áudio, tira de quadros e forma de onda). Próximas:
 - F6. Legendas automáticas no editor, SRT/ASS, editar pela transcrição, remover silêncios, áudio (crossfade, LUFS, ducking, RNNoise), sequência aninhada.
 
 Pendências da F0/F1:
@@ -44,8 +43,15 @@ Pendências da F4:
 - Na edição da máscara na prévia, a alça de canto pode ficar fora da área visível quando a máscara é maior que o clipe (use o painel).
 - Nada da F4 testado no Windows.
 
+Pendências da F5:
+- A placa de vídeo só foi testada com o rasterizador de software (llvmpipe, OpenGL) do Linux; nada testado no Windows, em DirectX 12 nem numa placa real.
+- A prévia lê o quadro da placa de volta para a memória e manda de novo ao egui (sem textura compartilhada).
+- O glitch roda na CPU (numa camada de ajuste com glitch, o quadro vai e volta da placa).
+- Decodificação e codificação continuam no processador (sem NVDEC/QSV/NVENC).
+- Proxies: só vídeo (o som vem do original); vídeos de taxa variável usam a taxa média.
+
 Pendências da E2, que entram nessas fases:
 - O áudio não faz crossfade nas transições (F6).
-- Os efeitos rodam só no processador, sem GPU (F5).
+- ~~Os efeitos rodam só no processador, sem GPU (F5).~~ Feito na F5.
 
 Ainda sem fase: texto para fala (Piper) e remoção de fundo de vídeo (pode reaproveitar o `engine-matte`); encoder de hardware (NVENC, QSV, AMF), GIF e corte vertical inteligente.

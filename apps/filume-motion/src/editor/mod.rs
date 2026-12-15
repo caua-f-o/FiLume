@@ -147,6 +147,8 @@ pub struct Editor {
     kstate: kframes::KState,
     /// Contexto ◆ das linhas do inspetor (do quadro atual).
     kfc: kframes::Kf,
+    /// Proxies prontos na última olhada (mudou: refaz a prévia).
+    proxies_seen: usize,
 }
 
 /// Pasta onde ficam os projetos gravados sozinhos.
@@ -217,6 +219,9 @@ pub fn fmt_len(us: i64) -> String {
 
 impl Editor {
     fn with_project(ctx: &egui::Context, project: Project, path: PathBuf) -> Editor {
+        // opções de desempenho (valem para a prévia e a exportação)
+        filume_core::vedit::gpu::set_enabled(core::settings::get_bool("motion.gpu", true));
+        filume_core::vedit::proxy::set_enabled(core::settings::get_bool("motion.proxies", true));
         let shared = Arc::new(project.clone());
         let mut e = Editor {
             logo: filume_ui::texture_from_png(ctx, "logo-motion", filume_ui::LOGO_MOTION_PNG),
@@ -258,6 +263,7 @@ impl Editor {
             shuttle_t: None,
             reverse_job: None,
             strips: strip::Strips::default(),
+            proxies_seen: 0,
             kstate: Default::default(),
             kfc: Default::default(),
         };
@@ -707,6 +713,24 @@ impl Editor {
         Some(s)
     }
 
+    /// Pede proxies dos vídeos do projeto e refaz a prévia quando um fica pronto.
+    fn proxies_tick(&mut self, ctx: &egui::Context) {
+        use filume_core::vedit::proxy;
+        if proxy::enabled() {
+            for a in &self.project.assets {
+                if a.kind == filume_core::vedit::AssetKind::Video && a.has_video && !a.missing {
+                    let c = ctx.clone();
+                    proxy::request(&a.path, move || c.request_repaint());
+                }
+            }
+        }
+        let n = proxy::ready_count();
+        if n != self.proxies_seen {
+            self.proxies_seen = n;
+            self.preview_key = None;
+        }
+    }
+
     fn set_magnet(&mut self, on: bool) {
         self.magnet = on;
         let _ = core::settings::set_bool("motion.editor.ima", on);
@@ -860,6 +884,7 @@ impl Editor {
             self.shuttle_tick(ctx);
             self.reverse_tick(ctx);
             self.strips.begin(ctx);
+            self.proxies_tick(ctx);
             let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
             if !dropped.is_empty() {
                 let projects: Vec<&PathBuf> = dropped.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(PROJECT_EXT))).collect();

@@ -14,7 +14,11 @@ use std::sync::Arc;
 /// Leitores e imagens em uso (um leitor por item, para trechos do mesmo
 /// arquivo não ficarem buscando um no lugar do outro).
 pub struct Sources {
-    readers: HashMap<u64, (Reader, u64)>,
+    /// Estado do compositor na placa de vídeo (texturas guardadas).
+    pub(crate) gpu: Option<super::gpu::State>,
+    /// Pode usar a placa de vídeo (falso = sempre a CPU).
+    pub allow_gpu: bool,
+    readers: HashMap<u64, (Reader, u64, bool)>,
     failed: HashMap<u64, String>,
     images: HashMap<u64, Arc<Frame>>,
     scaled: HashMap<(u64, u32, u32), Arc<Frame>>,
@@ -28,6 +32,8 @@ pub struct Sources {
 impl Sources {
     pub fn new(hq: bool) -> Sources {
         Sources {
+            gpu: None,
+            allow_gpu: true,
             readers: HashMap::new(),
             failed: HashMap::new(),
             images: HashMap::new(),
@@ -49,10 +55,19 @@ impl Sources {
             return None;
         }
         let tick = self.tick;
+        // prévia: o proxy leve, se já estiver pronto (a exportação lê o original)
+        let proxy = if self.hq { None } else { super::proxy::ready(&asset.path) };
+        if self.readers.get(&item.id).is_some_and(|(_, _, p)| *p != proxy.is_some()) {
+            self.readers.remove(&item.id);
+        }
         if !self.readers.contains_key(&item.id) {
-            match Reader::open(&asset.path) {
+            let opened = match &proxy {
+                Some(pp) => Reader::open(pp).or_else(|_| Reader::open(&asset.path)),
+                None => Reader::open(&asset.path),
+            };
+            match opened {
                 Ok(r) => {
-                    self.readers.insert(item.id, (r, tick));
+                    self.readers.insert(item.id, (r, tick, proxy.is_some()));
                 }
                 Err(e) => {
                     self.failed.insert(asset.id, e);
@@ -60,7 +75,7 @@ impl Sources {
                 }
             }
         }
-        let (r, last) = self.readers.get_mut(&item.id)?;
+        let (r, last, _) = self.readers.get_mut(&item.id)?;
         *last = tick;
         // o último quadro do arquivo às vezes termina um pouco antes da duração anunciada
         r.frame(t_src.clamp(0, (asset.duration - 1).max(0)), max_w, max_h, self.hq).ok().map(|(f, _)| f)
@@ -144,7 +159,7 @@ impl Sources {
     /// Libera o que não foi usado nos últimos quadros.
     fn gc(&mut self) {
         let t = self.tick;
-        self.readers.retain(|_, (_, last)| t - *last < 90);
+        self.readers.retain(|_, (_, last, _)| t - *last < 90);
         self.texts.retain(|_, (_, last)| t - *last < 300);
         if self.scaled.len() > 32 {
             self.scaled.clear();
@@ -893,13 +908,70 @@ pub fn geometry_at(p: &Project, it: &Item, t: i64, w: f32, h: f32) -> Option<Geo
     Some(finish_geo(g, it, t, &m, w, h))
 }
 
-/// Quadro da timeline no instante `t`, no tamanho `w` × `h`.
+/// Fundo do quadro.
+pub(crate) enum Bg {
+    Color([u8; 3]),
+    Image(Frame),
+}
+
+/// Uma camada pronta para desenhar (tudo o que depende do projeto já resolvido).
+pub(crate) struct LayerOp {
+    /// O item com os valores do instante (keyframes aplicados).
+    pub it: Item,
+    /// Imagem da camada (`None` na camada de ajuste, que usa o quadro até aqui).
+    pub img: Option<Arc<Frame>>,
+    pub g: Geo,
+    pub op: f32,
+    pub ex: Extra,
+    /// Passa pelos efeitos de pixel.
+    pub fx: bool,
+    /// Pixels da imagem por pixel da tela.
+    pub k: f32,
+    pub lut: Option<Arc<Lut3>>,
+    pub mask: Option<Prepared>,
+    pub clip: Option<[f32; 4]>,
+    /// Tempo dentro do item (µs).
+    pub tl: i64,
+}
+
+/// O quadro decidido, antes de desenhar.
+pub(crate) struct Plan {
+    pub w: u32,
+    pub h: u32,
+    pub bg: Bg,
+    pub layers: Vec<LayerOp>,
+}
+
+/// Quadro da timeline no instante `t`, no tamanho `w` × `h`. Usa a placa de
+/// vídeo quando dá (ver `gpu`); senão, ou se ela falhar, a CPU.
 pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame {
     src.tick += 1;
+    let plan = plan(p, t, w, h, src);
+    let out = match super::gpu::try_render(&plan, src) {
+        Some(f) => f,
+        None => run_cpu(plan),
+    };
+    if src.tick % 30 == 0 {
+        src.gc();
+    }
+    out
+}
+
+/// Sempre na CPU (referência dos testes de ouro da placa de vídeo).
+pub fn compose_cpu(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame {
+    src.tick += 1;
+    let out = run_cpu(plan(p, t, w, h, src));
+    if src.tick % 30 == 0 {
+        src.gc();
+    }
+    out
+}
+
+pub(crate) fn plan(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Plan {
     let (wf, hf) = (w as f32, h as f32);
     let layers = layers_at(p, t);
-    let mut out = match p.canvas.background {
-        Background::Color(c) => Frame::filled(w, h, [c[0], c[1], c[2], 255]),
+    let bg = match p.canvas.background {
+        Background::Color(c) => Bg::Color([c[0], c[1], c[2]]),
         Background::Blur => {
             let mut base = Frame::filled(w, h, [0, 0, 0, 255]);
             // o vídeo/foto de baixo, ampliado e desfocado
@@ -924,14 +996,14 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
                     }
                 }
             }
-            base
+            Bg::Image(base)
         }
     };
+    let mut ops = Vec::new();
     for (it0, roles) in layers {
         // keyframes: o item com os valores deste instante
-        let itc = it0.at(t);
-        let it: &Item = &itc;
-        let m = mods_at(it, roles, t, wf, hf);
+        let it: Item = it0.at(t).into_owned();
+        let m = mods_at(&it, roles, t, wf, hf);
         if m.skip {
             continue;
         }
@@ -942,58 +1014,70 @@ pub fn compose(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Frame 
             continue;
         }
         let ex = Extra { dark: m.dark, light: m.light, blur: m.blur };
+        let tl = t - it.start;
         if it.is_adjust() {
             // camada de ajuste: o quadro até aqui, ajustado, volta por cima
-            if !fx::active(it) && ex.dark <= 0.0 && ex.light <= 0.0 && ex.blur <= 0.3 && it.blend == Blend::Normal {
+            if !fx::active(&it) && ex.dark <= 0.0 && ex.light <= 0.0 && ex.blur <= 0.3 && it.blend == Blend::Normal {
                 continue;
             }
             let lut = it.lut.as_ref().and_then(|l| src.lut(&l.path));
-            let adjusted = fx::apply(&out, it, t - it.start, lut.as_deref(), ex, 1.0, wf.min(hf));
             let mask = it.mask.as_ref().map(|mk| mk.prepare(wf, hf));
-            draw_masked(&mut out, &adjusted, &full_geo(wf, hf), op, it.blend, m.clip, mask.as_ref());
+            ops.push(LayerOp { img: None, g: full_geo(wf, hf), op, ex, fx: true, k: 1.0, lut, mask, clip: m.clip, tl, it });
             continue;
         }
         let (img, g, generated) = match &it.kind {
             ItemKind::Text { text, style, .. } => {
                 let px = style.size * hf * it.tf.scale.max(0.01);
                 let img = src.text(text, style, px, m.letters);
-                let Some(g) = geometry(p, it, wf, hf, Some((img.w as f32, img.h as f32))) else { continue };
-                (img, finish_geo(g, it, t, &m, wf, hf), true)
+                let Some(g) = geometry(p, &it, wf, hf, Some((img.w as f32, img.h as f32))) else { continue };
+                (img, finish_geo(g, &it, t, &m, wf, hf), true)
             }
             ItemKind::Adjust { .. } => continue,
             ItemKind::Shape { shape, .. } => {
                 let (sw, sh, border) = shape_size(shape, wf, hf, it.tf.scale);
                 let img = src.shape(shape, sw, sh, border);
-                let Some(g) = geometry(p, it, wf, hf, Some((sw, sh))) else { continue };
-                (img, finish_geo(g, it, t, &m, wf, hf), true)
+                let Some(g) = geometry(p, &it, wf, hf, Some((sw, sh))) else { continue };
+                (img, finish_geo(g, &it, t, &m, wf, hf), true)
             }
             _ => {
-                let Some(g) = geometry(p, it, wf, hf, None) else { continue };
-                let g = finish_geo(g, it, t, &m, wf, hf);
-                let Some(img) = layer_image(p, it, t, &g, src) else { continue };
+                let Some(g) = geometry(p, &it, wf, hf, None) else { continue };
+                let g = finish_geo(g, &it, t, &m, wf, hf);
+                let Some(img) = layer_image(p, &it, t, &g, src) else { continue };
                 (img, g, false)
             }
         };
         let mut g = g;
-        let img = if fx::active(it) || ex.dark > 0.0 || ex.light > 0.0 || ex.blur > 0.3 {
-            let lut = it.lut.as_ref().and_then(|l| src.lut(&l.path));
-            // pixels da imagem por pixel da tela
-            let shown_w = 2.0 * g.hw / (g.u1 - g.u0).max(0.01);
-            let k = img.w as f32 / shown_w.max(1.0);
-            Arc::new(fx::apply(&img, it, t - it.start, lut.as_deref(), ex, k, wf.min(hf)))
-        } else {
-            img
-        };
+        let use_fx = fx::active(&it) || ex.dark > 0.0 || ex.light > 0.0 || ex.blur > 0.3;
+        let lut = if use_fx { it.lut.as_ref().and_then(|l| src.lut(&l.path)) } else { None };
+        // pixels da imagem por pixel da tela
+        let shown_w = 2.0 * g.hw / (g.u1 - g.u0).max(0.01);
+        let k = img.w as f32 / shown_w.max(1.0);
         if generated && g.rot.rem_euclid(360.0).abs() < 0.01 && (m.scale - 1.0).abs() < 1e-4 {
             // alinhado aos pixels: o texto sai nítido (sem reamostrar)
             g.cx = (g.cx - g.hw).round() + g.hw;
             g.cy = (g.cy - g.hh).round() + g.hh;
         }
         let mask = it.mask.as_ref().map(|mk| mk.prepare(2.0 * g.hw, 2.0 * g.hh));
-        draw_masked(&mut out, &img, &g, op, it.blend, m.clip, mask.as_ref());
+        ops.push(LayerOp { img: Some(img), g, op, ex, fx: use_fx, k, lut, mask, clip: m.clip, tl, it });
     }
-    if src.tick % 30 == 0 {
-        src.gc();
+    Plan { w, h, bg, layers: ops }
+}
+
+/// Desenha o plano na CPU.
+pub(crate) fn run_cpu(plan: Plan) -> Frame {
+    let (w, h) = (plan.w, plan.h);
+    let short = (w as f32).min(h as f32);
+    let mut out = match plan.bg {
+        Bg::Color(c) => Frame::filled(w, h, [c[0], c[1], c[2], 255]),
+        Bg::Image(f) => f,
+    };
+    for l in plan.layers {
+        let img = match l.img {
+            None => Arc::new(fx::apply(&out, &l.it, l.tl, l.lut.as_deref(), l.ex, 1.0, short)),
+            Some(img) if l.fx => Arc::new(fx::apply(&img, &l.it, l.tl, l.lut.as_deref(), l.ex, l.k, short)),
+            Some(img) => img,
+        };
+        draw_masked(&mut out, &img, &l.g, l.op, l.it.blend, l.clip, l.mask.as_ref());
     }
     out
 }

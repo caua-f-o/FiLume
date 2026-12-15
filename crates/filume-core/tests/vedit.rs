@@ -335,3 +335,71 @@ fn reverse_freeze_and_chapters() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// F5: proxy de um vídeo pesado (2560×1440 H.265): gerado em segundo plano,
+/// 1280 px de lado maior, H.264, com os mesmos quadros nos mesmos instantes.
+#[test]
+fn proxy_for_heavy_video() {
+    use filume_core::vedit::proxy;
+    if !ready() {
+        return;
+    }
+    let d = std::env::temp_dir().join(format!("fimotion-proxy-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    std::env::set_var("FILUME_CACHE", d.join("cache"));
+    let (bw, bh, n) = (2560u32, 1440u32, 30u32);
+    let src = d.join("pesado.mp4");
+    let mut w = Writer::create(
+        &src,
+        &WriterOptions { width: bw, height: bh, fps_num: FPS, fps_den: 1, hevc: true, crf: 18, speed: 0, audio_kbps: 0, chapters: Vec::new() },
+    )
+    .unwrap();
+    for i in 0..n {
+        let c = color(i);
+        let px: Vec<u8> = (0..bw * bh).flat_map(|_| [c[0], c[1], c[2], 255]).collect();
+        w.video(&px).unwrap();
+    }
+    w.finish().unwrap();
+    let light = d.join("leve.mp4");
+    make_source(&light);
+
+    proxy::request(&src, || {});
+    proxy::request(&light, || {});
+    let t0 = std::time::Instant::now();
+    let pp = loop {
+        match proxy::state(&src) {
+            Some(proxy::State::Ready(p)) => break p,
+            Some(proxy::State::Failed(e)) => panic!("proxy falhou: {e}"),
+            _ => {}
+        }
+        assert!(t0.elapsed().as_secs() < 300, "proxy demorou demais");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    eprintln!("proxy em {:.1} s", t0.elapsed().as_secs_f64());
+    while matches!(proxy::state(&light), Some(proxy::State::Queued | proxy::State::Making(_))) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(proxy::state(&light), Some(proxy::State::NotNeeded));
+    assert_eq!(proxy::ready(&src), Some(pp.clone()));
+    let mut r = Reader::open(&pp).unwrap();
+    assert_eq!((r.info.width, r.info.height, r.info.codec), (1280, 720, 1));
+    assert!((r.info.duration_us - SEC).abs() < 60_000, "{}", r.info.duration_us);
+    for i in [0u32, 7, 15, 29] {
+        let t = i as i64 * SEC / FPS as i64 + 500;
+        let (f, _) = r.frame(t, 1280, 720, false).unwrap();
+        assert_eq!(which(&center(&f)), Some(i), "quadro {i}");
+    }
+    // a prévia usa o proxy; a exportação (hq) o original — os dois mostram o mesmo quadro
+    let mut p = Project::new("proxy");
+    let a = p.import(&src).unwrap();
+    let asset = p.asset(a).unwrap().clone();
+    p.place(Item::new(1, 0, ItemKind::Media { asset: a, video: true, audio: false, src_in: 0, src_out: asset.duration }), 0);
+    for hq in [false, true] {
+        let mut s = filume_core::vedit::compose::Sources::new(hq);
+        let f = filume_core::vedit::compose::compose(&p, 15 * SEC / FPS as i64, 320, 180, &mut s);
+        assert_eq!(which(&center(&f)), Some(15), "hq={hq}");
+    }
+    // pedir de novo numa "nova sessão" acha o arquivo pronto em disco
+    assert!(proxy::cache_size() > 0);
+    let _ = std::fs::remove_dir_all(&d);
+}

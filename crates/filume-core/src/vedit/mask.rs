@@ -270,6 +270,47 @@ impl Grid {
     }
 }
 
+/// Parâmetros da máscara para o compositor da placa de vídeo.
+pub struct GpuMask<'a> {
+    /// tipo (0 retângulo, 1 elipse, 2 cinema, 3 divisão, 4 polígono), cx, cy, hx,
+    /// hy, sin, cos, arredondar, suavizar, expandir, inverter, (livre)
+    pub head: [f32; 12],
+    pub bbox: [f32; 4],
+    /// Grade de distâncias: x0, y0, passo, nx, ny e os valores.
+    pub grid: Option<(f32, f32, f32, u32, u32, &'a [f32])>,
+}
+
+impl Prepared {
+    pub fn gpu(&self) -> GpuMask<'_> {
+        let kind = match self.kind {
+            MaskKind::Rect => 0.0,
+            MaskKind::Ellipse => 1.0,
+            MaskKind::Cinema => 2.0,
+            MaskKind::Split => 3.0,
+            _ => 4.0,
+        };
+        let has_poly = if self.grid.is_some() { 1.0 } else { 0.0 };
+        GpuMask {
+            head: [
+                kind,
+                self.cx,
+                self.cy,
+                self.hx,
+                self.hy,
+                self.sin,
+                self.cos,
+                self.round,
+                self.feather,
+                self.expand,
+                if self.invert { 1.0 } else { 0.0 },
+                has_poly,
+            ],
+            bbox: self.bbox,
+            grid: self.grid.as_ref().map(|g| (g.x0, g.y0, g.step, g.nx as u32, g.ny as u32, &g.d[..])),
+        }
+    }
+}
+
 impl Prepared {
     /// Espaço da máscara → espaço da camada (centro em 0, 0).
     pub fn to_layer(&self, x: f32, y: f32) -> (f32, f32) {

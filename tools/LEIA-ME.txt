@@ -352,6 +352,14 @@ FIMOTION (EDITOR DE VÍDEO)
       forte; Diferença, Exclusão; Matiz, Saturação, Cor, Luminosidade.
       As fórmulas são as do padrão W3C, as mesmas de Premiere, CapCut e
       navegadores.
+    - Desempenho (botão de medidor na barra do palco): a prévia e a
+      exportação são desenhadas na placa de vídeo (DirectX 12 ou Vulkan)
+      quando há uma compatível; se ela falhar, o FiMotion volta sozinho ao
+      processador. Vídeos 4K e H.265 ganham em segundo plano uma cópia
+      leve (proxy) usada só na prévia; a exportação usa sempre o arquivo
+      original. Miniaturas e formas de onda ficam guardadas para abrir o
+      projeto mais rápido. O mesmo menu desliga a placa ou os proxies e
+      limpa o cache.
     - Palco: clique num item para selecionar; arraste para mover (gruda no
       centro), cantos para o tamanho, a alça de cima para girar (gruda em
       90°; com Shift, de 15 em 15°). Espaço toca/pausa, ← → andam um quadro
