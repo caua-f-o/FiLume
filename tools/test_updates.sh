@@ -6,7 +6,10 @@
 # SHA de cada arquivo, atualização parcial (só o que mudou, arquivo removido
 # some), download corrompido recusado sem mexer em nada, e migração de um
 # pacote completo antigo (sem modules.json, com FiVideo.exe e sem o FiVID: o
-# player antigo vira o editor FiMotion e o FiVID vem junto).
+# player antigo vira o editor FiMotion e o FiVID vem junto), o canal de
+# módulos (servidor/modulos; sem ele, a cópia do manifesto na raiz, como
+# releases/latest), a mudança dos módulos de uma versão numerada antiga para o
+# canal e o pacote completo (nada a baixar de novo).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SRC=${1:-dist/FiLume}
@@ -42,12 +45,18 @@ if curl -s -o /dev/null "$BASE/"; then echo "porta $PORT já em uso"; exit 1; fi
 mkdir -p "$W/srv"
 RATE_MB=15 python3 "$W/server.py" "$W/srv" "$PORT" & SRV=$!; sleep 0.5
 
+CH=modulos
 stage() { # stage <n>: cópia da pasta montada
   cp -a "$SRC" "$W/stage$1"; rm -f "$W/stage$1/modules.json"
 }
-release() { # release <stage> <versão (rótulo)> <anterior>
-  python3 tools/release.py --stage "$W/$1" --version "$2" --out "$W/srv/V$2" --previous "$3" --base-url "$BASE" | grep -E 'build|inicial'
-  cp "$W/srv/V$2/filume-manifest.json" "$W/srv/"
+release() { # release <stage> <versão (rótulo)> <anterior>: como o publish_release.sh
+  rm -rf "$W/out"
+  python3 tools/release.py --stage "$W/$1" --version "$2" --out "$W/out" --previous "$3" --base-url "$BASE" --no-complete | grep -E 'build|inicial|canal'
+  mkdir -p "$W/srv/$CH" "$W/srv/V$2"
+  while read -r z; do [ -z "$z" ] || cp "$W/out/$z" "$W/srv/$CH/"; done <"$W/out/modulos.txt"
+  cp "$W/out/filume-manifest.json" "$W/srv/$CH/"
+  cp "$W/out/filume-manifest.json" "$W/out"/FiLume-*-win-x64.zip "$W/srv/V$2/"
+  cp "$W/out/filume-manifest.json" "$W/srv/"   # cópia na versão mais recente
 }
 e2e() { # e2e <fase> <stage> <pasta instalada> [env extra...]
   local f=$1 s=$2 d=$3; shift 3
@@ -55,8 +64,9 @@ e2e() { # e2e <fase> <stage> <pasta instalada> [env extra...]
     cargo test -q -p filume-core --lib modules::tests::e2e -- --nocapture 2>&1 | grep -vE '^$|^running|filtered out'
 }
 
-echo "== 1.0: pacote inicial + instalar tudo (cancelando no meio)"
+echo "== 1.0: pacote inicial + instalar tudo (cancelando no meio; canal ainda sem manifesto: usa a cópia)"
 stage 1; release stage1 1.0 none
+rm "$W/srv/$CH/filume-manifest.json"
 mkdir "$W/inst"; (cd "$W/inst" && unzip -q "$W/srv/V1.0/FiLume-1.0-win-x64.zip")
 e2e 1 stage1 "$W/inst/FiLume"
 
@@ -64,14 +74,18 @@ echo "== 1.0.1: FiVID mudou e um arquivo do motor de PDF saiu"
 stage 2; printf v101 >>"$W/stage2/FiVID.exe"
 GONE=$(cd "$W/stage2" && find engines/naps2 -name '*.txt' | sort | head -1); rm "$W/stage2/$GONE"
 release stage2 1.0.1 "$W/srv/filume-manifest.json"
+cmp "$W/srv/$CH/filume-manifest.json" "$W/out/filume-manifest.json"
+# o canal guarda os builds novos ao lado dos antigos, com nomes diferentes
+ls "$W/srv/$CH" | grep -q '^fivid-1.0.1-b2.zip$' && ls "$W/srv/$CH" | grep -q '^fivid-1.0-b1.zip$'
+echo "x" >"$W/srv/filume-manifest.json"   # cópia velha/estragada: a central lê o canal
 e2e 2 stage2 "$W/inst/FiLume" FILUME_E2E_EXPECT=fivid,engine-naps2 FILUME_E2E_GONE="$GONE"
 
 echo "== 1.0.2: download corrompido"
 stage 3; printf v102 >>"$W/stage3/FiVID.exe"; rm "$W/stage3/$GONE"
-release stage3 1.0.2 "$W/srv/filume-manifest.json"
-python3 - "$W/srv/V1.0.2" <<'EOF'
+release stage3 1.0.2 "$W/srv/$CH/filume-manifest.json"
+python3 - "$W/srv/$CH" <<'EOF'
 import sys, glob
-p = glob.glob(sys.argv[1] + '/fivid-*.zip')[0]; b = bytearray(open(p, 'rb').read()); b[len(b) // 2] ^= 0xFF; open(p, 'wb').write(b)
+p = glob.glob(sys.argv[1] + '/fivid-1.0.2-*.zip')[0]; b = bytearray(open(p, 'rb').read()); b[len(b) // 2] ^= 0xFF; open(p, 'wb').write(b)
 EOF
 e2e 3 stage2 "$W/inst/FiLume"
 
@@ -104,6 +118,30 @@ WANT=$(python3 "$W/want.py" "$W/srv/filume-manifest.json" "$W/legacy")
 e2e 2 stage3 "$W/legacy" FILUME_E2E_EXPECT="$WANT" FILUME_E2E_GONE="FiVideo.exe,$GONE"
 [ -f "$W/legacy/FiVID.exe" ] && [ -f "$W/legacy/FiMotion.exe" ]
 diff <(cd "$W/stage3" && find . -type f | sort) <(cd "$W/legacy" && find . -type f ! -name modules.json | sort)
+echo "== versão numerada antiga (módulos dentro de V0.9) → canal"
+rm -rf "$W/old"; python3 tools/release.py --stage "$W/stage1" --version 0.9 --out "$W/old" --previous none --base-url "$BASE" --no-complete >/dev/null
+mkdir -p "$W/srv/V0.9"; cp "$W/old"/*.zip "$W/srv/V0.9/"
+sed -i "s#$BASE/$CH/#$BASE/V0.9/#" "$W/old/filume-manifest.json"
+rm -rf "$W/mig"; python3 tools/release.py --stage "$W/stage1" --version 0.9.1 --out "$W/mig" --previous "$W/old/filume-manifest.json" --base-url "$BASE" --no-complete | grep -c 'copiado para o canal'
+python3 - "$W/old/filume-manifest.json" "$W/mig" "$BASE/$CH/" <<'EOF'
+import json, os, sys
+old = {x["id"]: x for x in json.load(open(sys.argv[1]))["modules"]}
+new = json.load(open(sys.argv[2] + "/filume-manifest.json"))["modules"]
+pub = open(sys.argv[2] + "/modulos.txt").read().split()
+for x in new:
+    o = old[x["id"]]
+    assert x["url"].startswith(sys.argv[3]), x["url"]
+    assert x["build"] == o["build"] and x["sha256"] == o["sha256"], x["id"]
+    name = x["url"].rsplit("/", 1)[1]
+    assert name == o["url"].rsplit("/", 1)[1] and name in pub and os.path.exists(sys.argv[2] + "/" + name)
+print(f"{len(new)} módulos passaram para o canal com o mesmo build e SHA")
+EOF
+echo "== pacote completo (tudo instalado e registrado, menos o opcional)"
+rm -rf "$W/full"; python3 tools/release.py --stage "$W/stage3" --version 1.0.2 --out "$W/full" --previous "$W/srv/V1.0.1/filume-manifest.json" --base-url "$BASE" | grep -E 'completo'
+cp "$W/full/filume-manifest.json" "$W/srv/$CH/"   # o mesmo do canal (zips determinísticos)
+mkdir "$W/fullinst"; (cd "$W/fullinst" && unzip -q "$W/full/FiLume-1.0.2-win-x64-completo.zip")
+! ls "$W/fullinst/FiLume/engines/ai/faces" 2>/dev/null
+e2e 4 stage3 "$W/fullinst/FiLume"
 echo "== desenvolvimento: módulos numa pasta local (FiLume-modulos ao lado de FiLume)"
 mkdir -p "$W/dev/FiLume-modulos"
 python3 tools/release.py --dev --stage "$W/stage1" --version 1.0.0 --out "$W/dev/FiLume-modulos" | grep -E 'build|inicial'

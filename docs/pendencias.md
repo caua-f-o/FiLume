@@ -2,6 +2,11 @@
 
 Itens separados para adicionar mais tarde. Nada aqui está começado.
 
+## Publicação
+
+- Canal de módulos (versão fixa `modulos` no GitHub) e pacote completo para uso sem internet: feitos e testados com o servidor local (`tools/test_updates.sh`). O `tools/publish_release.sh` ainda não rodou contra o GitHub de verdade; ele só roda quando for "publicar". Na primeira vez, cria o canal e copia para ele os módulos que estão na V1.0, com o mesmo conteúdo.
+- O FiPDF não oferece instalar o motor de PDF quando ele falta (os outros apps já oferecem os motores deles). Isso não acontece pela central nem pelo pacote completo, mas vale fazer.
+
 ## FiIMG
 
 ### U5. Restauração de rostos: feita

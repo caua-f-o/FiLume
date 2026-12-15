@@ -10,11 +10,13 @@
 #   FiLume-modulos/            manifesto + módulos (acumula os builds)
 #   FiLume-dev-win-x64.zip     FiLume/ (só a central) + FiLume-modulos/
 #
-# PUBLICAR=1: versão para o GitHub (tag V<versão>, ex.: V1.0). Saída em
-# dist/release (lista em publicar.txt; ver tools/publish_release.sh).
-#   ANTERIOR=<manifesto>  manifesto anterior (padrão: o publicado no GitHub)
+# PUBLICAR=1: versão para o GitHub. Saída em dist/release (ver
+# tools/publish_release.sh): os .zip novos dos módulos para o canal "modulos"
+# (lista em modulos.txt) e, para a versão V<versão> (ex.: V1.0), o pacote
+# inicial (só a central), o pacote completo (uso sem internet) e a cópia do
+# manifesto (lista em publicar.txt).
+#   ANTERIOR=<manifesto>  manifesto anterior (padrão: o do canal no GitHub)
 #   NOTAS="texto"         notas da versão (padrão: as do manifesto anterior, se for a mesma versão)
-#   COMPLETO=1            também gera o pacote completo (tudo num .zip, para uso sem internet)
 #
 # Estrutura montada em dist/FiLume (cada parte vira um módulo, ver tools/release.py):
 #   FiLume/
@@ -34,8 +36,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NAPS2_DIR="${1:?informe a pasta do NAPS2 portátil extraído}"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)
-LABEL=$(echo "$VERSION" | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/')   # 1.0.0 -> 1.0 (tag V1.0)
-OUT_ZIP="$ROOT/dist/FiLume-$LABEL-completo-win-x64.zip"
 TARGET=x86_64-pc-windows-gnu
 
 PUBLICAR="${PUBLICAR:-0}"
@@ -131,8 +131,3 @@ rm -rf "$ROOT/dist/release"
 python3 "$ROOT/tools/release.py" --stage "$STAGE" --version "$VERSION" --out "$ROOT/dist/release" \
   ${ANTERIOR:+--previous "$ANTERIOR"} ${NOTAS:+--notes "$NOTAS"}
 bash "$ROOT/tools/source_zip.sh"
-if [ "${COMPLETO:-0}" = 1 ]; then
-  rm -f "$OUT_ZIP"
-  (cd "$ROOT/dist" && zip -qr -9 "$OUT_ZIP" FiLume)
-  echo "Pacote completo: $OUT_ZIP ($(du -h "$OUT_ZIP" | cut -f1))"
-fi

@@ -19,16 +19,23 @@ reconhece qualquer arquivo e o abre no app certo, e os apps do ecossistema.
 Em [Releases](https://github.com/caua-f-o/FiLume/releases/latest), baixe
 `FiLume-<versão>-win-x64.zip`, extraia e abra `FiLume.exe`. O pacote inicial
 traz só a central; os apps e motores são baixados por ela quando você quiser
-(Apps › Componentes). Detalhes em `tools/LEIA-ME.txt`.
+(Apps › Componentes). Sem internet, use `FiLume-<versão>-win-x64-completo.zip`,
+que já vem com tudo. Detalhes em `tools/LEIA-ME.txt`.
+
+Os apps e motores moram no [canal de módulos](https://github.com/caua-f-o/FiLume/releases/tag/modulos),
+uma versão fixa separada das versões numeradas: dá para atualizar um app sem
+lançar uma versão nova da central.
 
 ## Compilar
 
 Núcleo em C++ (`core/`) e apps em Rust/egui (`apps/`, `crates/`).
 Compilação cruzada para Windows a partir do Linux (MinGW):
 
-    tools/package.sh <pasta do NAPS2 portátil>   # monta dist/FiLume e dist/release
+    tools/package.sh <pasta do NAPS2 portátil>   # versão de desenvolvimento (dist/dev)
+    PUBLICAR=1 tools/package.sh <pasta>         # monta dist/release para o GitHub
     tools/test_updates.sh                       # testa instalação/atualização
-    tools/publish_release.sh                    # publica dist/release no GitHub
+    tools/publish_release.sh                    # versão nova: módulos no canal + V<versão>
+    SO_MODULOS=1 tools/publish_release.sh       # só apps/motores, sem versão nova da central
 
 ## Licença
 

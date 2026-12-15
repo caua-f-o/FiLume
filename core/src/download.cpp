@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -229,16 +230,25 @@ int fl_download(const char* url, const char* dest, const char* sha256, FlDownloa
   // curl em segundo plano; o progresso é o tamanho do arquivo parcial
   std::atomic<bool> finished{false};
   int rc = -1;
-  std::string cmd = "curl -sSfL --retry 2 -C - -o '" + part + "' '" + url + "' 2>/dev/null";
+  long http = 0;  // código HTTP da última resposta (como o "o servidor respondeu" do Windows)
+  std::string cmd = "curl -sSfL --retry 2 -C - -w '%{http_code}' -o '" + part + "' '" + url + "' 2>/dev/null";
+  auto run = [&] {
+    http = 0;
+    FILE* pp = popen(cmd.c_str(), "r");
+    if (!pp) return -1;
+    char code[16] = {0};
+    if (fgets(code, sizeof code, pp)) http = std::strtol(code, nullptr, 10);
+    return pclose(pp);
+  };
   std::thread t([&] {
-    rc = std::system(cmd.c_str());
+    rc = run();
     finished = true;
   });
   while (!finished) {
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     if (progress && !progress(user, fl::file_exists(part) ? fl::file_size(part) : 0, 0)) {
       cancelled = true;
-      std::system("pkill -f 'curl -sSfL --retry 2 -C - -o' >/dev/null 2>&1");
+      std::system("pkill -f 'curl -sSfL --retry 2 -C - -w' >/dev/null 2>&1");
     }
   }
   t.join();
@@ -246,9 +256,13 @@ int fl_download(const char* url, const char* dest, const char* sha256, FlDownloa
   if (rc != 0 && have > 0 && !cancelled) {
     // o servidor não aceitou continuar: baixa do começo
     std::remove(part.c_str());
-    rc = std::system(cmd.c_str());
+    rc = run();
   }
   if (rc != 0) {
+    if (http >= 400) {
+      fl::set_error("o servidor respondeu " + std::to_string(http));
+      return -3;
+    }
     fl::set_error("não foi possível baixar o arquivo");
     return -2;
   }

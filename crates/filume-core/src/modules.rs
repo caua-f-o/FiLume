@@ -4,11 +4,15 @@
 //! FiVID, FiMotion) e os motores (NAPS2/PDFium, libmpv, whisper...) são módulos
 //! baixados sob demanda, e tudo se atualiza pelo mesmo caminho.
 //!
-//! Cada versão publicada no GitHub tem o arquivo `filume-manifest.json`, que
-//! lista os módulos: versão, número de compilação (`build`, só cresce),
+//! Os módulos ficam numa versão fixa do GitHub, a `modulos` (o canal de
+//! módulos): os .zip de cada compilação e o arquivo `filume-manifest.json`,
+//! que lista os módulos: versão, número de compilação (`build`, só cresce),
 //! endereço do .zip, tamanho e SHA-256, e de quais outros módulos depende.
-//! Um módulo que não mudou continua apontando para o .zip de uma versão
-//! anterior: só se baixa o que mudou.
+//! Um módulo que não mudou continua apontando para o mesmo .zip: só se baixa
+//! o que mudou. Os apps e motores podem ser atualizados sem uma versão nova
+//! da central. As versões numeradas (V1.0, V1.1...) trazem só os pacotes para
+//! baixar (a central e o completo) e uma cópia do manifesto, lida pelas
+//! centrais antigas e quando o canal não responde.
 //!
 //! Instalação:
 //! 1. baixa o .zip para `data/updates` (retoma se a conexão cair) e confere
@@ -32,6 +36,8 @@ use std::path::{Component, Path, PathBuf};
 /// Repositório oficial.
 pub const REPO: &str = "caua-f-o/FiLume";
 pub const MANIFEST_FILE: &str = "filume-manifest.json";
+/// Versão fixa do GitHub que guarda os módulos (o canal de módulos).
+pub const CHANNEL: &str = "modulos";
 const STATE_FILE: &str = "modules.json";
 const OLD_SUFFIX: &str = ".filume-old";
 const STAGING: &str = ".filume-staging";
@@ -84,12 +90,21 @@ pub fn source_label() -> String {
     }
 }
 
-/// Manifesto da versão mais recente.
+/// Manifesto atual: o do canal de módulos.
 pub fn manifest_url() -> String {
+    manifest_urls().remove(0)
+}
+
+/// Onde procurar o manifesto, em ordem: o canal de módulos e, se ele não
+/// existir, a cópia na versão mais recente (como nas centrais antigas).
+pub fn manifest_urls() -> Vec<String> {
     match source() {
-        Source::GitHub => format!("https://github.com/{REPO}/releases/latest/download/{MANIFEST_FILE}"),
-        Source::Http(b) => format!("{b}/{MANIFEST_FILE}"),
-        Source::Folder(d) => d.join(MANIFEST_FILE).display().to_string(),
+        Source::GitHub => vec![
+            format!("https://github.com/{REPO}/releases/download/{CHANNEL}/{MANIFEST_FILE}"),
+            format!("https://github.com/{REPO}/releases/latest/download/{MANIFEST_FILE}"),
+        ],
+        Source::Http(b) => vec![format!("{b}/{CHANNEL}/{MANIFEST_FILE}"), format!("{b}/{MANIFEST_FILE}")],
+        Source::Folder(d) => vec![d.join(MANIFEST_FILE).display().to_string()],
     }
 }
 
@@ -375,22 +390,26 @@ pub fn fetch_manifest() -> Result<Manifest> {
     let dest = dir.join(MANIFEST_FILE);
     let mut part = dest.clone().into_os_string();
     part.push(".part");
-    let _ = std::fs::remove_file(PathBuf::from(part)); // nunca retoma: é sempre o manifesto atual
-    let _ = std::fs::remove_file(&dest);
-    let url = to_c(&manifest_url());
+    let part = PathBuf::from(part);
     let d = path_c(&dest)?;
-    let r = unsafe { ffi::fl_download(url.as_ptr(), d.as_ptr(), std::ptr::null(), None, std::ptr::null_mut()) };
-    if r != 0 {
-        let e = last_error();
-        return Err(if e.contains("404") {
-            "Ainda não há nenhuma versão publicada para baixar.".into()
-        } else {
-            format!("Não foi possível consultar as atualizações: {e}")
-        });
+    // o canal primeiro; só um 404 (canal ainda não criado) passa para a cópia
+    for url in manifest_urls() {
+        let _ = std::fs::remove_file(&part); // nunca retoma: é sempre o manifesto atual
+        let _ = std::fs::remove_file(&dest);
+        let u = to_c(&url);
+        let r = unsafe { ffi::fl_download(u.as_ptr(), d.as_ptr(), std::ptr::null(), None, std::ptr::null_mut()) };
+        if r != 0 {
+            let e = last_error();
+            if e.contains("404") {
+                continue;
+            }
+            return Err(format!("Não foi possível consultar as atualizações: {e}"));
+        }
+        let text = std::fs::read_to_string(&dest).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&dest);
+        return Manifest::parse(&text);
     }
-    let text = std::fs::read_to_string(&dest).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(&dest);
-    Manifest::parse(&text)
+    Err("Ainda não há nenhuma versão publicada para baixar.".into())
 }
 
 /// Módulos instalados com versão nova publicada (e dependências novas que
@@ -1078,6 +1097,17 @@ mod tests {
                 assert_eq!(installed(), before);
                 for (f, h) in snapshot {
                     assert_eq!(crate::sha256_file(&root.join(&f)).unwrap(), h, "{f} mudou");
+                }
+            }
+            "4" => {
+                // pacote completo: tudo registrado, nada a baixar de novo; os
+                // opcionais que ficaram de fora instalam só a si mesmos
+                assert!(updates(&m, &before).is_empty(), "o completo já está atualizado: {}", ids(&updates(&m, &before)));
+                eprintln!("{} arquivos conferidos", verify(&root, &stage, &before));
+                for x in &m.modules {
+                    if !before.has(&x.id) {
+                        assert_eq!(ids(&plan(&m, &[x.id.as_str()], &before).unwrap()), x.id, "só {} a baixar", x.id);
+                    }
                 }
             }
             _ => panic!("fase?"),

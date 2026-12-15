@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Confere a versão publicada no GitHub, do jeito que o FiLume baixa:
-#  1) o manifesto de releases/latest/download é o mesmo de dist/release;
+#  1) o manifesto do canal (releases/download/modulos) é o de dist/release, e a
+#     cópia em releases/latest (lida pelas centrais antigas) é igual;
 #  2) cada .zip publicado tem o tamanho e o SHA-256 do manifesto;
 #  3) instalação real a partir do GitHub (pacote inicial → FiPDF, FiVID e
 #     reconhecimento de fala, com cancelamento e retomada), arquivo a arquivo
@@ -9,8 +10,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO=caua-f-o/FiLume
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-curl -fsSL "https://github.com/$REPO/releases/latest/download/filume-manifest.json" -o "$W/m.json"
-cmp "$W/m.json" dist/release/filume-manifest.json && echo "manifesto publicado = dist/release"
+curl -fsSL "https://github.com/$REPO/releases/download/modulos/filume-manifest.json" -o "$W/m.json"
+cmp "$W/m.json" dist/release/filume-manifest.json && echo "manifesto do canal de módulos = dist/release"
+curl -fsSL "https://github.com/$REPO/releases/latest/download/filume-manifest.json" -o "$W/latest.json"
+cmp "$W/latest.json" "$W/m.json" && echo "cópia na versão mais recente = canal (centrais antigas)"
 python3 - "$W/m.json" "$W" <<'EOF'
 import json, sys, hashlib, urllib.request
 m = json.load(open(sys.argv[1]))
