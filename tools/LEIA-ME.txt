@@ -360,6 +360,30 @@ FIMOTION (EDITOR DE VÍDEO)
       original. Miniaturas e formas de onda ficam guardadas para abrir o
       projeto mais rápido. O mesmo menu desliga a placa ou os proxies e
       limpa o cache.
+    - Legendas (trilho à esquerda): "Reconhecer a fala" transcreve os
+      vídeos e áudios da linha do tempo neste computador (o componente de
+      reconhecimento e o modelo são baixados na primeira vez). Depois:
+      Legendas: escolha um estilo (os de destaque pintam a palavra que
+      está sendo falada), letras por linha e linhas, e "Gerar legendas";
+      elas ficam numa trilha própria no topo e se corrigem clicando nelas.
+      Importa SRT, VTT e ASS e exporta SRT, ASS e VTT.
+      Texto: a fala como texto. Clique numa palavra para ir até ela;
+      Shift+clique seleciona um trecho, Ctrl+clique palavras soltas;
+      Delete corta esse pedaço do vídeo. "Marcar vícios" seleciona é, hã,
+      tipo, né e palavras repetidas.
+      Pausas: corta os silêncios (nível, duração mínima e respiro), com a
+      lista das pausas antes de cortar.
+    - Som: no inspetor de um clipe com áudio, "Normalizar volume" (padrão
+      das redes, -14 LUFS), "Reduzir ruído" (tira chiado e barulho de
+      fundo da voz, com intensidade) e "Abaixar quando houver fala" (para
+      a música de fundo). As transições fazem crossfade do som. A barra do
+      palco tem um medidor de volume (vermelho = perto de estourar). Na
+      exportação dá para padronizar o volume do vídeo inteiro e gravar o
+      .srt ao lado.
+    - Composto: selecione itens e "Criar composto" (clique direito ou
+      Alt+G): viram um item só, que se move, apara e recebe efeitos como um
+      clipe. Clique duplo abre para editar o conteúdo (botão Voltar na
+      linha do tempo); "Desfazer composto" devolve os itens.
     - Palco: clique num item para selecionar; arraste para mover (gruda no
       centro), cantos para o tamanho, a alça de cima para girar (gruda em
       90°; com Shift, de 15 em 15°). Espaço toca/pausa, ← → andam um quadro

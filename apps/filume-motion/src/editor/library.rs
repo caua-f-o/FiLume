@@ -37,10 +37,11 @@ const RAIL_W: f32 = 58.0;
 const PREV_W: u32 = 128;
 const PREV_H: u32 = 72;
 
-const TABS: [(LeftTab, &str, &str); 7] = [
+const TABS: [(LeftTab, &str, &str); 8] = [
     (LeftTab::Media, icons::PHOTO_VIDEO, "Mídia"),
     (LeftTab::Audio, icons::MUSIC, "Áudio"),
     (LeftTab::Text, icons::TYPOGRAPHY, "Texto"),
+    (LeftTab::Captions, icons::SUBTITLES, "Legendas"),
     (LeftTab::Elements, icons::SHAPE, "Formas"),
     (LeftTab::Effects, icons::SPARKLE, "Efeitos"),
     (LeftTab::Filters, icons::FILTER, "Filtros"),
@@ -335,6 +336,7 @@ impl Editor {
                 LeftTab::Effects => self.effects_tab(&mut b, &p),
                 LeftTab::Filters => self.filters_tab(&mut b, &p),
                 LeftTab::Transitions => self.transitions_tab(&mut b, &p),
+                LeftTab::Captions => self.captions_tab(&mut b, &p),
             }
         });
     }

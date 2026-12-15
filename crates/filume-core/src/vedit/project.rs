@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Versão do formato `.fimotion` (ver `migrate.rs`).
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const SEC: i64 = 1_000_000;
 /// Duração padrão de imagens e textos novos.
 pub const DEFAULT_STILL: i64 = 5 * SEC;
@@ -194,6 +194,9 @@ pub struct TextStyle {
     /// Sombra projetada.
     #[serde(default)]
     pub shadow: Option<[u8; 4]>,
+    /// Cor da palavra falada no momento (legendas com palavras marcadas).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<[u8; 4]>,
 }
 
 fn outline_w() -> f32 {
@@ -212,6 +215,7 @@ impl Default for TextStyle {
             outline: None,
             outline_width: outline_w(),
             shadow: None,
+            highlight: None,
         }
     }
 }
@@ -582,6 +586,31 @@ pub enum ItemKind {
     /// Camada de ajuste: aplica cor, filtro, LUT e efeitos a tudo o que está
     /// abaixo dela (respeitando opacidade, máscara e mesclagem).
     Adjust { duration: i64 },
+    /// Composto (sequência aninhada): o trecho [src_in, src_out) da
+    /// sequência `seq`, desenhado e mixado como um clipe só.
+    Compound { seq: u64, src_in: i64, src_out: i64 },
+}
+
+/// Palavra de uma legenda, com tempos relativos ao começo do item (µs).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CapWord {
+    pub text: String,
+    pub t0: i64,
+    pub t1: i64,
+}
+
+/// Sequência usada por compostos: trilhas próprias, mesma tela do projeto.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Sequence {
+    pub id: u64,
+    pub name: String,
+    pub tracks: Vec<Track>,
+}
+
+impl Sequence {
+    pub fn duration(&self) -> i64 {
+        self.tracks.iter().flat_map(|t| t.items.iter()).map(|i| i.end()).max().unwrap_or(0)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -635,6 +664,19 @@ pub struct Item {
     /// Máscara da camada.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<super::mask::Mask>,
+    /// Legenda: palavras com tempo (para marcar a palavra falada).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<CapWord>,
+    /// Abaixar sozinho quando há fala (ducking): redução em dB (ex.: 12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duck: Option<f32>,
+    /// Redução de ruído (0 = desligada, 1 = total).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub denoise: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 /// Marcador na régua (com nota, cor e duração opcional). Vira capítulo ao exportar.
@@ -688,11 +730,14 @@ impl Item {
             reverse_of: None,
             channels: Default::default(),
             mask: None,
+            words: Vec::new(),
+            duck: None,
+            denoise: 0.0,
         }
     }
     pub fn duration(&self) -> i64 {
         match &self.kind {
-            ItemKind::Media { src_in, src_out, .. } => (((src_out - src_in) as f64) / self.speed.max(0.01)).round() as i64,
+            ItemKind::Media { src_in, src_out, .. } | ItemKind::Compound { src_in, src_out, .. } => (((src_out - src_in) as f64) / self.speed.max(0.01)).round() as i64,
             ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } | ItemKind::Adjust { duration } => *duration,
         }
     }
@@ -702,7 +747,7 @@ impl Item {
     pub fn asset(&self) -> Option<u64> {
         match &self.kind {
             ItemKind::Media { asset, .. } | ItemKind::Image { asset, .. } => Some(*asset),
-            ItemKind::Text { .. } | ItemKind::Shape { .. } | ItemKind::Adjust { .. } => None,
+            ItemKind::Text { .. } | ItemKind::Shape { .. } | ItemKind::Adjust { .. } | ItemKind::Compound { .. } => None,
         }
     }
     /// Tem imagem (vídeo, foto ou texto).
@@ -716,7 +761,7 @@ impl Item {
     pub fn is_base(&self) -> bool {
         match &self.kind {
             ItemKind::Media { video, .. } => *video,
-            ItemKind::Image { .. } => true,
+            ItemKind::Image { .. } | ItemKind::Compound { .. } => true,
             _ => false,
         }
     }
@@ -729,12 +774,19 @@ impl Item {
         matches!(self.kind, ItemKind::Text { .. } | ItemKind::Shape { .. })
     }
     pub fn has_audio_part(&self) -> bool {
-        matches!(&self.kind, ItemKind::Media { audio: true, .. })
+        matches!(&self.kind, ItemKind::Media { audio: true, .. } | ItemKind::Compound { .. })
+    }
+    /// Composto (sequência aninhada).
+    pub fn compound(&self) -> Option<u64> {
+        match &self.kind {
+            ItemKind::Compound { seq, .. } => Some(*seq),
+            _ => None,
+        }
     }
     /// Tempo no arquivo correspondente ao instante `t` da timeline.
     pub fn source_time(&self, t: i64) -> i64 {
         match &self.kind {
-            ItemKind::Media { src_in, .. } => src_in + ((t - self.start) as f64 * self.speed).round() as i64,
+            ItemKind::Media { src_in, .. } | ItemKind::Compound { src_in, .. } => src_in + ((t - self.start) as f64 * self.speed).round() as i64,
             _ => t - self.start,
         }
     }
@@ -742,7 +794,7 @@ impl Item {
     /// a frente sem passar das pontas do arquivo (`src_len`).
     pub fn room(&self, src_len: i64) -> (i64, i64) {
         match &self.kind {
-            ItemKind::Media { src_in, src_out, .. } => {
+            ItemKind::Media { src_in, src_out, .. } | ItemKind::Compound { src_in, src_out, .. } => {
                 let sp = self.speed.max(0.01);
                 ((*src_in as f64 / sp).floor() as i64, (((src_len - src_out).max(0)) as f64 / sp).floor() as i64)
             }
@@ -753,7 +805,7 @@ impl Item {
     pub fn resize_end(&mut self, d: i64) {
         let sp = self.speed;
         match &mut self.kind {
-            ItemKind::Media { src_out, .. } => *src_out += (d as f64 * sp).round() as i64,
+            ItemKind::Media { src_out, .. } | ItemKind::Compound { src_out, .. } => *src_out += (d as f64 * sp).round() as i64,
             ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } | ItemKind::Adjust { duration } => *duration += d,
         }
     }
@@ -764,7 +816,7 @@ impl Item {
         // as chaves ficam presas ao conteúdo
         self.shift_keys(-d);
         match &mut self.kind {
-            ItemKind::Media { src_in, .. } => *src_in += (d as f64 * sp).round() as i64,
+            ItemKind::Media { src_in, .. } | ItemKind::Compound { src_in, .. } => *src_in += (d as f64 * sp).round() as i64,
             ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } | ItemKind::Adjust { duration } => *duration -= d,
         }
     }
@@ -785,6 +837,7 @@ impl Item {
             ItemKind::Text { text, .. } => text.lines().next().unwrap_or("").to_string(),
             ItemKind::Shape { shape, .. } => shape.kind.name().to_string(),
             ItemKind::Adjust { .. } => "Ajuste".to_string(),
+            ItemKind::Compound { seq, .. } => p.sequence(*seq).map(|s| s.name.clone()).unwrap_or_else(|| "Composto".into()),
             _ => self.asset().and_then(|a| p.asset(a)).map(|a| a.name()).unwrap_or_default(),
         }
     }
@@ -805,6 +858,9 @@ pub struct Track {
     /// Travada: os itens não podem ser selecionados nem alterados.
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
+    /// Trilha de legendas: só aceita texto.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub captions: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -821,7 +877,7 @@ impl Track {
     }
     /// A trilha aceita este item? A principal só aceita vídeo e foto; a travada, nada.
     pub fn accepts(&self, it: &Item) -> bool {
-        !self.locked && (!self.main || it.is_base())
+        !self.locked && (!self.main || it.is_base()) && (!self.captions || matches!(it.kind, ItemKind::Text { .. }))
     }
     /// Cabe o item aqui (aceita e o espaço está livre)?
     pub fn fits(&self, it: &Item) -> bool {
@@ -854,6 +910,14 @@ pub struct Project {
     pub mark_in: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark_out: Option<i64>,
+    /// Sequências dos compostos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sequences: Vec<Sequence>,
+    /// Compostos abertos para edição (do mais externo ao atual). Enquanto um
+    /// composto está aberto, `tracks` são as dele e as de fora ficam guardadas
+    /// no lugar das dele em `sequences` (ver `enter`/`leave`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<u64>,
 }
 
 impl Default for Project {
@@ -877,6 +941,8 @@ impl Project {
             markers: Vec::new(),
             mark_in: None,
             mark_out: None,
+            sequences: Vec::new(),
+            open: Vec::new(),
         }
     }
 
@@ -1176,7 +1242,7 @@ impl Project {
         a.fade_out = 0;
         a.anim_out = None;
         match (&mut a.kind, &mut b.kind) {
-            (ItemKind::Media { src_out, .. }, ItemKind::Media { src_in, .. }) => {
+            (ItemKind::Media { src_out, .. }, ItemKind::Media { src_in, .. }) | (ItemKind::Compound { src_out, .. }, ItemKind::Compound { src_in, .. }) => {
                 let cut = it.source_time(t);
                 *src_out = cut;
                 *src_in = cut;
@@ -1194,6 +1260,12 @@ impl Project {
         let (ka, kb) = it.split_channels(t - it.start);
         self.tracks[ti].items[ii].channels = ka;
         b.channels = kb;
+        // legenda: cada parte fica com as palavras dela
+        if !it.words.is_empty() {
+            let cut = t - it.start;
+            self.tracks[ti].items[ii].words.retain(|w| w.t0 < cut);
+            b.words = it.words.iter().filter(|w| w.t0 >= cut).map(|w| CapWord { text: w.text.clone(), t0: w.t0 - cut, t1: w.t1 - cut }).collect();
+        }
         self.tracks[ti].items.insert(ii + 1, b);
         Some(new_id)
     }
@@ -1211,7 +1283,7 @@ impl Project {
         let mut ns = new_start.clamp(prev_end, it.end() - MIN_LEN);
         let item = &mut self.tracks[ti].items[ii];
         match &mut item.kind {
-            ItemKind::Media { src_in, src_out, .. } => {
+            ItemKind::Media { src_in, src_out, .. } | ItemKind::Compound { src_in, src_out, .. } => {
                 let mut si = it.source_time(ns);
                 if si < 0 {
                     ns -= (si as f64 / it.speed) as i64;
@@ -1247,11 +1319,12 @@ impl Project {
         let src_len = |a: u64| self.asset(a).map(|x| x.duration).unwrap_or(i64::MAX);
         let max_src = match &it.kind {
             ItemKind::Media { asset, .. } => src_len(*asset),
+            ItemKind::Compound { seq, .. } => self.seq_duration(*seq),
             _ => i64::MAX,
         };
         let item = &mut self.tracks[ti].items[ii];
         match &mut item.kind {
-            ItemKind::Media { src_out, .. } => {
+            ItemKind::Media { src_out, .. } | ItemKind::Compound { src_out, .. } => {
                 *src_out = it.source_time(ne).min(max_src);
             }
             ItemKind::Image { duration, .. } | ItemKind::Text { duration, .. } | ItemKind::Shape { duration, .. } | ItemKind::Adjust { duration } => *duration = ne - it.start,
@@ -1856,13 +1929,197 @@ impl Project {
 
     // ------------------------------------------------------------ arquivo
 
+    // ------------------------------------------------------------ compostos
+
+    pub fn sequence(&self, id: u64) -> Option<&Sequence> {
+        self.sequences.iter().find(|s| s.id == id)
+    }
+
+    /// Trilhas de verdade de uma sequência (considerando os compostos abertos:
+    /// o aberto por último está em `tracks`; os outros, guardados no lugar do
+    /// seguinte da pilha).
+    pub fn seq_tracks(&self, id: u64) -> Option<&Vec<Track>> {
+        if let Some(i) = self.open.iter().position(|&s| s == id) {
+            return match self.open.get(i + 1) {
+                Some(next) => self.sequence(*next).map(|s| &s.tracks),
+                None => Some(&self.tracks),
+            };
+        }
+        self.sequence(id).map(|s| &s.tracks)
+    }
+
+    /// Trilhas da timeline principal (a de fora de todos os compostos).
+    pub fn root_tracks(&self) -> &Vec<Track> {
+        match self.open.first() {
+            Some(first) => self.sequence(*first).map(|s| &s.tracks).unwrap_or(&self.tracks),
+            None => &self.tracks,
+        }
+    }
+
+    /// Duração de uma sequência (com os compostos abertos considerados).
+    pub fn seq_duration(&self, id: u64) -> i64 {
+        self.seq_tracks(id).map(|ts| ts.iter().flat_map(|t| t.items.iter()).map(|i| i.end()).max().unwrap_or(0)).unwrap_or(0)
+    }
+
+    /// Junta os itens num composto: eles vão para uma sequência nova (com as
+    /// mesmas posições relativas e trilhas) e no lugar deles fica um clipe só,
+    /// na trilha mais alta da seleção. Devolve o id do composto.
+    pub fn make_compound(&mut self, ids: &[u64], name: &str) -> Option<u64> {
+        let ids: Vec<u64> = ids.iter().copied().filter(|id| self.find(*id).is_some() && !self.is_locked(*id)).collect();
+        if ids.is_empty() {
+            return None;
+        }
+        let t0 = ids.iter().filter_map(|id| self.item(*id)).map(|i| i.start).min()?;
+        let top = ids.iter().filter_map(|id| self.find(*id)).map(|(t, _)| t).min()?;
+        let main_sel = ids.iter().filter_map(|id| self.find(*id)).any(|(t, _)| self.tracks[t].main);
+        let mut inner: Vec<Track> = Vec::new();
+        for ti in 0..self.tracks.len() {
+            let (take, keep): (Vec<Item>, Vec<Item>) = std::mem::take(&mut self.tracks[ti].items).into_iter().partition(|i| ids.contains(&i.id));
+            self.tracks[ti].items = keep;
+            if !take.is_empty() {
+                let mut items = take;
+                for i in &mut items {
+                    i.start -= t0;
+                    i.group = None;
+                }
+                let id = self.id();
+                inner.push(Track { id, items, muted: self.tracks[ti].muted, hidden: self.tracks[ti].hidden, main: self.tracks[ti].main, captions: self.tracks[ti].captions, ..Default::default() });
+            }
+        }
+        let seq = self.id();
+        let len = inner.iter().flat_map(|t| t.items.iter()).map(|i| i.end()).max().unwrap_or(0);
+        self.sequences.push(Sequence { id: seq, name: name.to_string(), tracks: inner });
+        let id = self.id();
+        let mut it = Item::new(id, t0, ItemKind::Compound { seq, src_in: 0, src_out: len.max(MIN_LEN) });
+        it.volume = 1.0;
+        // o composto fica onde estava o de cima (na principal, se ela fazia parte)
+        let ti = if main_sel { self.main_track() } else { top.min(self.tracks.len().saturating_sub(1)) };
+        if self.tracks.is_empty() || !self.tracks[ti].is_free(t0, t0 + len, &[]) || !self.tracks[ti].accepts(&it) {
+            let tid = self.id();
+            self.tracks.insert(ti.min(self.tracks.len()), Track { id: tid, ..Default::default() });
+            self.put(it, ti.min(self.tracks.len() - 1));
+        } else {
+            self.put(it, ti);
+        }
+        Some(id)
+    }
+
+    /// Desfaz o composto: os itens voltam para a timeline (no trecho visível
+    /// do composto), em trilhas novas acima dele.
+    pub fn break_compound(&mut self, id: u64) -> Vec<u64> {
+        let Some(it) = self.item(id).cloned() else { return Vec::new() };
+        let ItemKind::Compound { seq, src_in, src_out } = it.kind else { return Vec::new() };
+        if self.open.contains(&seq) {
+            return Vec::new();
+        }
+        let Some(tracks) = self.seq_tracks(seq).cloned() else { return Vec::new() };
+        let (ti, _) = self.find(id).unwrap();
+        let mut out = Vec::new();
+        let mut placed: Vec<(usize, Item)> = Vec::new();
+        for (k, tr) in tracks.iter().enumerate() {
+            for i in &tr.items {
+                if i.end() <= src_in || i.start >= src_out {
+                    continue;
+                }
+                let mut n = i.clone();
+                n.id = self.id();
+                n.group = None;
+                if n.start < src_in {
+                    n.resize_start(src_in - n.start);
+                }
+                if n.end() > src_out {
+                    let e = n.end();
+                    n.resize_end(src_out - e);
+                }
+                n.start = n.start - src_in + it.start;
+                placed.push((k, n));
+            }
+        }
+        // tira o composto e abre espaço: uma trilha nova por trilha interna
+        self.tracks[ti].items.retain(|x| x.id != id);
+        let n_inner = tracks.len();
+        for k in 0..n_inner {
+            let tid = self.id();
+            self.tracks.insert(ti + k, Track { id: tid, captions: tracks[k].captions, ..Default::default() });
+        }
+        for (k, n) in placed {
+            out.push(n.id);
+            self.tracks[ti + k].items.push(n);
+        }
+        // sem uso em outro lugar: a sequência sai do projeto
+        let used = self.all_items().filter_map(|i| i.compound()).any(|s| s == seq);
+        if !used {
+            self.sequences.retain(|s| s.id != seq);
+        }
+        self.settle();
+        out
+    }
+
+    /// Todos os itens de todas as trilhas (de fora e das sequências).
+    pub fn all_items(&self) -> impl Iterator<Item = &Item> {
+        self.tracks.iter().chain(self.sequences.iter().flat_map(|s| s.tracks.iter())).flat_map(|t| t.items.iter())
+    }
+
+    /// Abre o composto `item` para editar o conteúdo dele.
+    pub fn enter(&mut self, item: u64) -> bool {
+        let Some(seq) = self.item(item).and_then(|i| i.compound()) else { return false };
+        if self.open.contains(&seq) {
+            return false;
+        }
+        let Some(si) = self.sequences.iter().position(|s| s.id == seq) else { return false };
+        std::mem::swap(&mut self.tracks, &mut self.sequences[si].tracks);
+        self.open.push(seq);
+        true
+    }
+
+    /// Volta para a timeline de fora. Compostos que mostravam a sequência
+    /// inteira acompanham a nova duração dela.
+    pub fn leave(&mut self) -> bool {
+        let Some(seq) = self.open.pop() else { return false };
+        let len = self.tracks.iter().flat_map(|t| t.items.iter()).map(|i| i.end()).max().unwrap_or(0).max(MIN_LEN);
+        if let Some(si) = self.sequences.iter().position(|s| s.id == seq) {
+            std::mem::swap(&mut self.tracks, &mut self.sequences[si].tracks);
+        }
+        let fix = |items: &mut Vec<Item>| {
+            for i in items.iter_mut() {
+                if let ItemKind::Compound { seq: s, src_in, src_out } = &mut i.kind {
+                    if *s == seq {
+                        if *src_in == 0 || *src_out > len {
+                            *src_out = len;
+                        }
+                        if *src_in >= *src_out {
+                            *src_in = (*src_out - MIN_LEN).max(0);
+                        }
+                    }
+                }
+            }
+        };
+        for t in &mut self.tracks {
+            fix(&mut t.items);
+        }
+        for s in &mut self.sequences {
+            for t in &mut s.tracks {
+                fix(&mut t.items);
+            }
+        }
+        self.settle();
+        true
+    }
+
+    /// Cópia com todos os compostos fechados (como é gravada).
+    pub fn closed(&self) -> Project {
+        let mut p = self.clone();
+        while p.leave() {}
+        p
+    }
+
     /// Grava o projeto (caminhos relativos à pasta do arquivo, para mover junto).
     pub fn save(&mut self, path: &Path) -> Result<()> {
         let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         for a in &mut self.assets {
             a.rel = relative(&dir, &a.path);
         }
-        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let json = if self.open.is_empty() { serde_json::to_string_pretty(self) } else { serde_json::to_string_pretty(&self.closed()) }.map_err(|e| e.to_string())?;
         let tmp = path.with_extension("fimotion-tmp");
         std::fs::write(&tmp, json).map_err(|e| format!("não foi possível gravar o projeto: {e}"))?;
         std::fs::rename(&tmp, path).map_err(|e| format!("não foi possível gravar o projeto: {e}"))?;
@@ -1884,6 +2141,7 @@ impl Project {
             }
             a.missing = !a.path.exists();
         }
+        while p.leave() {}
         p.settle();
         Ok(p)
     }

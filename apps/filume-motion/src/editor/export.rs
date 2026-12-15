@@ -79,12 +79,16 @@ pub struct Export {
     range: Option<(i64, i64)>,
     only_range: bool,
     chapters: bool,
+    /// Volume padronizado (-14 LUFS, o das plataformas de vídeo).
+    loudness: bool,
+    /// Grava também a legenda (.srt) ao lado do vídeo.
+    sub_file: bool,
 }
 
 impl Default for Export {
     fn default() -> Self {
         let res = core::settings::get("motion.editor.export.res").and_then(|s| s.parse().ok()).unwrap_or(1080);
-        Export { dialog: false, est: None, est_done: None, est_changed: None, res, fps: 0, format: Format::Mp4, quality: Quality::Balanced, job: None, outcome: None, range: None, only_range: false, chapters: true }
+        Export { dialog: false, est: None, est_done: None, est_changed: None, res, fps: 0, format: Format::Mp4, quality: Quality::Balanced, job: None, outcome: None, range: None, only_range: false, chapters: true, loudness: core::settings::get_bool("motion.editor.export.loudness", false), sub_file: core::settings::get_bool("motion.editor.export.srt", true) }
     }
 }
 
@@ -137,6 +141,7 @@ impl Export {
             audio_only: self.format == Format::M4a,
             range: if self.only_range { self.range } else { None },
             chapters: self.chapters,
+            loudness: if self.loudness { Some(-14.0) } else { None },
         }
     }
 
@@ -340,6 +345,12 @@ impl Editor {
                     ui.add_space(6.0);
                     ui.checkbox(&mut e.chapters, RichText::new(format!("Marcadores viram capítulos ({})", self.project.markers.len())).font(font(13.0)));
                 }
+                ui.add_space(6.0);
+                ui.checkbox(&mut e.loudness, RichText::new("Volume padronizado (-14 LUFS, como no YouTube e no Instagram)").font(font(13.0)));
+                let n_caps = if self.project.open.is_empty() { filume_core::vedit::captions::caption_items(&self.project).len() } else { filume_core::vedit::captions::caption_items(&self.project.closed()).len() };
+                if n_caps > 0 && e.format != Format::M4a {
+                    ui.checkbox(&mut e.sub_file, RichText::new(format!("Gravar também a legenda em arquivo .srt ({n_caps})")).font(font(13.0)));
+                }
                 ui.add_space(10.0);
                 let d = match (e.only_range, e.range) {
                     (true, Some((a, b))) => b - a,
@@ -393,18 +404,27 @@ impl Editor {
             let _ = core::settings::set("motion.editor.export.dir", &d.to_string_lossy());
         }
         let _ = core::settings::set("motion.editor.export.res", &e.res.to_string());
+        let _ = core::settings::set_bool("motion.editor.export.loudness", e.loudness);
+        let _ = core::settings::set_bool("motion.editor.export.srt", e.sub_file);
         let opts = e.options(path.clone());
+        let srt = (e.sub_file && e.format != Format::M4a).then(|| path.with_extension("srt"));
         self.export.stop_estimate();
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(AtomicU32::new(0));
         let (tx, rx) = std::sync::mpsc::channel();
-        let project = self.project.clone();
+        // exporta sempre a timeline de fora (mesmo com um composto aberto)
+        let project = self.project.closed();
         let (c2, p2) = (cancel.clone(), progress.clone());
         std::thread::spawn(move || {
             let r = export(&project, &opts, |f| {
                 p2.store((f.clamp(0.0, 1.0) * 1e6) as u32, Ordering::Relaxed);
                 !c2.load(Ordering::Relaxed)
             });
+            if let (Ok(true), Some(srt)) = (&r, srt) {
+                if !filume_core::vedit::captions::caption_items(&project).is_empty() {
+                    let _ = filume_core::vedit::captions::export(&project, &srt, opts.range);
+                }
+            }
             let _ = tx.send(r);
         });
         self.export.dialog = false;

@@ -76,6 +76,10 @@ pub enum Action {
     ToggleKeyframe,
     NextKeyframe,
     PrevKeyframe,
+    MakeCompound,
+    BreakCompound,
+    EnterCompound,
+    LeaveCompound,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -153,6 +157,10 @@ pub const DEFS: &[Def] = &[
     pr(d(A::Deselect, "editar.desselecionar", "Tirar a seleção", C::Edit, &["Escape"]), &["Ctrl+Shift+A", "Escape"]),
     d(A::Group, "editar.agrupar", "Agrupar", C::Edit, &["Ctrl+G"]),
     d(A::Ungroup, "editar.desagrupar", "Desagrupar", C::Edit, &["Ctrl+Shift+G"]),
+    d(A::MakeCompound, "editar.composto", "Criar composto com a seleção (sequência aninhada)", C::Edit, &["Alt+G"]),
+    d(A::BreakCompound, "editar.desfazer_composto", "Desfazer o composto (itens voltam para a linha do tempo)", C::Edit, &["Alt+Shift+G"]),
+    d(A::EnterCompound, "editar.abrir_composto", "Abrir o composto para editar", C::Edit, &["Alt+Enter"]),
+    d(A::LeaveCompound, "editar.fechar_composto", "Voltar do composto para a linha do tempo de fora", C::Edit, &["Alt+Backspace"]),
     pr(d(A::Split, "timeline.dividir", "Dividir no cursor", C::Timeline, &["S", "Ctrl+B"]), &["Ctrl+K"]),
     d(A::SplitDeleteLeft, "timeline.apagar_esquerda", "Dividir e apagar à esquerda", C::Timeline, &["Q"]),
     d(A::SplitDeleteRight, "timeline.apagar_direita", "Dividir e apagar à direita", C::Timeline, &["W"]),

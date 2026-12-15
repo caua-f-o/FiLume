@@ -425,6 +425,10 @@ impl Item {
     pub fn shift_keys(&mut self, d: i64) {
         if d != 0 {
             self.channels.values_mut().for_each(|c| c.shift(d));
+            for w in &mut self.words {
+                w.t0 += d;
+                w.t1 += d;
+            }
         }
     }
 

@@ -12,7 +12,7 @@ use crate::Result;
 use serde_json::Value;
 
 /// `STEPS[i]` leva da versão `i + 1` para a `i + 2`.
-const STEPS: [fn(&mut Value); 1] = [v1_to_v2];
+const STEPS: [fn(&mut Value); 2] = [v1_to_v2, v2_to_v3];
 
 /// Lê um projeto de qualquer versão, atualizando-o para a atual.
 pub fn parse(text: &str) -> Result<Project> {
@@ -59,6 +59,11 @@ fn v1_to_v2(v: &mut Value) {
     }
     v["magnetic"] = Value::Bool(false);
 }
+
+/// v2 → v3 (F6): legendas, palavras, ducking, redução de ruído e compostos.
+/// Tudo é campo novo com valor padrão; a versão sobe para que um FiMotion
+/// antigo recuse o arquivo em vez de perder o que não conhece.
+fn v2_to_v3(_v: &mut Value) {}
 
 #[cfg(test)]
 mod tests {

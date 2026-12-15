@@ -16,8 +16,7 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 Desde a separação, o FiMotion (`apps/filume-motion`) é só o editor. O player, o Dividir, o Comprimir, a legenda automática e a associação de vídeos ficaram no FiVID (`apps/filume-vid`).
 
-Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0 a F5 estão feitas (compositor na placa de vídeo com queda automática para o processador, proxies de 4K/H.265, cache de miniaturas e formas de onda; máscaras prontas e livre com suavizar/expandir/inverter e keyframes, camada de ajuste, 17 modos de mesclagem; keyframes por propriedade com curvas e editor de curvas, além de tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades; ripple, Navalha/Roll/Slip/Slide, J/K/L, I/O com inserir/sobrescrever/levantar/extrair, marcadores e capítulos, congelar, reverso, recuperar áudio, tira de quadros e forma de onda). Próximas:
-- F6. Legendas automáticas no editor, SRT/ASS, editar pela transcrição, remover silêncios, áudio (crossfade, LUFS, ducking, RNNoise), sequência aninhada.
+Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0 a F6 estão feitas (legendas automáticas com estilos, SRT/ASS, edição pela transcrição, remoção de pausas, crossfade, LUFS, ducking, redução de ruído, medidor de volume e composto; compositor na placa de vídeo com queda automática para o processador, proxies de 4K/H.265, cache de miniaturas e formas de onda; máscaras prontas e livre com suavizar/expandir/inverter e keyframes, camada de ajuste, 17 modos de mesclagem; keyframes por propriedade com curvas e editor de curvas, além de tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades; ripple, Navalha/Roll/Slip/Slide, J/K/L, I/O com inserir/sobrescrever/levantar/extrair, marcadores e capítulos, congelar, reverso, recuperar áudio, tira de quadros e forma de onda).
 
 Pendências da F0/F1:
 - A miniatura do projeto só é gravada ao sair do projeto pelo editor (projetos fechados com o processo encerrado à força ficam sem ela até a próxima vez).
@@ -50,8 +49,16 @@ Pendências da F5:
 - Decodificação e codificação continuam no processador (sem NVDEC/QSV/NVENC).
 - Proxies: só vídeo (o som vem do original); vídeos de taxa variável usam a taxa média.
 
+Pendências da F6:
+- O reconhecimento de fala sempre processa o arquivo inteiro (mesmo usando só um trecho); arquivos longos com o modelo "Precisa" levam minutos sem placa de vídeo.
+- Legendas: só o destaque da palavra falada (sem animação de entrada palavra a palavra); a trilha de legendas é uma só por vez ao gerar (gerar de novo substitui).
+- O crossfade usa a sobra do arquivo além do corte; sem sobra, aquele lado fica em silêncio na transição.
+- A redução de ruído prepara o arquivo inteiro na primeira vez (segundos por minuto de áudio).
+- O medidor de volume e o *ducking* pela interface não foram vistos funcionando (o teste em Xvfb não tem placa de som; o *ducking* tem teste no núcleo). Selecionar palavras com Shift/Ctrl não foi testado (o xdotool não passa os modificadores).
+- Nada da F6 testado no Windows.
+
 Pendências da E2, que entram nessas fases:
-- O áudio não faz crossfade nas transições (F6).
+- ~~O áudio não faz crossfade nas transições (F6).~~ Feito na F6.
 - ~~Os efeitos rodam só no processador, sem GPU (F5).~~ Feito na F5.
 
 Ainda sem fase: texto para fala (Piper) e remoção de fundo de vídeo (pode reaproveitar o `engine-matte`); encoder de hardware (NVENC, QSV, AMF), GIF e corte vertical inteligente.

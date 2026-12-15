@@ -4,7 +4,7 @@
 
 use super::compose::{compose, Sources};
 use super::media::{AudioOut, Frame, Reader, RATE};
-use super::mix::{mix, sample_of, us_of, AudioSources};
+use super::mix::{levels, mix, sample_of, us_of, AudioSources};
 use super::project::Project;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -23,6 +23,8 @@ struct Shared {
     paused_at: i64,
     sources: AudioSources,
     prune: bool,
+    /// Medidor: [pico E, pico D, rms E, rms D] do último trecho tocado.
+    levels: [f32; 4],
 }
 
 /// Toca o áudio do projeto e informa a posição atual.
@@ -43,6 +45,7 @@ impl Playback {
             paused_at: 0,
             sources: AudioSources::default(),
             prune: false,
+            levels: [0.0; 4],
         }));
         let sh = shared.clone();
         let mut scratch: Vec<f32> = Vec::new();
@@ -64,9 +67,11 @@ impl Playback {
                 let pos = g.pos;
                 mix(&p, pos, &mut scratch, &mut g.sources);
                 buf.copy_from_slice(&scratch);
+                g.levels = levels(&scratch);
                 g.pos += n;
             } else {
                 buf.fill(0.0);
+                g.levels = [0.0; 4];
             }
             g.served += n;
         });
@@ -81,6 +86,11 @@ impl Playback {
 
     pub fn forget(&self, asset: u64) {
         self.shared.lock().unwrap().sources.forget(asset);
+    }
+
+    /// Nível do som tocando agora: [pico E, pico D, rms E, rms D] (0..1).
+    pub fn levels(&self) -> [f32; 4] {
+        self.shared.lock().unwrap().levels
     }
 
     pub fn is_playing(&self) -> bool {

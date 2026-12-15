@@ -76,7 +76,7 @@ pub(crate) fn try_render(plan: &Plan, src: &mut Sources) -> Option<Frame> {
     if cfg!(test) || !src.allow_gpu || !is_enabled() || matches!(env_mode().as_str(), "0" | "off" | "cpu") {
         return None;
     }
-    if FAILED.lock().map(|f| f.is_some()).unwrap_or(true) {
+    if FAILED.lock().map(|f| f.is_some()).unwrap_or(true) || matches!(plan.bg, Bg::Clear) {
         return None;
     }
     let ctx = shared()?;
@@ -702,6 +702,7 @@ impl State {
                     occlusion_query_set: None,
                 });
             }
+            Bg::Clear => return Err("fundo transparente só na CPU".into()),
             Bg::Image(f) => {
                 if let Ref::Used(i) = a {
                     self.upload_into(&self.used[i].tex, f);

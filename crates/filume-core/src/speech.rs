@@ -165,7 +165,7 @@ pub fn engine() -> Result<String> {
 
 // ------------------------------------------------------------------ transcrição
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Word {
     /// Sem espaços nas pontas.
     pub text: String,
@@ -178,7 +178,7 @@ pub struct Word {
     pub space_before: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Segment {
     pub text: String,
     pub start: f64,
@@ -188,7 +188,7 @@ pub struct Segment {
     pub words: Vec<Word>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Transcript {
     /// Código do idioma usado/detectado ("pt", "en"...).
     pub language: String,

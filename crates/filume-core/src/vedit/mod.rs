@@ -1,6 +1,8 @@
 //! Editor de vídeo do FiMotion: modelo do projeto, compositor, mixer de
 //! áudio, prévia e exportação, sobre o motor FFmpeg do núcleo C++.
 
+pub mod audio;
+pub mod captions;
 pub mod compose;
 pub mod fx;
 pub mod gpu;
@@ -15,6 +17,7 @@ pub mod proxy;
 pub mod props;
 pub mod render;
 pub mod text;
+pub mod transcript;
 
 pub use media::{Frame, RATE};
 pub use project::{Asset, AssetKind, Background, Canvas, Fit, History, Item, ItemKind, Project, TextAlign, TextStyle, Track, Transform, SEC};

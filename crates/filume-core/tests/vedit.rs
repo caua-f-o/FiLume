@@ -133,7 +133,7 @@ fn engine_end_to_end() {
     let out = d.join("saida.mp4");
     let ok = export(
         &p,
-        &ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 4, speed: 0, audio_kbps: 192, audio_only: false, range: None, chapters: false },
+        &ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 4, speed: 0, audio_kbps: 192, audio_only: false, range: None, chapters: false, loudness: None },
         |_| true,
     )
     .unwrap();
@@ -172,7 +172,7 @@ fn engine_end_to_end() {
     let m4a = d.join("audio.m4a");
     assert!(export(
         &p,
-        &ExportOptions { path: m4a.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: true, range: None, chapters: false },
+        &ExportOptions { path: m4a.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: true, range: None, chapters: false, loudness: None },
         |_| true
     )
     .unwrap());
@@ -183,7 +183,7 @@ fn engine_end_to_end() {
     let cancel = d.join("cancelado.mp4");
     let r = export(
         &p,
-        &ExportOptions { path: cancel.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false },
+        &ExportOptions { path: cancel.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false, loudness: None },
         |f| f < 0.3,
     )
     .unwrap();
@@ -218,7 +218,7 @@ fn size_estimate_matches_export() {
     it.effects = vec![Effect { kind: EffectKind::Vhs, amount: 1.0 }, Effect { kind: EffectKind::Glitch, amount: 0.6 }];
     p.place(it, 0);
     let out = d.join("estimativa.mp4");
-    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 23, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false };
+    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 23, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false, loudness: None };
     let t0 = std::time::Instant::now();
     let est = estimate(&p, &o, |_| true).unwrap().unwrap();
     let t_est = t0.elapsed();
@@ -316,6 +316,7 @@ fn reverse_freeze_and_chapters() {
                 audio_only: false,
                 range: p.marked_range(),
                 chapters: true,
+                loudness: None,
             },
             |_| true,
         )
@@ -401,5 +402,179 @@ fn proxy_for_heavy_video() {
     }
     // pedir de novo numa "nova sessão" acha o arquivo pronto em disco
     assert!(proxy::cache_size() > 0);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Áudio de teste (M4A): `f(amostra) -> valor` por `secs` segundos.
+fn make_audio(path: &Path, secs: f64, f: impl Fn(i64) -> f32) {
+    let mut w = Writer::create(path, &WriterOptions { width: 0, height: 0, fps_num: 30, fps_den: 1, hevc: false, crf: 20, speed: 0, audio_kbps: 256, chapters: Vec::new() }).unwrap();
+    let n = (secs * 48000.0) as i64;
+    let mut s = 0;
+    while s < n {
+        let k = (n - s).min(4800);
+        let pcm: Vec<f32> = (s..s + k).flat_map(|i| {
+            let v = f(i);
+            [v, v]
+        }).collect();
+        w.audio(&pcm).unwrap();
+        s += k;
+    }
+    w.finish().unwrap();
+}
+
+/// Amplitude de uma frequência (Goertzel) num trecho estéreo (canal esquerdo).
+fn goertzel(pcm: &[f32], freq: f64) -> f64 {
+    let n = pcm.len() / 2;
+    let w = 2.0 * std::f64::consts::PI * freq / 48000.0;
+    let (mut s1, mut s2) = (0f64, 0f64);
+    for i in 0..n {
+        let s0 = pcm[i * 2] as f64 + 2.0 * w.cos() * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    ((s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).sqrt() * 2.0 / n as f64).abs()
+}
+
+fn rms(pcm: &[f32]) -> f64 {
+    (pcm.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / pcm.len().max(1) as f64).sqrt()
+}
+
+#[test]
+fn audio_crossfade_loudness_duck_denoise_compound() {
+    use filume_core::vedit::audio;
+    use filume_core::vedit::mix::{mix, sample_of, AudioSources};
+    use filume_core::vedit::project::{TransKind, Transition};
+    if !ready() {
+        return;
+    }
+    let d = std::env::temp_dir().join(format!("fimotion-audio-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    std::env::set_var("FILUME_CACHE", d.join("cache"));
+    let sine = |f: f64, a: f32| move |i: i64| (a as f64 * (2.0 * std::f64::consts::PI * f * i as f64 / 48000.0).sin()) as f32;
+    // fala: 300 Hz em [1; 2,5) e [4; 5) s
+    let voice = d.join("voz.m4a");
+    make_audio(&voice, 6.0, |i| {
+        let t = i as f64 / 48000.0;
+        if (1.0..2.5).contains(&t) || (4.0..5.0).contains(&t) { sine(300.0, 0.3)(i) } else { 0.0 }
+    });
+    let music = d.join("musica.m4a");
+    make_audio(&music, 6.0, sine(880.0, 0.05));
+    let at = |p: &Project, t: i64, len: i64, src: &mut AudioSources| {
+        let mut buf = vec![0f32; (sample_of(len) * 2) as usize];
+        mix(p, sample_of(t), &mut buf, src);
+        buf
+    };
+
+    // sonoridade: medida da análise = medida direta do PCM
+    let mut p = Project::new("a");
+    let vm = p.import(&music).unwrap();
+    let it = p.item_for_asset(vm, 0).unwrap();
+    let mid = it.id;
+    p.place(it, 0);
+    let l = audio::item_lufs(&p, mid, true).unwrap();
+    let mut m = audio::Meter::default();
+    m.push(&at(&p, 0, 6 * SEC, &mut AudioSources::default()));
+    assert!((l - m.lufs().unwrap()).abs() < 0.3, "{l} × {:?}", m.lufs());
+    assert!((-28.0..-24.0).contains(&l), "{l}");
+
+    // exportar com volume padronizado chega em -14 LUFS
+    let out = d.join("norm.m4a");
+    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 192, audio_only: true, range: None, chapters: false, loudness: Some(-14.0) };
+    assert!(export(&p, &o, |_| true).unwrap());
+    let mut r = AudioReader::open(&out).unwrap();
+    let mut pcm = vec![0f32; 48000 * 2 * 5];
+    let n = r.read_samples(0, &mut pcm);
+    let mut m = audio::Meter::default();
+    m.push(&pcm[..n * 2]);
+    assert!((m.lufs().unwrap() + 14.0).abs() < 0.8, "{:?}", m.lufs());
+
+    // ducking: a música abaixa ~12 dB enquanto há fala
+    let vv = p.import(&voice).unwrap();
+    let mut vit = p.item_for_asset(vv, 0).unwrap();
+    vit.kind = match vit.kind { ItemKind::Media { asset, src_in, src_out, .. } => ItemKind::Media { asset, src_in, src_out, video: false, audio: true }, k => k };
+    p.place(vit, 1);
+    p.item_mut(mid).unwrap().duck = Some(12.0);
+    let mut src = AudioSources::default();
+    src.wait = true;
+    let quiet = goertzel(&at(&p, 3_000_000, 500_000, &mut src), 880.0);
+    let ducked = goertzel(&at(&p, 1_600_000, 500_000, &mut src), 880.0);
+    let db = 20.0 * (ducked / quiet).log10();
+    assert!((-13.0..-10.5).contains(&db), "ducking {db} dB");
+    let duck = audio::Duck::of(&p, true);
+    assert_eq!(duck.voice.len(), 2, "{:?}", duck.voice);
+
+    // silêncios: os trechos sem fala nem música (música desligada)
+    p.item_mut(mid).unwrap().muted = true;
+    let sil = audio::silences(&p, -45.0, 500_000, 100_000, true);
+    assert_eq!(sil.len(), 3, "{sil:?}");
+    assert!((sil[0].0 - 0).abs() < 50_000 && (sil[0].1 - 900_000).abs() < 80_000, "{sil:?}");
+    assert!((sil[1].0 - 2_600_000).abs() < 80_000 && (sil[1].1 - 3_900_000).abs() < 80_000, "{sil:?}");
+
+    // crossfade: com transição, o segundo clipe já soa antes do corte
+    let vid = d.join("video.mp4");
+    make_source(&vid);
+    let mut q = Project::new("x");
+    let va = q.import(&vid).unwrap();
+    // o crossfade usa a "sobra" dos arquivos: A vai de 0 a 2 s, B de 1 a 3 s
+    let mut a = q.item_for_asset(va, 0).unwrap();
+    if let ItemKind::Media { src_out, .. } = &mut a.kind {
+        *src_out = 2 * SEC;
+    }
+    let (aid, alen) = (a.id, a.duration());
+    q.append(a);
+    let mut b = q.item_for_asset(va, 0).unwrap();
+    if let ItemKind::Media { src_in, .. } = &mut b.kind {
+        *src_in = SEC;
+    }
+    let bid = b.id;
+    q.append(b);
+    q.item_mut(aid).unwrap().muted = true;
+    let before_cut = |q: &Project| rms(&at(q, alen - 300_000, 100_000, &mut AudioSources::default()));
+    assert!(before_cut(&q) < 1e-3);
+    q.item_mut(bid).unwrap().transition = Some(Transition { kind: TransKind::Dissolve, duration: SEC });
+    let r1 = before_cut(&q);
+    assert!(r1 > 0.05 && r1 < 0.3, "{r1}");
+    // potência constante: A + B no meio da transição ≈ um clipe só
+    q.item_mut(aid).unwrap().muted = false;
+    let full = rms(&at(&q, 500_000, 200_000, &mut AudioSources::default()));
+    let cross = rms(&at(&q, alen - 100_000, 200_000, &mut AudioSources::default()));
+    assert!(cross > full * 0.6 && cross < full * 1.5, "{cross} × {full}");
+
+    // composto: soa igual ao conteúdo
+    let mut c = Project::new("c");
+    let cm = c.import(&music).unwrap();
+    let it = c.item_for_asset(cm, 0).unwrap();
+    let iid = it.id;
+    c.place(it, 0);
+    let direct = at(&c, SEC, SEC / 2, &mut AudioSources::default());
+    let comp = c.make_compound(&[iid], "C").unwrap();
+    let nested = at(&c, SEC, SEC / 2, &mut AudioSources::default());
+    let diff = direct.iter().zip(&nested).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+    assert!(diff < 1e-4, "{diff}");
+    c.item_mut(comp).unwrap().volume = 0.5;
+    let half = at(&c, SEC, SEC / 2, &mut AudioSources::default());
+    assert!((rms(&half) / rms(&direct) - 0.5).abs() < 0.01);
+
+    // redução de ruído: o chiado nos trechos sem tom cai bastante
+    let noisy = d.join("ruido.m4a");
+    let mut seed = 12345u64;
+    let noise: Vec<f32> = (0..48000 * 4).map(|_| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((seed >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.1
+    }).collect();
+    make_audio(&noisy, 4.0, |i| noise[i as usize] + if (1.0..2.0).contains(&(i as f64 / 48000.0)) { sine(300.0, 0.3)(i) } else { 0.0 });
+    let mut n = Project::new("n");
+    let na = n.import(&noisy).unwrap();
+    let it = n.item_for_asset(na, 0).unwrap();
+    let nid = it.id;
+    n.place(it, 0);
+    let mut s1 = AudioSources::default();
+    s1.wait = true;
+    let raw = rms(&at(&n, 2_500_000, SEC, &mut s1));
+    n.item_mut(nid).unwrap().denoise = 1.0;
+    let t0 = std::time::Instant::now();
+    let clean = rms(&at(&n, 2_500_000, SEC, &mut s1));
+    eprintln!("redução de ruído: {:.1} dB em {:.2} s (4 s de áudio)", 20.0 * (clean / raw).log10(), t0.elapsed().as_secs_f64());
+    assert!(clean < raw * 0.3, "{clean} × {raw}");
     let _ = std::fs::remove_dir_all(&d);
 }

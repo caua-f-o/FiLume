@@ -130,6 +130,7 @@ fn kind_colors(p: &theme::Palette, it: &Item) -> (Color32, Color32) {
         ItemKind::Text { .. } => (theme::mix(p.surface_highest, p.warning, 0.35), p.text),
         ItemKind::Shape { .. } => (theme::mix(p.surface_highest, p.success, 0.35), p.text),
         ItemKind::Adjust { .. } => (theme::mix(p.surface_highest, p.primary, 0.3), p.text),
+        ItemKind::Compound { .. } => (theme::mix(p.secondary_container, p.tertiary_container, 0.5), p.on_secondary_container),
     }
 }
 
@@ -165,6 +166,17 @@ impl Editor {
             self.project.tracks.iter().flat_map(|tr| tr.items.iter()).any(|i| i.start < t && t < i.end())
         };
         let ctx = ui.ctx().clone();
+        if !self.project.open.is_empty() {
+            // dentro de um composto: botão com o nome dele, que volta para fora
+            let mut path: Vec<String> = vec!["Principal".into()];
+            path.extend(self.project.open.iter().filter_map(|id| self.project.sequence(*id).map(|s| s.name.clone())));
+            let name = path.last().cloned().unwrap_or_default();
+            let tip = format!("Editando: {}\nVolta para a linha do tempo de fora", path.join(" › "));
+            if widgets::toolbar_button(ui, icons::ARROW_BACK_UP, &name, p.primary, true, false).on_hover_text(self.keys.tip(&tip, Action::LeaveCompound)).clicked() {
+                self.run(&ctx, Action::LeaveCompound);
+            }
+            widgets::toolbar_separator(ui);
+        }
         if widgets::toolbar_button(ui, icons::SCISSORS, "Dividir", p.text, can_split, false).on_hover_text(self.keys.tip("Divide no cursor", Action::Split)).clicked() {
             self.run(&ctx, Action::Split);
         }
@@ -763,8 +775,14 @@ impl Editor {
         if resp.double_clicked() {
             // clique duplo num clipe: cursor vai até lá
             if let Some(pos) = resp.interact_pointer_pos() {
-                if let Hit::Item { .. } = hit_at(self, pos) {
-                    self.seek(t_of(pos.x).max(0));
+                if let Hit::Item { id, .. } = hit_at(self, pos) {
+                    if self.project.item(id).is_some_and(|i| i.compound().is_some()) {
+                        // clique duplo num composto: abre para editar
+                        self.seek(t_of(pos.x).max(0));
+                        self.enter_compound(Some(id));
+                    } else {
+                        self.seek(t_of(pos.x).max(0));
+                    }
                 }
             }
         }
@@ -1135,6 +1153,7 @@ impl Editor {
                     ItemKind::Text { .. } => icons::TYPOGRAPHY,
                     ItemKind::Shape { .. } => icons::SHAPE,
                     ItemKind::Adjust { .. } => icons::ADJUSTMENTS,
+                    ItemKind::Compound { .. } => icons::STACK,
                 };
                 let txt = format!("{icon} {label}");
                 let g = label_clip.layout_no_wrap(txt, font_semibold(11.5), fg);
@@ -1505,6 +1524,21 @@ impl Editor {
                     if it.as_ref().is_some_and(|i| i.group.is_some()) && self.menu_action(ui, icons::UNLINK, "Desagrupar", Action::Ungroup, true) {
                         self.run(&ctx, Action::Ungroup);
                         ui.close();
+                    }
+                    if self.menu_action(ui, icons::STACK, "Criar composto", Action::MakeCompound, true) {
+                        self.run(&ctx, Action::MakeCompound);
+                        ui.close();
+                    }
+                    if it.as_ref().is_some_and(|i| i.compound().is_some()) {
+                        if self.menu_action(ui, icons::STACK, "Abrir composto", Action::EnterCompound, true) {
+                            self.enter_compound(Some(id));
+                            ui.close();
+                        }
+                        if self.menu_action(ui, icons::STACK, "Desfazer composto", Action::BreakCompound, true) {
+                            self.sel = vec![id];
+                            self.run(&ctx, Action::BreakCompound);
+                            ui.close();
+                        }
                     }
                     let main = self.project.main_track();
                     let movable = self.project.magnetic && !self.project.tracks[main].locked && self.sel.iter().all(|id| self.project.item(*id).is_some_and(|i| i.is_base()));

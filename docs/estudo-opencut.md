@@ -147,7 +147,7 @@ Como ficou a F0+F1:
 - Registro de ações (`editor/actions.rs`, no molde de `actions/definitions.ts`): 33 ações, perfis Padrão (CapCut) e Premiere, teclas próprias gravadas nas configurações; janela "Atalhos de teclado" (Ctrl+Alt+K) para trocar o perfil e gravar teclas. Menus e dicas mostram a tecla do mapa atual. Q/W (dividir e apagar à esquerda/direita) entraram já aqui.
 - Registro de propriedades (`vedit/props.rs`): caminho estável por propriedade (`transform.x`, `color.exposure`…), faixa, padrão e formato; o inspetor de posição, tamanho, giro, opacidade, volume, recorte e cor é gerado por ele (clique duplo volta ao padrão). O desfazer já agrupava o arraste (o gesto fecha ao soltar).
 - Tela inicial (`editor/home.rs`): criar com a proporção, importar mídia ou soltar arquivos, abrir; grade dos projetos com miniatura (gravada ao sair do projeto), duração, proporção e data; buscar, ordenar, renomear, duplicar, mostrar na pasta e excluir. A casa no topo do editor volta para ela.
-- Trilho de categorias à esquerda: Mídia, Áudio, Texto, Formas, Efeitos, Filtros e Transições. Efeitos e Filtros mostram a prévia numa cena de exemplo (pelo mesmo código da exportação) e aplicam nos itens selecionados. Ajustes e Legendas ainda não têm aba (ajustes ficam no inspetor; legendas são da F6).
+- Trilho de categorias à esquerda: Mídia, Áudio, Texto, Formas, Efeitos, Filtros e Transições. Efeitos e Filtros mostram a prévia numa cena de exemplo (pelo mesmo código da exportação) e aplicam nos itens selecionados. Ajustes não têm aba (ficam no inspetor); Legendas ganhou aba na F6.
 - Guias de composição no palco: regra dos terços, margens de segurança (90%/80%) e áreas cobertas no Reels/TikTok/Shorts.
 
 ### F2. Timeline profissional (Premiere + OpenCut) — feita (dez/2026)
@@ -211,11 +211,20 @@ Como ficou a F5:
 - Interface: botão Desempenho na barra do palco (placa usada, liga/desliga placa e proxies, situação de cada proxy com anel de progresso, tamanho do cache e "Limpar o cache").
 - Pendente: prévia sem cópia de volta para a CPU (textura compartilhada com o egui-wgpu); decodificação por hardware; encoder de hardware; nada testado no Windows nem numa placa real.
 
-### F6. Texto, legendas e áudio
+### F6. Texto, legendas e áudio — feita, dez/2026
 - Legendas automáticas (whisper, que já existe no FiVID) dentro do editor, numa trilha de legendas, com estilos prontos; importar e exportar SRT/ASS.
 - Editar pela transcrição e remover silêncios.
 - Áudio: *crossfade* nas transições, medidor VU, normalizar (LUFS), *ducking*, redução de ruído (RNNoise).
 - Composto/sequência aninhada (as "cenas" do OpenCut).
+
+Como ficou a F6:
+- Projeto v3 (migração sem perdas): trilha de legendas (`Track.captions`, só aceita texto), palavras com tempo em cada legenda (`Item.words`), estilo com cor de destaque (`TextStyle.highlight`), `Item.duck` (dB), `Item.denoise` (0..1), sequências (`Project.sequences`) e o item `Compound`.
+- Aba Legendas no trilho, com três partes. **Legendas**: reconhece a fala de cada arquivo com o whisper (idioma, precisão, download do componente e do modelo; tudo local, com cache em `cache/fimotion/transcricoes`), gera as legendas com 7 estilos prontos (4 marcam a palavra falada, como no CapCut), letras por linha e número de linhas; importa SRT/VTT/ASS (com o estilo do ASS) e exporta SRT/ASS/VTT. **Texto**: a transcrição como texto corrido; clique vai até a palavra, Shift/Ctrl+clique seleciona, Delete corta o trecho da linha do tempo (todas as trilhas destravadas, com respiro), "Marcar vícios" seleciona é/hã/tipo/né e repetições; as legendas encolhem junto e perdem as palavras cortadas, sem se partir. **Pausas**: remove silêncios abaixo de um nível (LUFS), a partir de uma duração, com respiro em cada ponta; lista as pausas antes de cortar.
+- Exportar: opção de gravar o `.srt` ao lado do vídeo e de padronizar o volume em -14 LUFS (pré-passagem de medição; o pico fica em até -1 dBFS).
+- Áudio: *crossfade* de potência igual na janela da transição (usa as sobras do arquivo além do corte; sem sobra, aquele lado fica mudo); medição BS.1770 (ponderação K, blocos de 400 ms, portas -70/-10) em segundo plano com cache; "Normalizar volume" no inspetor (-14 LUFS); "Abaixar quando houver fala" (*ducking* pela fala dos outros itens, ataque 150 ms, soltura 450 ms); "Reduzir ruído" com intensidade (RNNoise em Rust puro, `nnnoiseless`, BSD-3; o som limpo fica em cache como WAV); medidor de volume (pico e média por canal) na barra do palco.
+- Composto: selecionar e "Criar composto" (Alt+G) vira um item só; clique duplo abre para editar (caminho e botão Voltar na linha do tempo), "Desfazer composto" devolve os itens. O conteúdo é desenhado como grupo isolado (mesclagens só dentro dele, como no Premiere), em até 6 níveis, e o som é uma submistura. Aparar o composto funciona como aparar um clipe. A fala dentro do composto aparece na transcrição e nas legendas no tempo de fora.
+- Testes: legendas (marcação da palavra, SRT/VTT/ASS ida e volta, importação), transcrição (palavras seguem corte e velocidade, cortar fecha o vão e atualiza as legendas), LUFS contra a referência do BS.1770, curva do *ducking*, composto pixel a pixel e no som, e um teste de integração (exportação a -14 LUFS, *ducking*, silêncios, *crossfade*, redução de ruído de -34 dB).
+- Pendente: legendas sem animação de entrada palavra a palavra (só o destaque); o reconhecimento não roda em trechos (sempre o arquivo inteiro); o *crossfade* não estica clipes sem sobra; o medidor de volume e o *ducking* pela interface não foram vistos funcionando (sem placa de som no teste); nada testado no Windows.
 
 O antigo E5 (encoder de hardware, GIF, corte vertical inteligente) entra em F5/F6 conforme a prioridade.
 

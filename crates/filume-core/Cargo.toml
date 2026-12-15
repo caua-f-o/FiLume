@@ -22,3 +22,5 @@ jxl-oxide = "0.12"
 # F5: compositor na placa de vídeo (mesma versão do egui-wgpu)
 wgpu = { version = "=27.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "vulkan", "gles", "wgsl"] }
 pollster = "0.4"
+# F6: redução de ruído (RNNoise em Rust puro, BSD-3-Clause)
+nnnoiseless = { version = "0.5", default-features = false }

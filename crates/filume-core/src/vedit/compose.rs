@@ -4,7 +4,7 @@
 
 use super::media::{Frame, Reader};
 use super::fx::{self, Extra, Lut3};
-use super::project::{AnimKind, Asset, AssetKind, Background, Blend, EffectKind, Fit, Item, ItemKind, Project, Shape, ShapeKind, TransKind};
+use super::project::{AnimKind, Asset, AssetKind, Background, Blend, EffectKind, Fit, Item, ItemKind, Project, Shape, ShapeKind, Track, TransKind};
 use super::mask::Prepared;
 use super::text;
 use std::collections::HashMap;
@@ -27,6 +27,8 @@ pub struct Sources {
     tick: u64,
     /// Escala bicúbica (exportação).
     pub hq: bool,
+    /// Profundidade de compostos sendo desenhados (contra laços).
+    depth: u32,
 }
 
 impl Sources {
@@ -42,6 +44,7 @@ impl Sources {
             luts: HashMap::new(),
             tick: 0,
             hq,
+            depth: 0,
         }
     }
 
@@ -115,15 +118,15 @@ impl Sources {
         Some(f)
     }
 
-    fn text(&mut self, s: &str, style: &super::project::TextStyle, px: f32, visible: usize) -> Arc<Frame> {
+    fn text(&mut self, s: &str, style: &super::project::TextStyle, px: f32, visible: usize, mark: Option<(usize, usize)>) -> Arc<Frame> {
         let vis = visible.min(text::letters(s));
-        let k = format!("{}\u{2}{vis}", text::key(s, style, px));
+        let k = format!("{}\u{2}{vis}\u{2}{mark:?}", text::key(s, style, px));
         let tick = self.tick;
         if let Some((f, last)) = self.texts.get_mut(&k) {
             *last = tick;
             return f.clone();
         }
-        let f = Arc::new(text::render_partial(s, style, px, vis));
+        let f = Arc::new(text::render_marked(s, style, px, vis, mark));
         self.texts.insert(k, (f.clone(), tick));
         f
     }
@@ -260,6 +263,8 @@ fn natural(p: &Project, it: &Item) -> Option<(f32, f32)> {
             let a = p.asset(*asset)?;
             (a.width > 0 && a.height > 0).then_some((a.width as f32, a.height as f32))
         }
+        // composto: tem o tamanho da tela do projeto
+        ItemKind::Compound { .. } => Some((p.canvas.width.max(2) as f32, p.canvas.height.max(2) as f32)),
         _ => None,
     }
 }
@@ -553,6 +558,21 @@ pub fn draw_masked(dst: &mut Frame, img: &Frame, g: &Geo, opacity: f32, mode: Bl
                     continue;
                 }
                 let o = &mut row[px as usize * 4..px as usize * 4 + 4];
+                if o[3] < 255 {
+                    // destino transparente (conteúdo de composto): "por cima" com alfa
+                    let da = o[3] as f32 / 255.0;
+                    let d = [o[0] as f32 / 255.0, o[1] as f32 / 255.0, o[2] as f32 / 255.0];
+                    let s3 = [sp[0] / 255.0, sp[1] / 255.0, sp[2] / 255.0];
+                    let b = if mode == Blend::Normal { s3 } else { blend3(mode, d, s3) };
+                    let oa = a + da * (1.0 - a);
+                    for k in 0..3 {
+                        let cs = (1.0 - da) * s3[k] + da * b[k];
+                        let v = if oa > 0.0 { (cs * a + d[k] * da * (1.0 - a)) / oa } else { 0.0 };
+                        o[k] = (v * 255.0).round().clamp(0.0, 255.0) as u8;
+                    }
+                    o[3] = (oa * 255.0).round().clamp(0.0, 255.0) as u8;
+                    continue;
+                }
                 if mode == Blend::Normal {
                     for k in 0..3 {
                         let d = o[k] as f32;
@@ -654,8 +674,13 @@ pub struct Roles {
 /// Itens visuais ativos em `t`, de baixo para cima, com o papel nas transições
 /// (durante a transição o item anterior continua e o seguinte começa antes).
 pub fn layers_at(p: &Project, t: i64) -> Vec<(&Item, Roles)> {
+    layers_in(&p.tracks, t)
+}
+
+/// Como `layers_at`, para trilhas quaisquer (as de um composto).
+pub fn layers_in(tracks: &[Track], t: i64) -> Vec<(&Item, Roles)> {
     let mut v = Vec::new();
-    for tr in p.tracks.iter().rev() {
+    for tr in tracks.iter().rev() {
         if tr.hidden {
             continue;
         }
@@ -912,6 +937,8 @@ pub fn geometry_at(p: &Project, it: &Item, t: i64, w: f32, h: f32) -> Option<Geo
 pub(crate) enum Bg {
     Color([u8; 3]),
     Image(Frame),
+    /// Transparente (conteúdo de composto).
+    Clear,
 }
 
 /// Uma camada pronta para desenhar (tudo o que depende do projeto já resolvido).
@@ -968,9 +995,15 @@ pub fn compose_cpu(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Fr
 }
 
 pub(crate) fn plan(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Plan {
+    plan_tracks(p, &p.tracks, t, w, h, src, false)
+}
+
+/// Plano de um conjunto de trilhas (`clear`: fundo transparente, para compostos).
+pub(crate) fn plan_tracks(p: &Project, tracks: &[Track], t: i64, w: u32, h: u32, src: &mut Sources, clear: bool) -> Plan {
     let (wf, hf) = (w as f32, h as f32);
-    let layers = layers_at(p, t);
+    let layers = layers_in(tracks, t);
     let bg = match p.canvas.background {
+        _ if clear => Bg::Clear,
         Background::Color(c) => Bg::Color([c[0], c[1], c[2]]),
         Background::Blur => {
             let mut base = Frame::filled(w, h, [0, 0, 0, 255]);
@@ -1028,7 +1061,8 @@ pub(crate) fn plan(p: &Project, t: i64, w: u32, h: u32, src: &mut Sources) -> Pl
         let (img, g, generated) = match &it.kind {
             ItemKind::Text { text, style, .. } => {
                 let px = style.size * hf * it.tf.scale.max(0.01);
-                let img = src.text(text, style, px, m.letters);
+                let mark = if style.highlight.is_some() { super::captions::marked_letters(text, &it.words, tl) } else { None };
+                let img = src.text(text, style, px, m.letters, mark);
                 let Some(g) = geometry(p, &it, wf, hf, Some((img.w as f32, img.h as f32))) else { continue };
                 (img, finish_geo(g, &it, t, &m, wf, hf), true)
             }
@@ -1070,6 +1104,7 @@ pub(crate) fn run_cpu(plan: Plan) -> Frame {
     let mut out = match plan.bg {
         Bg::Color(c) => Frame::filled(w, h, [c[0], c[1], c[2], 255]),
         Bg::Image(f) => f,
+        Bg::Clear => Frame::new(w, h),
     };
     for l in plan.layers {
         let img = match l.img {
@@ -1084,10 +1119,25 @@ pub(crate) fn run_cpu(plan: Plan) -> Frame {
 
 /// Imagem de origem de um item no tamanho em que vai aparecer.
 fn layer_image(p: &Project, it: &Item, t: i64, g: &Geo, src: &mut Sources) -> Option<Arc<Frame>> {
-    let asset = p.asset(it.asset()?)?;
     // tamanho do arquivo inteiro (sem recorte) na tela
     let fw = (2.0 * g.hw / (g.u1 - g.u0)).ceil().max(2.0) as u32;
     let fh = (2.0 * g.hh / (g.v1 - g.v0)).ceil().max(2.0) as u32;
+    if let Some(seq) = it.compound() {
+        // composto: o conteúdo da sequência neste instante, com fundo transparente
+        if src.depth >= 6 || p.open.contains(&seq) {
+            return None;
+        }
+        let tracks = p.seq_tracks(seq)?;
+        // a imagem do composto não passa do dobro da tela (zoom grande)
+        let k = ((p.canvas.width.max(2) * 2) as f32 / fw as f32).min(1.0);
+        let (fw, fh) = (((fw as f32 * k) as u32).max(2), ((fh as f32 * k) as u32).max(2));
+        src.depth += 1;
+        let plan = plan_tracks(p, tracks, it.source_time(t), fw, fh, src, true);
+        let f = run_cpu(plan);
+        src.depth -= 1;
+        return Some(Arc::new(f));
+    }
+    let asset = p.asset(it.asset()?)?;
     match asset.kind {
         AssetKind::Image => src.image(asset, fw, fh),
         // +0,5 ms: tempos arredondados em µs caem logo antes do quadro certo
@@ -1216,6 +1266,63 @@ mod tests {
         sh.w = 1.0;
         sh.h = 1.0;
         Item::new(id, start, ItemKind::Shape { shape: sh, duration: 2_000_000 })
+    }
+
+    #[test]
+    fn compound_renders_like_its_content() {
+        let mut p = Project::new("t");
+        p.canvas.background = Background::Color([20, 40, 60, 255]);
+        let mut a = full_shape(1, 0, [255, 0, 0, 255]);
+        if let ItemKind::Shape { shape, .. } = &mut a.kind {
+            shape.w = 0.5;
+            shape.h = 0.5;
+        }
+        a.tf.x = -0.2;
+        p.place(a, 0);
+        let mut b = full_shape(2, 500_000, [0, 0, 255, 160]);
+        if let ItemKind::Shape { shape, .. } = &mut b.kind {
+            shape.w = 0.3;
+            shape.h = 0.3;
+        }
+        // (mesclagens dentro do composto só se misturam com o conteúdo dele, como no Premiere)
+        p.tracks.insert(0, Track { id: 50, items: vec![b], ..Default::default() });
+        p.next_id = 100;
+        let mut s = Sources::new(false);
+        let before: Vec<Frame> = [100_000, 900_000, 2_200_000].iter().map(|&t| compose(&p, t, 160, 90, &mut s)).collect();
+        let c = p.make_compound(&[1, 2], "Composto 1").unwrap();
+        assert_eq!(p.tracks.iter().flat_map(|t| t.items.iter()).count(), 1);
+        assert_eq!(p.item(c).unwrap().duration(), 2_500_000);
+        for (k, &t) in [100_000i64, 900_000, 2_200_000].iter().enumerate() {
+            let f = compose(&p, t, 160, 90, &mut s);
+            let diff = f.px.iter().zip(&before[k].px).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+            assert!(diff <= 2, "t={t}: diferença {diff}");
+        }
+        // composto com opacidade: o fundo aparece por baixo
+        p.item_mut(c).unwrap().opacity = 0.5;
+        let f = compose(&p, 100_000, 160, 90, &mut s);
+        let px = &f.px[((45 * 160 + 48) * 4) as usize..][..3];
+        assert!((px[0] as i32 - 137).abs() <= 3 && (px[2] as i32 - 30).abs() <= 3, "{px:?}");
+        p.item_mut(c).unwrap().opacity = 1.0;
+        // abrir, mexer e fechar: o composto acompanha
+        assert!(p.enter(c));
+        assert_eq!(p.open.len(), 1);
+        assert_eq!(p.tracks.iter().flat_map(|t| t.items.iter()).count(), 2);
+        assert_eq!(p.root_tracks().iter().flat_map(|t| t.items.iter()).count(), 1);
+        let id2 = p.tracks.iter().flat_map(|t| t.items.iter()).find(|i| i.start == 500_000).unwrap().id;
+        p.trim_end(id2, 3_000_000);
+        // gravado sempre fechado
+        let closed = p.closed();
+        assert!(closed.open.is_empty());
+        assert_eq!(closed.item(c).unwrap().duration(), 3_000_000);
+        assert!(p.leave());
+        assert_eq!(p.item(c).unwrap().duration(), 3_000_000);
+        // desfazer o composto devolve os itens no mesmo lugar
+        let back = p.break_compound(c);
+        assert_eq!(back.len(), 2);
+        assert!(p.sequences.is_empty());
+        let f = compose(&p, 900_000, 160, 90, &mut s);
+        let diff = f.px.iter().zip(&before[1].px).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+        assert!(diff <= 2);
     }
 
     #[test]

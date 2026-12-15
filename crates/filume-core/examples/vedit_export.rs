@@ -22,6 +22,7 @@ fn main() {
         audio_only: a[1].ends_with(".m4a"),
         range: None,
         chapters: true,
+        loudness: None,
     };
     let t = std::time::Instant::now();
     let ok = export(&p, &o, |_| true).expect("exportação");

@@ -136,6 +136,16 @@ pub fn render(text: &str, style: &TextStyle, px: f32) -> Frame {
 /// Como `render`, mas só as primeiras `visible` letras aparecem (máquina de
 /// escrever); o tamanho da imagem é o do texto inteiro.
 pub fn render_partial(text: &str, style: &TextStyle, px: f32, visible: usize) -> Frame {
+    render_marked(text, style, px, visible, None)
+}
+
+/// Como `render_partial`, com as letras `[a, b)` (contadas como em
+/// [`letters`]) na cor `style.highlight` (palavra falada da legenda).
+pub fn render_marked(text: &str, style: &TextStyle, px: f32, visible: usize, mark: Option<(usize, usize)>) -> Frame {
+    let mark = match (mark, style.highlight) {
+        (Some(m), Some(_)) if m.0 < m.1 => Some(m),
+        _ => None,
+    };
     let px = px.clamp(4.0, 1200.0);
     let (font, faux) = load(&style.font, style.bold);
     let sf = font.as_scaled(PxScale::from(px));
@@ -166,6 +176,7 @@ pub fn render_partial(text: &str, style: &TextStyle, px: f32, visible: usize) ->
     let w = (max_w + extra + 2.0 * pad).ceil() as u32;
     let h = (lh * lines.len() as f32 + 2.0 * pad).ceil() as u32;
     let mut cov = vec![0f32; w as usize * h as usize];
+    let mut cov_hl = if mark.is_some() { vec![0f32; w as usize * h as usize] } else { Vec::new() };
     let mut shown = 0usize;
     for (li, line) in lines.iter().enumerate() {
         let lw = widths[li];
@@ -187,6 +198,8 @@ pub fn render_partial(text: &str, style: &TextStyle, px: f32, visible: usize) ->
             if shown > visible {
                 break;
             }
+            let marked = mark.is_some_and(|(a, b)| shown > a && shown <= b);
+            let target: &mut Vec<f32> = if marked { &mut cov_hl } else { &mut cov };
             let offsets: &[f32] = if faux { &[0.0, px * 0.02, px * 0.04] } else { &[0.0] };
             for &ox in offsets {
                 let g = gid.with_scale_and_position(PxScale::from(px), ab_glyph::point(x + ox, base));
@@ -197,7 +210,7 @@ pub fn render_partial(text: &str, style: &TextStyle, px: f32, visible: usize) ->
                         let yy = b.min.y as i32 + gy as i32;
                         if xx >= 0 && yy >= 0 && (xx as u32) < w && (yy as u32) < h {
                             let i = yy as usize * w as usize + xx as usize;
-                            cov[i] = (cov[i] + c).min(1.0);
+                            target[i] = (target[i] + c).min(1.0);
                         }
                     });
                 }
@@ -212,7 +225,9 @@ pub fn render_partial(text: &str, style: &TextStyle, px: f32, visible: usize) ->
     if let Some(c) = style.background {
         layers.push((c, vec![1.0; wu * hu]));
     }
-    let outer = if ow > 0.0 { dilate(&cov, wu, hu, ow) } else { cov.clone() };
+    // contorno e sombra valem para todas as letras (marcadas ou não)
+    let all: Vec<f32> = if cov_hl.is_empty() { cov.clone() } else { cov.iter().zip(&cov_hl).map(|(a, b)| (a + b).min(1.0)).collect() };
+    let outer = if ow > 0.0 { dilate(&all, wu, hu, ow) } else { all };
     if let Some(c) = style.shadow {
         let mut s = vec![0f32; wu * hu];
         let o = sh_off as usize;
@@ -228,6 +243,9 @@ pub fn render_partial(text: &str, style: &TextStyle, px: f32, visible: usize) ->
         layers.push((c, outer));
     }
     layers.push((style.color, cov));
+    if let (Some(c), false) = (style.highlight, cov_hl.is_empty()) {
+        layers.push((c, cov_hl));
+    }
     let mut f = Frame::new(w, h);
     for i in 0..wu * hu {
         let (mut r, mut g, mut b, mut a) = (0f32, 0f32, 0f32, 0f32);

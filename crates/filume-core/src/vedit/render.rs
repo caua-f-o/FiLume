@@ -25,6 +25,9 @@ pub struct ExportOptions {
     pub range: Option<(i64, i64)>,
     /// Marcadores viram capítulos (MP4/MKV).
     pub chapters: bool,
+    /// Padroniza o volume do resultado para esta sonoridade (LUFS), sem
+    /// passar de -1 dBFS de pico. None = como está.
+    pub loudness: Option<f64>,
 }
 
 /// Tamanho da saída para um lado menor pedido (mantém a proporção do projeto).
@@ -84,8 +87,48 @@ pub fn export(p: &Project, o: &ExportOptions, mut progress: impl FnMut(f64) -> b
     )?;
     let mut vsrc = Sources::new(true);
     let mut asrc = AudioSources::default();
+    asrc.wait = true;
     let mut pcm: Vec<f32> = Vec::new();
     let audio_on = o.audio_kbps > 0;
+    // volume padronizado: uma passada só de áudio mede o resultado (10% do progresso)
+    let gain = match (o.loudness, audio_on && has_audio) {
+        (Some(target), true) => {
+            let mut m = super::audio::Meter::default();
+            let (total, base) = (sample_of(dur), sample_of(t0));
+            let mut peak = 0f32;
+            let mut s = 0;
+            while s < total {
+                let n = (total - s).min(48_000);
+                pcm.resize(n as usize * 2, 0.0);
+                mix(p, base + s, &mut pcm, &mut asrc);
+                m.push(&pcm);
+                peak = pcm.iter().fold(peak, |a, x| a.max(x.abs()));
+                s += n;
+                if !progress(0.1 * s as f64 / total as f64) {
+                    return Ok(false);
+                }
+            }
+            match m.lufs() {
+                Some(l) => {
+                    let g = super::audio::normalize_gain(l, target);
+                    // não passa de -1 dBFS de pico (o mixer corta em 0 dBFS)
+                    let lim = if peak > 0.0 { 10f32.powf(-1.0 / 20.0) / peak } else { g };
+                    g.min(lim.max(0.05))
+                }
+                None => 1.0,
+            }
+        }
+        _ => 1.0,
+    };
+    let (p0, pspan) = if gain != 1.0 || o.loudness.is_some() { (0.1, 0.9) } else { (0.0, 1.0) };
+    let mut progress = |f: f64| progress(p0 + pspan * f);
+    let apply = |pcm: &mut [f32]| {
+        if gain != 1.0 {
+            for x in pcm.iter_mut() {
+                *x = (*x * gain).clamp(-1.0, 1.0);
+            }
+        }
+    };
     if o.audio_only {
         let total = sample_of(dur);
         let base = sample_of(t0);
@@ -94,6 +137,7 @@ pub fn export(p: &Project, o: &ExportOptions, mut progress: impl FnMut(f64) -> b
             let n = (total - s).min(48_000);
             pcm.resize(n as usize * 2, 0.0);
             mix(p, base + s, &mut pcm, &mut asrc);
+            apply(&mut pcm);
             wr.audio(&pcm)?;
             s += n;
             if !progress(s as f64 / total as f64) {
@@ -111,6 +155,7 @@ pub fn export(p: &Project, o: &ExportOptions, mut progress: impl FnMut(f64) -> b
                 let (a, b) = (sample_of(t), sample_of(t0 + frame_t(i + 1)));
                 pcm.resize(((b - a).max(0) as usize) * 2, 0.0);
                 mix(p, a, &mut pcm, &mut asrc);
+                apply(&mut pcm);
                 wr.audio(&pcm)?;
             }
             if i % 4 == 0 && !progress(i as f64 / frames as f64) {

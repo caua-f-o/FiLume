@@ -306,6 +306,68 @@ impl Editor {
         }
     }
 
+    /// Normalizar, reduzir ruído e abaixar sob a fala.
+    fn audio_tools(&mut self, ui: &mut egui::Ui, p: &theme::Palette, it: &mut Item) {
+        use filume_core::vedit::audio;
+        const TARGET: f64 = -14.0;
+        let id = it.id;
+        if !matches!(it.kind, ItemKind::Media { .. }) {
+            // composto: o som de dentro é ajustado em cada clipe (abra o composto)
+            return;
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            let waiting = self.normalizing(id);
+            let label = if waiting { "Medindo…" } else { "Normalizar volume" };
+            if widgets::button_enabled(ui, BtnKind::Tonal, Some(icons::ADJUSTMENTS), label, !waiting)
+                .on_hover_text("Ajusta o volume para o padrão das redes (-14 LUFS), medindo o som do trecho")
+                .clicked()
+            {
+                match audio::item_lufs(&self.project, id, false) {
+                    Some(l) => {
+                        let g = audio::normalize_gain(l, TARGET);
+                        it.volume = g.min(2.0);
+                        if g > 2.0 {
+                            self.notes.push((false, format!("O som está muito baixo ({l:.0} LUFS): ficou no volume máximo (200%)")));
+                        }
+                    }
+                    None => self.normalize(id, TARGET),
+                }
+            }
+        });
+        let path = match it.kind {
+            ItemKind::Media { asset, .. } => self.project.asset(asset).map(|a| a.path.clone()),
+            _ => None,
+        };
+        let mut nr = it.denoise > 0.0;
+        if panel::toggle_row(ui, p, &mut nr, "Reduzir ruído", "Tira chiado, vento e barulho de fundo da voz") {
+            it.denoise = if nr { 0.8 } else { 0.0 };
+        }
+        if it.denoise > 0.0 {
+            let mut a = it.denoise * 100.0;
+            if slider_row(ui, p, "Intensidade", &mut a, 5.0..=100.0, |a| format!("{a:.0}%")).changed() {
+                it.denoise = (a / 100.0).clamp(0.05, 1.0);
+            }
+            if let Some(path) = &path {
+                if audio::denoised(path).is_none() {
+                    let f = audio::working().filter(|w| w.1 && &w.0 == path).map(|w| w.2);
+                    ui.label(RichText::new(format!("Preparando o som limpo… {:.0}%", f.unwrap_or(0.0) * 100.0)).font(font(11.5)).color(p.text_muted));
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+                }
+            }
+        }
+        let mut duck = it.duck.is_some();
+        if panel::toggle_row(ui, p, &mut duck, "Abaixar quando houver fala", "Para música de fundo: baixa sozinha enquanto alguém fala") {
+            it.duck = if duck { Some(-12.0) } else { None };
+        }
+        if let Some(db) = it.duck {
+            let mut v = -db;
+            if slider_row(ui, p, "Quanto abaixa", &mut v, 3.0..=30.0, |v| format!("-{v:.0} dB")).changed() {
+                it.duck = Some(-v);
+            }
+        }
+    }
+
     fn item_props(&mut self, ui: &mut egui::Ui, p: &theme::Palette, orig: Item) {
         let mut it = orig.clone();
         let id = it.id;
@@ -316,6 +378,7 @@ impl Editor {
             ItemKind::Text { .. } => (icons::TYPOGRAPHY, "Texto"),
             ItemKind::Shape { .. } => (icons::SHAPE, "Forma"),
             ItemKind::Adjust { .. } => (icons::ADJUSTMENTS, "Camada de ajuste"),
+            ItemKind::Compound { .. } => (icons::STACK, "Composto"),
         };
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
@@ -568,6 +631,7 @@ impl Editor {
                     detach = true;
                 }
             });
+            self.audio_tools(ui, p, it);
             if detach {
                 // aplica o que já mudou e separa (o resto do painel vem no próximo quadro)
                 if *it != *orig {

@@ -22,6 +22,7 @@ mod strip;
 mod library;
 mod stage;
 mod timeline;
+mod words;
 
 use actions::{Action, Chord, Keymap};
 use egui::{Align, Color32, Layout, Pos2, Rect, RichText, Vec2};
@@ -75,6 +76,7 @@ enum LeftTab {
     Effects,
     Filters,
     Transitions,
+    Captions,
 }
 
 /// O que o editor pede ao app.
@@ -149,6 +151,8 @@ pub struct Editor {
     kfc: kframes::Kf,
     /// Proxies prontos na última olhada (mudou: refaz a prévia).
     proxies_seen: usize,
+    /// Aba Legendas: fala, legendas, texto e silêncios.
+    words: words::Words,
 }
 
 /// Pasta onde ficam os projetos gravados sozinhos.
@@ -264,6 +268,7 @@ impl Editor {
             reverse_job: None,
             strips: strip::Strips::default(),
             proxies_seen: 0,
+            words: Default::default(),
             kstate: Default::default(),
             kfc: Default::default(),
         };
@@ -936,6 +941,7 @@ impl Editor {
         self.curve_window(ctx);
         self.shortcuts_window(ctx);
         self.installer.show(ctx);
+        self.words_tick(ctx);
         self.track_changes(ctx);
         self.request_preview();
         self.flush_notes(toasts);
@@ -1150,7 +1156,13 @@ impl Editor {
             }
             Action::Paste => self.paste(),
             Action::Duplicate => self.duplicate(),
-            Action::Delete => self.delete_selected(),
+            Action::Delete => {
+                if self.words_have_selection() {
+                    self.cut_selected_words();
+                } else {
+                    self.delete_selected();
+                }
+            }
             Action::SelectAll => self.select_all(),
             Action::Deselect => {
                 self.sel.clear();
@@ -1225,6 +1237,88 @@ impl Editor {
             Action::FreezeFrame => self.freeze_frame(),
             Action::Reverse => self.reverse(),
             Action::RestoreAudio => self.restore_audio(),
+            Action::MakeCompound => self.make_compound(),
+            Action::BreakCompound => self.break_compound(),
+            Action::EnterCompound => self.enter_compound(None),
+            Action::LeaveCompound => self.leave_compound(),
+        }
+    }
+
+    // ------------------------------------------------------------ compostos
+
+    fn make_compound(&mut self) {
+        let ids = self.project.with_groups(&self.sel);
+        if ids.is_empty() {
+            self.notes.push((false, "Selecione os itens que vão formar o composto".into()));
+            return;
+        }
+        let n = self.project.sequences.len() + 1;
+        match self.project.make_compound(&ids, &format!("Composto {n}")) {
+            Some(id) => {
+                self.sel = vec![id];
+                self.notes.push((true, "Composto criado. Clique duas vezes nele para editar o que tem dentro".into()));
+            }
+            None => self.notes.push((false, "Não foi possível criar o composto (itens travados?)".into())),
+        }
+    }
+
+    fn break_compound(&mut self) {
+        let ids: Vec<u64> = self.sel.iter().copied().filter(|id| self.project.item(*id).is_some_and(|i| i.compound().is_some())).collect();
+        if ids.is_empty() {
+            self.notes.push((false, "Selecione um composto".into()));
+            return;
+        }
+        let mut back = Vec::new();
+        for id in ids {
+            back.extend(self.project.break_compound(id));
+        }
+        self.sel = back;
+    }
+
+    /// Abre o composto (o selecionado, ou `id`) para editar.
+    pub(super) fn enter_compound(&mut self, id: Option<u64>) {
+        let id = id.or_else(|| self.sel.iter().copied().find(|i| self.project.item(*i).is_some_and(|x| x.compound().is_some())));
+        let Some(id) = id else {
+            self.notes.push((false, "Selecione um composto".into()));
+            return;
+        };
+        self.commit();
+        let start = self.project.item(id).map(|i| i.start).unwrap_or(0);
+        let src_in = match self.project.item(id).map(|i| &i.kind) {
+            Some(filume_core::vedit::ItemKind::Compound { src_in, .. }) => *src_in,
+            _ => 0,
+        };
+        if self.project.enter(id) {
+            self.pause();
+            self.sel.clear();
+            // o cursor fica no mesmo ponto do conteúdo
+            let t = (self.playhead - start + src_in).max(0);
+            self.seek(t);
+            self.tl.fit_pending = true;
+        }
+    }
+
+    pub(super) fn leave_compound(&mut self) {
+        if self.project.open.is_empty() {
+            return;
+        }
+        self.commit();
+        self.pause();
+        let seq = self.project.open.last().copied();
+        let inner_t = self.playhead;
+        if self.project.leave() {
+            self.sel.clear();
+            self.tl.fit_pending = true;
+            // o cursor volta para o mesmo ponto, agora no tempo de fora
+            let outer = self.project.tracks.iter().flat_map(|t| t.items.iter()).find(|i| seq.is_some() && i.compound() == seq).map(|i| {
+                let filume_core::vedit::ItemKind::Compound { src_in, .. } = i.kind else { return i.start };
+                (i.start + ((inner_t - src_in) as f64 / i.speed.max(0.01)) as i64).clamp(i.start, i.end())
+            });
+            let d = self.project.duration();
+            self.seek(outer.unwrap_or(self.playhead).min(d));
+            if let Some(id) = self.project.tracks.iter().flat_map(|t| t.items.iter()).find(|i| seq.is_some() && i.compound() == seq).map(|i| i.id) {
+                self.sel = vec![id];
+            }
         }
     }
 

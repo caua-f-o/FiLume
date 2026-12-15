@@ -488,6 +488,10 @@ impl Editor {
         ui.label(RichText::new(fmt_time(self.playhead)).font(font_semibold(13.5)).color(white));
         ui.label(RichText::new(format!("/ {}", fmt_time(self.duration()))).font(font(13.5)).color(Color32::from_gray(150)));
         if let Some(pb) = &self.playback {
+            if pb.has_device() {
+                ui.add_space(8.0);
+                vu_meter(ui, pb.levels(), self.playing());
+            }
             if !pb.has_device() {
                 ui.add_space(6.0);
                 ui.label(RichText::new(icons::VOLUME_OFF).font(font(15.0)).color(Color32::from_gray(150)))
@@ -640,6 +644,54 @@ impl Editor {
 }
 
 /// Linha com texto à esquerda e interruptor à direita. Devolve se mudou.
+/// Medidor de volume (esquerda/direita): barra = média, traço = pico, com
+/// queda suave; vermelho perto de estourar (0 dBFS).
+fn vu_meter(ui: &mut egui::Ui, lv: [f32; 4], playing: bool) {
+    let id = egui::Id::new("ed-vu");
+    let now = ui.input(|i| i.time);
+    let (mut shown, last): ([f32; 4], f64) = ui.data(|d| d.get_temp(id)).unwrap_or(([0.0; 4], now));
+    let dt = (now - last).clamp(0.0, 0.5) as f32;
+    let db = |x: f32| if x <= 1e-5 { -60.0 } else { (20.0 * x.log10()).max(-60.0) };
+    for i in 0..4 {
+        let v = if playing { db(lv[i]) } else { -60.0 };
+        // sobe na hora, desce a ~25 dB/s
+        shown[i] = if v > shown[i] || shown[i] == 0.0 { v } else { (shown[i] - 25.0 * dt).max(v) };
+    }
+    ui.data_mut(|d| d.insert_temp(id, (shown, now)));
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(86.0, 14.0), Sense::hover());
+    let painter = ui.painter_at(r);
+    let frac = |d: f32| ((d + 60.0) / 60.0).clamp(0.0, 1.0);
+    for ch in 0..2 {
+        let y = r.top() + 2.0 + ch as f32 * 6.0;
+        let lane = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(r.width(), 4.0));
+        painter.rect_filled(lane, CornerRadius::same(2), Color32::from_gray(60));
+        let rms = shown[2 + ch];
+        let peak = shown[ch];
+        let col = if peak > -1.0 {
+            Color32::from_rgb(235, 70, 60)
+        } else if peak > -9.0 {
+            Color32::from_rgb(235, 200, 60)
+        } else {
+            Color32::from_rgb(80, 200, 110)
+        };
+        let w = lane.width() * frac(rms);
+        if w > 0.5 {
+            painter.rect_filled(Rect::from_min_size(lane.min, Vec2::new(w, 4.0)), CornerRadius::same(2), col);
+        }
+        if peak > -59.0 {
+            let x = lane.left() + lane.width() * frac(peak);
+            painter.line_segment([Pos2::new(x, lane.top()), Pos2::new(x, lane.bottom())], Stroke::new(1.5_f32, col));
+        }
+    }
+    resp.on_hover_text(format!(
+        "Volume na saída: pico {:.0} / {:.0} dBFS (esquerda / direita). Vermelho = perto de estourar.",
+        shown[0], shown[1]
+    ));
+    if playing {
+        ui.ctx().request_repaint();
+    }
+}
+
 fn switch_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
