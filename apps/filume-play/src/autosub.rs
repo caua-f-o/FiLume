@@ -246,7 +246,7 @@ impl AutoSub {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(if missing { icons::DOWNLOAD_SIMPLE } else { icons::WARNING_CIRCLE }).font(font(16.0)).color(if missing { p.primary } else { p.warning }));
                             let msg = if missing {
-                                "Para gerar legendas, o FiVID precisa do componente de reconhecimento de fala. Ele é baixado uma vez e fica instalado.".to_string()
+                                "Para gerar legendas, o FiPlay precisa do componente de reconhecimento de fala. Ele é baixado uma vez e fica instalado.".to_string()
                             } else {
                                 format!("O motor de reconhecimento de fala não pôde ser carregado ({e}). Reinstale o componente na central do FiLume (Apps › Componentes).")
                             };

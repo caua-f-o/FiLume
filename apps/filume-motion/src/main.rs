@@ -2,14 +2,14 @@
 //!
 //! O app é só o editor: projetos `.fimotion`, linha do tempo, textos, música,
 //! efeitos e exportação. Assistir, dividir, comprimir e gerar legendas é do
-//! FiVID, o player.
+//! FiPlay, o player.
 //!
 //! Linha de comando:
 //! - sem argumentos: tela inicial (projetos);
 //! - `projeto.fimotion`: abre o projeto;
 //! - `--editar arquivos…`: projeto novo com os arquivos na linha do tempo
-//!   (é o que o "Editar" do FiVID manda);
-//! - só vídeos (sem `--editar`): repassa ao FiVID. Acontece quando o Windows
+//!   (é o que o "Editar" do FiPlay manda);
+//! - só vídeos (sem `--editar`): repassa ao FiPlay. Acontece quando o Windows
 //!   ainda abre vídeos pelo registro de quando o player se chamava FiMotion.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -21,7 +21,7 @@ use filume_ui::{chrome, Toasts};
 use std::path::PathBuf;
 
 const APP_TITLE: &str = "FiMotion";
-/// O player (FiVID), para onde vão os vídeos abertos só para assistir.
+/// O player (FiPlay), para onde vão os vídeos abertos só para assistir.
 const PLAYER_ID: &str = "filume.video";
 const PLAYER_MODULE: &str = "fivid";
 
@@ -67,7 +67,7 @@ struct MotionApp {
     screen: Screen,
     toasts: Toasts,
     title_shown: String,
-    /// Vídeos para assistir com o FiVID, que está sendo baixado.
+    /// Vídeos para assistir com o FiPlay, que está sendo baixado.
     watch: Option<Vec<PathBuf>>,
     installer: Installer,
 }
@@ -89,9 +89,9 @@ impl MotionApp {
                 }
             },
             Start::New(media) => Screen::Editor(Box::new(editor::Editor::new(ctx, &media))),
-            // o FiVID não está instalado: oferece baixá-lo
+            // o FiPlay não está instalado: oferece baixá-lo
             Start::Watch(media) => {
-                installer.request_module(ctx, PLAYER_MODULE, "FiVID — player de vídeo");
+                installer.request_module(ctx, PLAYER_MODULE, "FiPlay — player de vídeo");
                 watch = Some(media);
                 home(ctx)
             }
@@ -137,9 +137,9 @@ impl MotionApp {
             let Some(files) = self.watch.take() else { return };
             match f {
                 InstallFinished::Done(_) => match core::launch_app(PLAYER_ID, &files) {
-                    // o vídeo abriu no FiVID: o editor vazio não tem o que fazer
+                    // o vídeo abriu no FiPlay: o editor vazio não tem o que fazer
                     Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                    Err(e) => self.toasts.error(format!("Não foi possível abrir o FiVID: {e}")),
+                    Err(e) => self.toasts.error(format!("Não foi possível abrir o FiPlay: {e}")),
                 },
                 InstallFinished::Cancelled => self.edit(editor::Editor::new(ctx, &files)),
                 InstallFinished::Failed(e) => {
@@ -192,7 +192,7 @@ fn main() -> eframe::Result<()> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let start = parse_args(args);
     if let Start::Watch(files) = &start {
-        // assistir é com o FiVID; sem ele, a janela oferece baixá-lo
+        // assistir é com o FiPlay; sem ele, a janela oferece baixá-lo
         if core::app(PLAYER_ID).is_some_and(|a| a.available) && core::launch_app(PLAYER_ID, files).is_ok() {
             return Ok(());
         }

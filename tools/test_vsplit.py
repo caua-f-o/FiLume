@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Teste de precisão do "Dividir" do FiVID (núcleo C++ / FFmpeg).
+"""Teste de precisão do "Dividir" do FiPlay (núcleo C++ / FFmpeg).
 
 Gera vídeos sintéticos (vários codecs, contêineres, GOP aberto/fechado,
 10 bits, VFR, lista de edição, TS com tempo inicial), divide em cortes

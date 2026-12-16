@@ -1,13 +1,13 @@
 [package]
-name = "filume-vid"
-description = "FiVID — player de vídeo do ecossistema FiLume"
+name = "filume-play"
+description = "FiPlay — player de vídeo do ecossistema FiLume"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 build = "build.rs"
 
 [[bin]]
-name = "FiVID"
+name = "FiPlay"
 path = "src/main.rs"
 
 [dependencies]

@@ -1,8 +1,8 @@
 #include <winver.h>
 1 ICON "../../assets/filume_motion.ico"
 // ícones dos arquivos de vídeo de quando o player era o FiMotion (hoje é o
-// FiVID): o registro do Windows aponta para eles até o FiVID assumir a
-// associação (2 = genérico; 10.. = um por formato, na ordem do FiVID)
+// FiPlay): o registro do Windows aponta para eles até o FiPlay assumir a
+// associação (2 = genérico; 10.. = um por formato, na ordem do FiPlay)
 2 ICON "../../assets/filetype_video.ico"
 10 ICON "../../assets/filetype_video_mp4.ico"
 11 ICON "../../assets/filetype_video_m4v.ico"

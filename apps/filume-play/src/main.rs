@@ -1,4 +1,4 @@
-//! FiVID — player de vídeo do ecossistema FiLume, com as ferramentas rápidas
+//! FiPlay — player de vídeo do ecossistema FiLume, com as ferramentas rápidas
 //! (Dividir, Comprimir, legendas automáticas). O editor de vídeo é outro app,
 //! o FiMotion; o botão "Editar" abre o vídeo nele.
 //!
@@ -21,7 +21,7 @@ use filume_ui::{chrome, icons, theme, theme::font, theme::font_semibold, Toasts}
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const APP_TITLE: &str = "FiVID";
+const APP_TITLE: &str = "FiPlay";
 const APP_ID: &str = "filume.video";
 /// O editor de vídeo (outro app do ecossistema).
 const MOTION_ID: &str = "filume.motion";
@@ -38,7 +38,7 @@ const SUB_EXTS: [&str; 6] = ["srt", "ass", "ssa", "vtt", "sub", "sup"];
 /// Recurso do ícone do primeiro formato de VIDEO_TYPES (ver app.rc).
 const VIDEO_ICON_BASE: i32 = 10;
 
-/// Formatos de vídeo que o FiVID oferece abrir pelo Explorador.
+/// Formatos de vídeo que o FiPlay oferece abrir pelo Explorador.
 const VIDEO_TYPES: [(&str, &str); 15] = [
     (".mp4", "Vídeo MP4"),
     (".m4v", "Vídeo M4V"),
@@ -105,12 +105,12 @@ fn assoc_summary() -> AssocSummary {
 }
 
 /// Uma vez só: assume o registro de vídeo de versões anteriores. O player já
-/// se chamou FiVideo (ProgIDs FiLume.FiVideo.*) e depois FiMotion, nome que
-/// hoje é do editor. Os ProgIDs FiLume.FiMotion.* continuam (são os de
+/// se chamou FiVideo (ProgIDs FiLume.FiVideo.*), depois FiMotion, nome que
+/// hoje é do editor, e depois FiVID (até a V1.1). Os ProgIDs FiLume.FiMotion.* continuam (são os de
 /// `assoc_specs`, para não desfazer o app padrão escolhido pelo usuário); o
 /// que muda é o executável, o nome do app e a entrada nas Configurações.
 fn migrate_assoc() {
-    const DONE: &str = "video.assoc_fivid";
+    const DONE: &str = "video.assoc_fiplay";
     if core::settings::get_bool(DONE, false) {
         return;
     }
@@ -124,12 +124,14 @@ fn migrate_assoc() {
                 core::assoc::unregister_exe(&old, &dir.join("FiVideo.exe").display().to_string());
                 migrated = true;
             }
-            let old = core::assoc::Spec { app_name: "FiMotion", ..*s };
-            let st = core::assoc::state(&old);
-            if st.registered && !st.current_exe {
-                // apaga também "Aplicativos padrão > FiMotion"; o ProgID volta já abaixo
-                core::assoc::unregister_exe(&old, &dir.join("FiMotion.exe").display().to_string());
-                migrated = true;
+            for prev in ["FiMotion", "FiVID"] {
+                let old = core::assoc::Spec { app_name: prev, ..*s };
+                let st = core::assoc::state(&old);
+                if st.registered && !st.current_exe {
+                    // apaga também "Aplicativos padrão > FiMotion/FiVID"; o ProgID volta já abaixo
+                    core::assoc::unregister_exe(&old, &dir.join(format!("{prev}.exe")).display().to_string());
+                    migrated = true;
+                }
             }
         }
         if migrated {
@@ -274,9 +276,9 @@ struct VideoApp {
     split: Option<split::SplitPanel>,
     compress: Option<compress::CompressPanel>,
     /// Visualização simples: aberto com um arquivo (duplo clique, "Abrir
-    /// com"). Só o vídeo e os controles de reprodução; o restante do FiVID
+    /// com"). Só o vídeo e os controles de reprodução; o restante do FiPlay
     /// (ferramentas, lista, opções, registro no Windows) só é preparado quando
-    /// o usuário pede "Abrir no FiVID".
+    /// o usuário pede "Abrir no FiPlay".
     simple: bool,
     /// Motor e player chegando da thread de partida.
     boot: Option<std::sync::mpsc::Receiver<(Result<PathBuf, String>, Option<Result<Player, String>>)>>,
@@ -407,13 +409,13 @@ impl VideoApp {
         if !args.is_empty() {
             self.open(args, true);
         }
-        core::perf::mark("FiVID: motor pronto");
+        core::perf::mark("FiPlay: motor pronto");
     }
 
     /// O que só a interface completa usa: manutenção do registro no Windows e
     /// a lista de recentes.
     fn full_init(&mut self) {
-        core::perf::timed("FiVID: preparar a interface completa", || {
+        core::perf::timed("FiPlay: preparar a interface completa", || {
             // a pasta portátil pode ter mudado de lugar, ou os ícones dos formatos
             // serem de uma versão anterior: reaponta o registro em silêncio
             if core::assoc::supported() && core::settings::get_bool("video.assoc", false) {
@@ -476,7 +478,7 @@ impl VideoApp {
         self.motion_installer.show(ctx);
     }
 
-    /// "Abrir no FiVID": sai da visualização simples sem parar o vídeo.
+    /// "Abrir no FiPlay": sai da visualização simples sem parar o vídeo.
     fn leave_simple(&mut self) {
         if self.simple {
             self.simple = false;
@@ -955,7 +957,7 @@ impl VideoApp {
         caption.add_space(8.0);
         if self.simple {
             caption.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button_small(ui, BtnKind::Filled, Some(icons::APP_WINDOW), "Abrir no FiVID")
+                if widgets::button_small(ui, BtnKind::Filled, Some(icons::APP_WINDOW), "Abrir no FiPlay")
                     .on_hover_text("Lista de reprodução, Dividir, Comprimir, legendas automáticas e opções")
                     .clicked()
                 {
@@ -1043,7 +1045,7 @@ impl VideoApp {
                             ui.label(RichText::new("Motor de vídeo não encontrado").font(font_semibold(14.5)));
                             ui.label(widgets::muted(
                                 ui,
-                                &format!("{e}. Ele fica em engines\\mpv\\libmpv-2.dll, ao lado do FiVID.exe; extraia o pacote do FiLume inteiro."),
+                                &format!("{e}. Ele fica em engines\\mpv\\libmpv-2.dll, ao lado do FiPlay.exe; extraia o pacote do FiLume inteiro."),
                             ));
                         });
                     });
@@ -1605,7 +1607,7 @@ impl VideoApp {
                 self.set_fullscreen(&ctx, f);
             }
             ui.separator();
-            if widgets::menu_item(ui, icons::APP_WINDOW, "Abrir no FiVID").clicked() {
+            if widgets::menu_item(ui, icons::APP_WINDOW, "Abrir no FiPlay").clicked() {
                 self.leave_simple();
             }
             return;
@@ -1854,21 +1856,21 @@ impl VideoApp {
             ui.label(RichText::new("Arquivos de vídeo").font(font(13.0)).strong().color(p.primary));
             ui.add_space(4.0);
             match st {
-                None => filume_ui::options::option_row(ui, "Abrir vídeos com o FiVID", "Disponível no Windows", |_| {}),
+                None => filume_ui::options::option_row(ui, "Abrir vídeos com o FiPlay", "Disponível no Windows", |_| {}),
                 Some(st) => {
                     let mut on = st.registered;
-                    filume_ui::options::option_row(ui, "Mostrar em \"Abrir com\"", "O FiVID aparece no \"Abrir com\" do Explorador para MP4, MKV, AVI e outros", |ui| {
+                    filume_ui::options::option_row(ui, "Mostrar em \"Abrir com\"", "O FiPlay aparece no \"Abrir com\" do Explorador para MP4, MKV, AVI e outros", |ui| {
                         if widgets::switch(ui, &mut on).changed() {
                             assoc_action = Some(on);
                         }
                     });
                     let all = st.defaults == st.total;
                     let sub = if all {
-                        "O FiVID abre todos os formatos de vídeo".to_string()
+                        "O FiPlay abre todos os formatos de vídeo".to_string()
                     } else if st.defaults == 0 {
                         "O Windows pede que você confirme nas Configurações".to_string()
                     } else {
-                        format!("Padrão para {} de {} formatos. Escolha o FiVID para os outros nas Configurações", st.defaults, st.total)
+                        format!("Padrão para {} de {} formatos. Escolha o FiPlay para os outros nas Configurações", st.defaults, st.total)
                     };
                     filume_ui::options::option_row(ui, "App padrão para vídeos", &sub, |ui| {
                         if all && st.open_with.is_empty() {
@@ -1881,7 +1883,7 @@ impl VideoApp {
                         let list = st.open_with.iter().map(|e| e.trim_start_matches('.').to_uppercase()).collect::<Vec<_>>().join(", ");
                         ui.label(
                             RichText::new(format!(
-                                "{} {list} foi escolhido pelo \"Abrir com > Procurar\", e por isso esses arquivos mostram o ícone do FiVID em vez do ícone do formato. Clique em \"Definir como padrão…\" e escolha o FiVID de novo nas Configurações.",
+                                "{} {list} foi escolhido pelo \"Abrir com > Procurar\", e por isso esses arquivos mostram o ícone do FiPlay em vez do ícone do formato. Clique em \"Definir como padrão…\" e escolha o FiPlay de novo nas Configurações.",
                                 icons::INFO
                             ))
                             .font(font(12.0))
@@ -1946,7 +1948,7 @@ impl VideoApp {
             let _ = core::settings::set_bool("video.assoc", true);
             apply_thumbnails();
             match core::assoc::open_settings(APP_TITLE) {
-                Ok(()) => self.toasts.info("Escolha FiVID para os tipos de vídeo e volte aqui."),
+                Ok(()) => self.toasts.info("Escolha FiPlay para os tipos de vídeo e volte aqui."),
                 Err(e) => self.toasts.error(format!("Não foi possível abrir as Configurações: {e}")),
             }
             self.assoc = None;
@@ -2082,7 +2084,7 @@ impl eframe::App for VideoApp {
         }
         self.poll(ctx);
         self.upload_frame(ctx);
-        // sem vídeo não há o que visualizar: mostra o FiVID completo
+        // sem vídeo não há o que visualizar: mostra o FiPlay completo
         if self.simple && self.current.is_none() && self.boot.is_none() {
             self.leave_simple();
         }
@@ -2199,7 +2201,7 @@ fn main() -> eframe::Result<()> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     filume_ui::run(
         filume_ui::WindowSpec {
-            app_id: "filume-vid",
+            app_id: "filume-play",
             title: APP_TITLE,
             icon_png: filume_ui::LOGO_VIDEO_PNG,
             size: [1280.0, 780.0],

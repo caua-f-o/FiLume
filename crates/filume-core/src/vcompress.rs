@@ -1,4 +1,4 @@
-//! Comprimir vídeo (FiVID): recodifica em H.264 ou H.265 no núcleo C++
+//! Comprimir vídeo (FiPlay): recodifica em H.264 ou H.265 no núcleo C++
 //! (FFmpeg + x264/x265), por qualidade ou para caber num tamanho.
 
 use crate::{cstr_buf, ffi, last_error, path_c, Result};

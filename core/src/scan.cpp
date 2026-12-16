@@ -797,6 +797,8 @@ int fl_scan_run(const FlScanRequest* req, const FlScanCallbacks* cb, const volat
     Pipeline pipe(*req, cb, cancel);
     if (driver == "fake") {
       rc = fake_scan(*req, pipe);
+    } else if (driver == "escl") {
+      rc = escl_scan(*req, pipe);
     }
 #ifdef _WIN32
     else if (driver == "wia") {

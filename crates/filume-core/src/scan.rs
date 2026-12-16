@@ -2,7 +2,8 @@
 //!
 //! Cada página sai do scanner, é processada em paralelo (endireitar, comprimir)
 //! e chega aqui como um PDF de uma página, na ordem e assim que fica pronta.
-//! Drivers: `wia` (Windows) e `fake` (scanner de teste, em qualquer sistema).
+//! Drivers: `wia` (Windows), `escl` (scanner de rede pelo IP; `device` = IP) e
+//! `fake` (scanner de teste, em qualquer sistema).
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -87,7 +88,7 @@ pub fn supported(driver: &str) -> bool {
     }
     match driver {
         "wia" => cfg!(windows),
-        "fake" => true,
+        "fake" | "escl" => true,
         _ => false,
     }
 }

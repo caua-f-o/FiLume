@@ -44,8 +44,8 @@ MODULES = [
      ["FiPDF.exe", "fonts/", "licenses/LICENCA-Carlito", "licenses/LICENCA-Caladea", "licenses/LICENCA-Liberation", "licenses/LICENCA-fontes"]),
     ("fimotion", "FiMotion", "app", "Editor de vídeo: cortes, textos, música, efeitos e exportação.", ["engine-ffmpeg"], "FiMotion.exe", ["FiVideo.exe"],
      ["FiMotion.exe"]),
-    ("fivid", "FiVID", "app", "Assista a vídeos em qualquer formato; divida, comprima e gere legendas automáticas.", ["engine-mpv"], "FiVID.exe", [],
-     ["FiVID.exe"]),
+    ("fivid", "FiPlay", "app", "Assista a vídeos em qualquer formato; divida, comprima e gere legendas automáticas.", ["engine-mpv"], "FiPlay.exe", ["FiVID.exe"],
+     ["FiPlay.exe"]),
     ("fiimg", "FiIMG", "app", "Veja fotos e imagens em qualquer formato: JPEG, PNG, HEIC, WebP, AVIF, GIF, SVG, RAW e outros.", ["engine-heif"], "FiIMG.exe", [],
      ["FiIMG.exe"]),
     ("engine-naps2", "Motor de PDF e digitalização", "engine", "NAPS2 e PDFium: abrir e gerar PDFs, digitalizar, OCR (português incluído) e e-mail.", [], "", [],
@@ -54,9 +54,9 @@ MODULES = [
      ["engines/heif/", "licenses/LICENCA-libheif", "licenses/LICENCA-libde265"]),
     ("engine-mpv", "Motor de vídeo", "engine", "libmpv/FFmpeg: reproduz praticamente qualquer formato de vídeo e áudio.", [], "", [],
      ["engines/mpv/", "licenses/mpv-LICENCA.txt", "licenses/LICENCA-Vulkan-Loader.txt"]),
-    ("engine-whisper", "Reconhecimento de fala", "engine", "whisper.cpp: legenda automática no FiVID, feita no próprio computador.", [], "", [],
+    ("engine-whisper", "Reconhecimento de fala", "engine", "whisper.cpp: legenda automática no FiPlay, feita no próprio computador.", [], "", [],
      ["engines/whisper/", "licenses/LICENCA-whisper.cpp.txt", "licenses/LICENCA-winpthreads.txt", "licenses/LICENCA-Silero-VAD.txt"]),
-    ("engine-ffmpeg", "Motor de edição de vídeo", "engine", "FFmpeg com x264/x265: dividir e comprimir vídeos no FiVID e editar no FiMotion.", [], "", [],
+    ("engine-ffmpeg", "Motor de edição de vídeo", "engine", "FFmpeg com x264/x265: dividir e comprimir vídeos no FiPlay e editar no FiMotion.", [], "", [],
      ["engines/ffmpeg/", "licenses/LICENCA-FFmpeg", "licenses/LICENCA-x264", "licenses/LICENCA-x265"]),
     ("engine-ai", "Motor de IA", "engine", "ncnn: roda as ferramentas de IA do FiIMG no próprio computador, pela placa de vídeo (Vulkan) ou pela CPU.", [], "", [],
      ["engines/ai/", "licenses/LICENCA-ncnn.txt", "licenses/LICENCA-glslang.txt"]),
@@ -70,7 +70,7 @@ MODULES = [
 
 # app dividido: quem tem o módulo da direita numa compilação anterior à da
 # divisão recebe o da esquerda junto com as atualizações. O FiMotion era o
-# player; o player virou o FiVID e o FiMotion ficou só com o editor.
+# player; o player virou o FiPlay e o FiMotion ficou só com o editor.
 INHERIT = {"fivid": "fimotion"}
 
 

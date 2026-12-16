@@ -7,6 +7,12 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 - Canal de módulos (versão fixa `modulos` no GitHub) e pacote completo para uso sem internet: feitos e testados com o servidor local (`tools/test_updates.sh`). Publicado na V1.1 (pelo site do GitHub, porque esta sessão não pode criar versões) e conferido com `tools/verify_release.sh`: manifesto, SHA-256 de cada módulo e instalação real a partir do GitHub. Os pacotes da página da V1.1 foram renomeados à mão (`FiLume_V1.1.zip`, `FiLume_V1.1_Full_Set.zip`, `FiLume_V1.1_Codigo_Fonte.zip`); os scripts passaram a usar esse padrão.
 - O FiPDF não oferece instalar o motor de PDF quando ele falta (os outros apps já oferecem os motores deles). Isso não acontece pela central nem pelo pacote completo, mas vale fazer.
 
+## FiPDF: compressão e digitalização
+
+- Compressão: imagens dentro de padrões de preenchimento (tiling patterns) ainda não são reduzidas de resolução (o Ghostscript reduz). Fontes CFF de CID (CIDFontType0) e Type0 com CMap diferente de Identity não são reduzidas — ficam como estão.
+- Compressão: PDFs corrompidos de propósito em que o qpdf e o PDFium leem o conteúdo de jeitos diferentes (dois arquivos de teste do qpdf, `bad39.pdf` e `incremental-3.pdf`) perdem o texto que só o PDFium recupera.
+- eSCL: o motor nativo foi testado só com um scanner eSCL simulado (`crates/filume-core/tests/escl_server.py`), sem aparelho real. A busca de scanners eSCL na rede (mDNS) continua pelo NAPS2; o motor nativo é usado quando o perfil tem o IP.
+
 ## FiIMG
 
 ### U5. Restauração de rostos: feita
@@ -19,7 +25,7 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 ## FiMotion: editor de vídeo
 
-Desde a separação, o FiMotion (`apps/filume-motion`) é só o editor. O player, o Dividir, o Comprimir, a legenda automática e a associação de vídeos ficaram no FiVID (`apps/filume-vid`).
+Desde a separação, o FiMotion (`apps/filume-motion`) é só o editor. O player, o Dividir, o Comprimir, a legenda automática e a associação de vídeos ficaram no FiPlay (`apps/filume-play`).
 
 Fases de `docs/estudo-opencut.md` (estudo do código do OpenCut; CapCut e Premiere como referências gerais). F0 a F6 estão feitas (legendas automáticas com estilos, SRT/ASS, edição pela transcrição, remoção de pausas, crossfade, LUFS, ducking, redução de ruído, medidor de volume e composto; compositor na placa de vídeo com queda automática para o processador, proxies de 4K/H.265, cache de miniaturas e formas de onda; máscaras prontas e livre com suavizar/expandir/inverter e keyframes, camada de ajuste, 17 modos de mesclagem; keyframes por propriedade com curvas e editor de curvas, além de tela inicial, trilho de categorias, guias de composição, migrações, trilha principal colada, travar trilha, atalhos com perfis, registro de propriedades; ripple, Navalha/Roll/Slip/Slide, J/K/L, I/O com inserir/sobrescrever/levantar/extrair, marcadores e capítulos, congelar, reverso, recuperar áudio, tira de quadros e forma de onda).
 

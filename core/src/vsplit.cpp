@@ -1,4 +1,4 @@
-// Dividir vídeo (FiVID) no quadro exato, sem recodificar o vídeo inteiro.
+// Dividir vídeo (FiPlay) no quadro exato, sem recodificar o vídeo inteiro.
 //
 // Motor: FFmpeg (libavformat/libavcodec/libavutil/libswscale) carregado em
 // tempo de execução de engines/ffmpeg, com x264/x265 embutidos.

@@ -1,4 +1,4 @@
-// Motor de vídeo do FiVID: libmpv carregado em tempo de execução (como o
+// Motor de vídeo do FiPlay: libmpv carregado em tempo de execução (como o
 // PDFium), com o renderizador de software da API de renderização do mpv.
 //
 // Cada FlVideo tem:
@@ -400,7 +400,7 @@ FlVideo* fl_video_create(const char* options) {
   set_opt(h, "input-default-bindings", "no");
   set_opt(h, "input-vo-keyboard", "no");
   set_opt(h, "osc", "no");
-  // sem os scripts embutidos (console, estatísticas, menus): a interface é do FiVID
+  // sem os scripts embutidos (console, estatísticas, menus): a interface é do FiPlay
   for (const char* k : {"load-scripts", "load-stats-overlay", "load-osd-console", "load-console", "load-auto-profiles",
                         "load-select", "load-commands", "load-positioning", "load-context-menu", "input-builtin-bindings"})
     set_opt(h, k, "no");
@@ -417,7 +417,7 @@ FlVideo* fl_video_create(const char* options) {
   set_opt(h, "sw-fast", "yes");        // escalonamento rápido no renderizador de software
   set_opt(h, "ytdl", "no");
   set_opt(h, "terminal", "no");
-  set_opt(h, "audio-client-name", "FiVID");
+  set_opt(h, "audio-client-name", "FiPlay");
   // opções extras "chave=valor" separadas por quebra de linha
   if (options) {
     std::string all = options;

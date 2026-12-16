@@ -279,7 +279,7 @@ int fl_naps2_open_gui(void);
    do scanner, é processada em paralelo (endireitar, comprimir) e gravada como
    um PDF de uma página em `out_dir`; os JPEG do scanner vão sem recompressão. */
 typedef struct FlScanRequest {
-  char driver[16];     /* wia | fake */
+  char driver[16];     /* wia | escl | fake */
   char device[512];    /* id ou nome (vazio = o primeiro) */
   char source[16];     /* auto | glass | feeder | duplex */
   char bitdepth[16];   /* color | gray | bw */
@@ -745,7 +745,7 @@ int32_t fl_edit_insert(FlEdit* e, int32_t page, const char* spec);
 /* Copia o objeto para dest_page, deslocado (dx, dy) pontos da tela. Devolve o id da cópia. */
 int32_t fl_edit_object_copy(FlEdit* e, int32_t page, int32_t id, int32_t dest_page, double dx, double dy);
 
-/* ---------------------------------------------------------------- vídeo (FiVID)
+/* ---------------------------------------------------------------- vídeo (FiPlay)
  * Motor libmpv carregado em tempo de execução (engines/mpv/libmpv-2.dll).
  * fl_video_engine: 0 se o motor está disponível (caminho em *path, fl_free).
  * fl_video_create: opções extras "chave=valor" por linha (pode ser NULL).
@@ -901,7 +901,7 @@ int fl_vsplit_run(const char* in, const char* out_dir, const FlVSplitPart* parts
                   FlVSplitProgress progress, FlVSplitDone done, void* user);
 
 /* ------------------------------------------------------------------
- * Comprimir vídeo (FiVID): recodifica em H.264 ou H.265 (x264/x265),
+ * Comprimir vídeo (FiPlay): recodifica em H.264 ou H.265 (x264/x265),
  * por qualidade (CRF) ou para um tamanho (2 passagens), com redução de
  * resolução e de quadros por segundo opcionais. Mesmo motor do Dividir.
  * ------------------------------------------------------------------ */

@@ -1,6 +1,6 @@
 #include <winver.h>
 1 ICON "../../assets/filume_video.ico"
-// ícones dos arquivos de vídeo quando o FiVID está associado: 2 = genérico
+// ícones dos arquivos de vídeo quando o FiPlay está associado: 2 = genérico
 // ("movie" do Tabler com play); 10.. = um por formato, na ordem de VIDEO_TYPES
 2 ICON "../../assets/filetype_video.ico"
 10 ICON "../../assets/filetype_video_mp4.ico"
@@ -30,11 +30,11 @@ BEGIN
     BLOCK "041604B0"
     BEGIN
       VALUE "CompanyName", "FiLume"
-      VALUE "FileDescription", "FiVID"
+      VALUE "FileDescription", "FiPlay"
       VALUE "FileVersion", "1.0.0"
-      VALUE "InternalName", "FiVID"
-      VALUE "OriginalFilename", "FiVID.exe"
-      VALUE "ProductName", "FiVID"
+      VALUE "InternalName", "FiPlay"
+      VALUE "OriginalFilename", "FiPlay.exe"
+      VALUE "ProductName", "FiPlay"
       VALUE "ProductVersion", "1.0.0"
       VALUE "LegalCopyright", "Copyright (C) 2026 FiLume"
     END

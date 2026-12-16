@@ -1,4 +1,4 @@
-//! Dividir vídeo (FiVID): planejamento das partes, nomes e execução no
+//! Dividir vídeo (FiPlay): planejamento das partes, nomes e execução no
 //! núcleo C++ (FFmpeg com corte exato que só recodifica as bordas).
 //!
 //! Tempos em microssegundos desde o início do arquivo (o mesmo tempo que o

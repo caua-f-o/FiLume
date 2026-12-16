@@ -13,4 +13,7 @@ struct RawBitmap {
 // item de `raws` (out[k] fica vazio se não encontrar). false = pdfium indisponível.
 bool pdfium_decode_images(const std::string& path, const char* password, int page_index,
                           const std::vector<std::string>& raws, std::vector<RawBitmap>& out);
+// O mesmo, com o PDF já em memória.
+bool pdfium_decode_images_mem(const std::vector<uint8_t>& pdf, const char* password, int page_index,
+                              const std::vector<std::string>& raws, std::vector<RawBitmap>& out);
 }  // namespace fl

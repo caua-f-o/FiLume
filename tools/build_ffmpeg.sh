@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compila o motor de edição de vídeo para Windows: FFmpeg (DLLs compartilhadas)
-# com o x264 e o x265 (8 e 10 bits) embutidos. Usado pelo "Dividir" do FiVID
+# com o x264 e o x265 (8 e 10 bits) embutidos. Usado pelo "Dividir" do FiPlay
 # para cortar no quadro exato (recodifica só os quadros na borda de cada corte).
 #
 # Uso: tools/build_ffmpeg.sh <pasta de trabalho> [windows|linux]

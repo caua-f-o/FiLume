@@ -75,7 +75,7 @@ Legenda: ✅ tem · ◐ parcial · — não tem.
 | Transições | — ("em breve") | ✅ | ✅ | ✅ |
 | Cor, LUT, chroma key | — | ✅ | ✅ (Lumetri) | ✅ |
 | Camada de ajuste | ✅ (trilha de efeitos) | ✅ | ✅ | — |
-| Legendas automáticas (whisper local) | ✅ (ONNX no navegador) | ✅ (nuvem) | ✅ | ◐ (no FiVID, ainda não no editor) |
+| Legendas automáticas (whisper local) | ✅ (ONNX no navegador) | ✅ (nuvem) | ✅ | ◐ (no FiPlay, ainda não no editor) |
 | Importar e exportar SRT/ASS | ✅ | ✅ | ✅ | — |
 | Cenas e sequências aninhadas | ✅ (cenas) | ◐ (composto) | ✅ (aninhar) | — |
 | Velocidade constante com tom preservado | ✅ | ✅ (com curvas) | ✅ | ✅ |
@@ -212,7 +212,7 @@ Como ficou a F5:
 - Pendente: prévia sem cópia de volta para a CPU (textura compartilhada com o egui-wgpu); decodificação por hardware; encoder de hardware; nada testado no Windows nem numa placa real.
 
 ### F6. Texto, legendas e áudio — feita, dez/2026
-- Legendas automáticas (whisper, que já existe no FiVID) dentro do editor, numa trilha de legendas, com estilos prontos; importar e exportar SRT/ASS.
+- Legendas automáticas (whisper, que já existe no FiPlay) dentro do editor, numa trilha de legendas, com estilos prontos; importar e exportar SRT/ASS.
 - Editar pela transcrição e remover silêncios.
 - Áudio: *crossfade* nas transições, medidor VU, normalizar (LUFS), *ducking*, redução de ruído (RNNoise).
 - Composto/sequência aninhada (as "cenas" do OpenCut).

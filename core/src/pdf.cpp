@@ -1741,10 +1741,16 @@ namespace fl {
 bool pdfium_decode_images(const std::string& path, const char* password, int page_index,
                           const std::vector<std::string>& raws, std::vector<RawBitmap>& out) {
   out.assign(raws.size(), RawBitmap{});
-  std::lock_guard<std::recursive_mutex> lock(g_pdf);
-  if (!load_library() || !g_obj) return false;
   std::vector<uint8_t> data;
   if (!read_file(path, data)) return false;
+  return pdfium_decode_images_mem(data, password, page_index, raws, out);
+}
+
+bool pdfium_decode_images_mem(const std::vector<uint8_t>& data, const char* password, int page_index,
+                              const std::vector<std::string>& raws, std::vector<RawBitmap>& out) {
+  out.assign(raws.size(), RawBitmap{});
+  std::lock_guard<std::recursive_mutex> lock(g_pdf);
+  if (!load_library() || !g_obj) return false;
   FPDF_DOCUMENT doc = P.FPDF_LoadMemDocument64(data.data(), data.size(), password && *password ? password : nullptr);
   if (!doc) return false;
   {

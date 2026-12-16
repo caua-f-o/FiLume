@@ -5,11 +5,12 @@
 # Cobre: pacote inicial → instalar apps/motores (cancelar + retomar), conferir
 # SHA de cada arquivo, atualização parcial (só o que mudou, arquivo removido
 # some), download corrompido recusado sem mexer em nada, e migração de um
-# pacote completo antigo (sem modules.json, com FiVideo.exe e sem o FiVID: o
-# player antigo vira o editor FiMotion e o FiVID vem junto), o canal de
+# pacote completo antigo (sem modules.json, com FiVideo.exe e sem o FiPlay: o
+# player antigo vira o editor FiMotion e o FiPlay vem junto), o canal de
 # módulos (servidor/modulos; sem ele, a cópia do manifesto na raiz, como
 # releases/latest), a mudança dos módulos de uma versão numerada antiga para o
-# canal e o pacote completo (nada a baixar de novo).
+# canal, o FiVID.exe que virou FiPlay.exe e o pacote completo (nada a baixar
+# de novo).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SRC=${1:-dist/FiLume}
@@ -70,18 +71,23 @@ rm "$W/srv/$CH/filume-manifest.json"
 mkdir "$W/inst"; (cd "$W/inst" && unzip -q "$W/srv/V1.0/FiLume_V1.0.zip")
 e2e 1 stage1 "$W/inst/FiLume"
 
-echo "== 1.0.1: FiVID mudou e um arquivo do motor de PDF saiu"
-stage 2; printf v101 >>"$W/stage2/FiVID.exe"
+echo "== 1.0.1: FiPlay mudou e um arquivo do motor de PDF saiu"
+stage 2; printf v101 >>"$W/stage2/FiPlay.exe"
 GONE=$(cd "$W/stage2" && find engines/naps2 -name '*.txt' | sort | head -1); rm "$W/stage2/$GONE"
 release stage2 1.0.1 "$W/srv/filume-manifest.json"
 cmp "$W/srv/$CH/filume-manifest.json" "$W/out/filume-manifest.json"
 # o canal guarda os builds novos ao lado dos antigos, com nomes diferentes
 ls "$W/srv/$CH" | grep -q '^fivid-1.0.1-b2.zip$' && ls "$W/srv/$CH" | grep -q '^fivid-1.0-b1.zip$'
 echo "x" >"$W/srv/filume-manifest.json"   # cópia velha/estragada: a central lê o canal
-e2e 2 stage2 "$W/inst/FiLume" FILUME_E2E_EXPECT=fivid,engine-naps2 FILUME_E2E_GONE="$GONE"
+# instalação da época do FiVID (até a V1.1): o player se chamava FiVID.exe
+mv "$W/inst/FiLume/FiPlay.exe" "$W/inst/FiLume/FiVID.exe"
+sed -i 's/"FiPlay\.exe"/"FiVID.exe"/g' "$W/inst/FiLume/modules.json"
+grep -q '"FiVID.exe"' "$W/inst/FiLume/modules.json"
+e2e 2 stage2 "$W/inst/FiLume" FILUME_E2E_EXPECT=fivid,engine-naps2 FILUME_E2E_GONE="FiVID.exe,$GONE"
+[ -f "$W/inst/FiLume/FiPlay.exe" ] && ! grep -q 'FiVID' "$W/inst/FiLume/modules.json"
 
 echo "== 1.0.2: download corrompido"
-stage 3; printf v102 >>"$W/stage3/FiVID.exe"; rm "$W/stage3/$GONE"
+stage 3; printf v102 >>"$W/stage3/FiPlay.exe"; rm "$W/stage3/$GONE"
 release stage3 1.0.2 "$W/srv/$CH/filume-manifest.json"
 python3 - "$W/srv/$CH" <<'EOF'
 import sys, glob
@@ -89,13 +95,13 @@ p = glob.glob(sys.argv[1] + '/fivid-1.0.2-*.zip')[0]; b = bytearray(open(p, 'rb'
 EOF
 e2e 3 stage2 "$W/inst/FiLume"
 
-echo "== pacote completo antigo (sem modules.json, player em FiVideo.exe, sem FiVID) → 1.0.2"
+echo "== pacote completo antigo (sem modules.json, player em FiVideo.exe, sem FiPlay) → 1.0.2"
 release stage3 1.0.2 "$W/srv/V1.0.1/filume-manifest.json" >/dev/null   # zips determinísticos: refaz o original
 cp -a "$SRC" "$W/legacy"; rm -f "$W/legacy/modules.json"
-mv "$W/legacy/FiMotion.exe" "$W/legacy/FiVideo.exe"; rm "$W/legacy/FiVID.exe"
+mv "$W/legacy/FiMotion.exe" "$W/legacy/FiVideo.exe"; rm "$W/legacy/FiPlay.exe"
 cat >"$W/want.py" <<'EOF'
 # o que a central deve propor: cada módulo presente (build 0, sem modules.json),
-# o FiVID herdado logo depois do FiMotion, dependências antes
+# o FiPlay herdado logo depois do FiMotion, dependências antes
 import json, os, sys
 m = {x["id"]: x for x in json.load(open(sys.argv[1]))["modules"]}
 root = sys.argv[2]
@@ -116,7 +122,7 @@ print(",".join(out))
 EOF
 WANT=$(python3 "$W/want.py" "$W/srv/filume-manifest.json" "$W/legacy")
 e2e 2 stage3 "$W/legacy" FILUME_E2E_EXPECT="$WANT" FILUME_E2E_GONE="FiVideo.exe,$GONE"
-[ -f "$W/legacy/FiVID.exe" ] && [ -f "$W/legacy/FiMotion.exe" ]
+[ -f "$W/legacy/FiPlay.exe" ] && [ -f "$W/legacy/FiMotion.exe" ]
 diff <(cd "$W/stage3" && find . -type f | sort) <(cd "$W/legacy" && find . -type f ! -name modules.json | sort)
 echo "== versão numerada antiga (módulos dentro de V0.9) → canal"
 rm -rf "$W/old"; python3 tools/release.py --stage "$W/stage1" --version 0.9 --out "$W/old" --previous none --base-url "$BASE" --no-complete >/dev/null

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Baixa o motor de vídeo do FiVID para dist-extra/mpv (usado por tools/package.sh):
+# Baixa o motor de vídeo do FiPlay para dist-extra/mpv (usado por tools/package.sh):
 #   libmpv-2.dll  — compilação de shinchiro (mpv-winbuild-cmake), x86_64 sem AVX2
 #   vulkan/vulkan-1.dll — carregador do Vulkan da LunarG (reserva para PCs sem ele)
 # Requer curl, 7z e unzip.

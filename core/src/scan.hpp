@@ -33,4 +33,7 @@ std::string wia_devices(bool& ok);
 
 int fail(int code, const std::string& msg);
 
+// Scanner de rede pelo IP (eSCL/AirScan): req.device = "ip[:porta][/caminho]".
+int escl_scan(const FlScanRequest& r, Sink& sink);
+
 }  // namespace fl::scan

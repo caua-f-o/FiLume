@@ -5,7 +5,7 @@ Situação: plano para depois; nada deste documento foi implementado ainda.
 
 > Atualização (dez/2026): as fases E3–E5 abaixo foram substituídas pelas fases F0–F6 de `docs/estudo-opencut.md`, que reorganizam o trabalho a partir do estudo do código do OpenCut, com o CapCut e o Premiere como referências gerais. E0–E2 continuam valendo como histórico do que foi feito. F0 (tela inicial, trilho de categorias, guias de composição) e F1 (migrações, trilha principal colada, travar trilha, registro de ações e atalhos, registro de propriedades) foram feitas em dez/2026.
 
-> Atualização: o FiMotion agora é um app só de editor. O player e as ferramentas rápidas (Dividir, Comprimir, legendas) passaram para o FiVID, cujo "Editar" abre o vídeo no FiMotion. Onde este plano fala do "FiMotion completo" ou do player, leia FiVID.
+> Atualização: o FiMotion agora é um app só de editor. O player e as ferramentas rápidas (Dividir, Comprimir, legendas) passaram para o FiPlay, cujo "Editar" abre o vídeo no FiMotion. Onde este plano fala do "FiMotion completo" ou do player, leia FiPlay.
 
 ## 1. Objetivo e posicionamento
 

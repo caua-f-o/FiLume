@@ -22,6 +22,7 @@ struct AppDef {
   uint32_t kinds;
   uint32_t accent;
   bool shipped;  // já faz parte deste protótipo
+  const char* legacy = nullptr;  // nome antigo do executável (até a atualização trocar)
 };
 
 // Ordem importa: o primeiro app que aceita um tipo é o "principal".
@@ -31,8 +32,8 @@ const AppDef kApps[] = {
      bit(FL_KIND_PDF) | bit(FL_KIND_IMAGE), 0xF2683C, true},
     {"filume.image", "FiIMG", "Veja fotos e imagens em qualquer formato", "FiIMG.exe", bit(FL_KIND_IMAGE), 0x41B6E6,
      true},
-    {"filume.video", "FiVID", "Assista, divida, comprima e legende vídeos", "FiVID.exe", bit(FL_KIND_VIDEO), 0xA77BF3,
-     true},
+    {"filume.video", "FiPlay", "Assista, divida, comprima e legende vídeos", "FiPlay.exe", bit(FL_KIND_VIDEO), 0xA77BF3,
+     true, "FiVID.exe"},
     // o editor não abre tipos de arquivo pela central (só os próprios projetos)
     {"filume.motion", "FiMotion", "Edite vídeos: cortes, textos, música e efeitos", "FiMotion.exe", 0, 0xE24678, true},
     {"filume.audio", "FiLume Áudio", "Player de música e áudio · nome provisório", "FiLume_Audio.exe",
@@ -48,13 +49,23 @@ const AppDef kApps[] = {
 };
 constexpr int kAppCount = (int)(sizeof kApps / sizeof kApps[0]);
 
-std::string exe_path_for(const AppDef& a) {
-  std::string exe = a.exe;
+std::string exe_path_named(const char* name) {
+  std::string exe = name;
 #ifndef _WIN32
   // Build de desenvolvimento em Linux: sem ".exe".
   if (exe.size() > 4 && exe.substr(exe.size() - 4) == ".exe") exe = exe.substr(0, exe.size() - 4);
 #endif
   return fl::join(fl::exe_dir(), exe);
+}
+
+std::string exe_path_for(const AppDef& a) {
+  std::string p = exe_path_named(a.exe);
+  // instalação ainda com o nome antigo (ex.: FiVID.exe antes de atualizar para o FiPlay)
+  if (a.legacy && !fl::file_exists(p)) {
+    std::string old = exe_path_named(a.legacy);
+    if (fl::file_exists(old)) return old;
+  }
+  return p;
 }
 
 bool is_available(const AppDef& a) { return fl::file_exists(exe_path_for(a)); }

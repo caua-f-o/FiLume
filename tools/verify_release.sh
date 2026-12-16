@@ -3,7 +3,7 @@
 #  1) o manifesto do canal (releases/download/modulos) é o de dist/release, e a
 #     cópia em releases/latest (lida pelas centrais antigas) é igual;
 #  2) cada .zip publicado tem o tamanho e o SHA-256 do manifesto;
-#  3) instalação real a partir do GitHub (pacote inicial → FiPDF, FiVID e
+#  3) instalação real a partir do GitHub (pacote inicial → FiPDF, FiPlay e
 #     reconhecimento de fala, com cancelamento e retomada), arquivo a arquivo
 #     conferido contra dist/FiLume.
 set -euo pipefail

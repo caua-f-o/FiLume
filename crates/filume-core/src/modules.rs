@@ -1,7 +1,7 @@
 //! Módulos e atualização do FiLume pelas versões publicadas no GitHub.
 //!
 //! O pacote principal traz só a central (FiLume.exe). Os apps (FiPDF,
-//! FiVID, FiMotion) e os motores (NAPS2/PDFium, libmpv, whisper...) são módulos
+//! FiPlay, FiMotion) e os motores (NAPS2/PDFium, libmpv, whisper...) são módulos
 //! baixados sob demanda, e tudo se atualiza pelo mesmo caminho.
 //!
 //! Os módulos ficam numa versão fixa do GitHub, a `modulos` (o canal de
@@ -158,7 +158,7 @@ pub struct Module {
     pub exe: String,
     /// App dividido em dois: quem tem `id` numa compilação anterior a
     /// `below` recebe também este módulo junto com as atualizações (ex.: o
-    /// FiMotion era o player; o player virou o FiVID e o FiMotion, o editor).
+    /// FiMotion era o player; o player virou o FiPlay e o FiMotion, o editor).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inherit: Vec<Inherit>,
 }
@@ -242,7 +242,7 @@ pub fn known(id: &str) -> (String, Kind) {
     let (n, k) = match id {
         "filume" => ("FiLume (central)", Kind::Base),
         "fipdf" => ("FiPDF", Kind::App),
-        "fivid" => ("FiVID", Kind::App),
+        "fivid" => ("FiPlay", Kind::App),
         "fimotion" => ("FiMotion", Kind::App),
         "fiimg" => ("FiIMG", Kind::App),
         "engine-naps2" => ("Motor de PDF e digitalização", Kind::Engine),
@@ -347,10 +347,11 @@ pub fn installed() -> Installed {
         add("fipdf", v);
     }
     // FiVideo.exe e o FiMotion.exe dessa época eram o player: o "inherit" do
-    // FiVID na lista publicada traz o player de volta junto com o editor
+    // FiPlay na lista publicada traz o player de volta junto com o editor
     let motion: Vec<String> = ["FiVideo.exe", "FiMotion.exe"].iter().filter_map(|f| found(f)).collect();
     add("fimotion", motion);
-    if let Some(f) = found("FiVID.exe") {
+    // o player se chamou FiVID até a V1.1 (o id do módulo continua "fivid")
+    if let Some(f) = found("FiPlay.exe").or_else(|| found("FiVID.exe")) {
         add("fivid", vec![f]);
     }
     if let Some(f) = found("FiIMG.exe") {
@@ -949,13 +950,13 @@ mod tests {
         };
         let one = |b: u32| InstalledModule { version: "x".into(), build: b, files: vec![] };
         let ids = |inst: &Installed| updates(&m, inst).into_iter().map(|x| x.id).collect::<Vec<_>>();
-        // tinha o FiMotion antigo (o player): vem o editor e o FiVID
+        // tinha o FiMotion antigo (o player): vem o editor e o FiPlay
         let mut inst = Installed::default();
         inst.modules.insert("filume".into(), one(2));
         inst.modules.insert("fimotion".into(), one(4));
         inst.modules.insert("engine-mpv".into(), one(1));
         assert_eq!(ids(&inst), vec!["engine-ffmpeg", "fimotion", "fivid"]);
-        // já tem o editor novo e não quis o FiVID: não insiste
+        // já tem o editor novo e não quis o FiPlay: não insiste
         inst.modules.insert("fimotion".into(), one(5));
         inst.modules.insert("engine-ffmpeg".into(), one(1));
         assert!(ids(&inst).is_empty());

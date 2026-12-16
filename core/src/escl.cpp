@@ -2,6 +2,9 @@
 // HTTP/1.1 simples sobre sockets (sem TLS): GET ScannerCapabilities,
 // POST ScanJobs, GET .../NextDocument até o scanner responder 404.
 #include <chrono>
+#include <functional>
+#include <map>
+#include <mutex>
 #include <ctime>
 #include <cstring>
 #include <string>
@@ -10,6 +13,7 @@
 
 #include "common.hpp"
 #include "filume_core.h"
+#include "scan.hpp"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -148,8 +152,11 @@ std::string decode_chunked(const std::string& raw) {
   return out;
 }
 
+// on_data(recebido, total ou 0): progresso do corpo; false = interromper.
+using DataFn = std::function<bool(size_t, size_t)>;
+
 bool request(const Url& u, const std::string& method, const std::string& path, const std::string& body, Response& r,
-             int timeout_ms = 15000, const std::string& ctype = "text/xml") {
+             int timeout_ms = 15000, const std::string& ctype = "text/xml", const DataFn& on_data = nullptr) {
   sock_t s = connect_to(u, timeout_ms);
   if (s == FL_BAD_SOCK) {
     fl::set_error("Não foi possível conectar a " + u.host + ":" + std::to_string(u.port));
@@ -168,12 +175,26 @@ bool request(const Url& u, const std::string& method, const std::string& path, c
     return false;
   }
   std::string raw;
-  char buf[65536];
+  std::vector<char> buf(256 * 1024);
+  size_t hdr = std::string::npos, total = 0;
   for (;;) {
-    int n = recv(s, buf, sizeof(buf), 0);
+    int n = recv(s, buf.data(), (int)buf.size(), 0);
     if (n <= 0) break;
-    raw.append(buf, (size_t)n);
+    raw.append(buf.data(), (size_t)n);
     if (raw.size() > (size_t)512 * 1024 * 1024) break;
+    if (!on_data) continue;
+    if (hdr == std::string::npos) {
+      hdr = raw.find("\r\n\r\n");
+      if (hdr == std::string::npos) continue;
+      std::string h = lower_copy(raw.substr(0, hdr));
+      size_t cl = h.find("\r\ncontent-length:");
+      if (cl != std::string::npos) total = std::strtoull(h.c_str() + cl + 17, nullptr, 10);
+    }
+    if (!on_data(raw.size() - hdr - 4, total)) {
+      fl_closesock(s);
+      fl::set_error("Cancelado");
+      return false;
+    }
   }
   fl_closesock(s);
   size_t hdr_end = raw.find("\r\n\r\n");
@@ -307,6 +328,256 @@ bool http_request(const std::string& host, int port, const std::string& method, 
   return true;
 }
 
+
+// ------------------------------------------------------------ driver do pipeline
+
+namespace scan {
+
+namespace {
+
+// Endereço já resolvido (porta/caminho certos) e capacidades de cada scanner:
+// a 2ª digitalização em diante não refaz a sondagem.
+struct Known {
+  Url url;
+  std::string caps;
+};
+std::mutex g_known_mu;
+std::map<std::string, Known> g_known;
+
+bool resolve(const std::string& host, Url& u, std::string& caps, bool fresh) {
+  if (!fresh) {
+    std::lock_guard<std::mutex> lk(g_known_mu);
+    auto it = g_known.find(host);
+    if (it != g_known.end()) {
+      u = it->second.url;
+      caps = it->second.caps;
+      return true;
+    }
+  }
+  if (!probe(host, u, caps)) return false;
+  std::lock_guard<std::mutex> lk(g_known_mu);
+  g_known[host] = {u, caps};
+  return true;
+}
+
+void forget(const std::string& host) {
+  std::lock_guard<std::mutex> lk(g_known_mu);
+  g_known.erase(host);
+}
+
+void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+struct Status {
+  bool ok = false;
+  std::string state;  // Idle | Processing | Testing | Stopped | Down
+  std::string adf;    // ScannerAdfLoaded | ScannerAdfEmpty | ScannerAdfJam | ...
+};
+
+Status status_of(const Url& u) {
+  Status st;
+  Response r;
+  if (!request(u, "GET", u.root + "/ScannerStatus", "", r, 5000) || r.status != 200) return st;
+  st.ok = true;
+  st.state = xml_value(r.body, "State");
+  st.adf = xml_value(r.body, "AdfState");
+  return st;
+}
+
+// Erro do alimentador informado pelo próprio scanner (0 = nenhum).
+int adf_error(const std::string& adf) {
+  if (adf == "ScannerAdfEmpty") return fail(FL_SCAN_FEEDER_EMPTY, "Não há papel no alimentador.");
+  if (adf == "ScannerAdfJam" || adf == "ScannerAdfMispick" || adf == "ScannerAdfMultipickDetected")
+    return fail(FL_SCAN_PAPER_JAM, "Papel preso no alimentador. Retire a folha e tente de novo.");
+  if (adf == "ScannerAdfDoorOpen" || adf == "ScannerAdfHatchOpen")
+    return fail(FL_SCAN_COVER_OPEN, "A tampa do alimentador está aberta.");
+  return 0;
+}
+
+// Encerra o trabalho no scanner. Trabalho deixado aberto (ex.: vidro, em que só
+// se pede uma página) faz vários modelos ficarem "ocupados" e não puxarem o
+// papel do alimentador no trabalho seguinte.
+void close_job(const Url& u, const std::string& job) {
+  Response r;
+  request(u, "DELETE", job, "", r, 4000);
+}
+
+}  // namespace
+
+int escl_scan(const FlScanRequest& req, Sink& sink) {
+  std::string host = req.device;
+  if (host.rfind("escl:", 0) == 0) host = host.substr(5);
+  Url u;
+  std::string caps;
+  if (!resolve(host, u, caps, false)) {
+    std::string e = fl_last_error() ? fl_last_error() : "";
+    return fail(FL_SCAN_OFFLINE, e.empty() ? "O scanner de rede não respondeu." : e);
+  }
+  std::string src = fl::lower(req.source);
+  std::string col = fl::lower(req.bitdepth);
+  bool has_adf = caps.find("Adf") != std::string::npos;
+  bool has_platen = caps.find("Platen") != std::string::npos;
+  bool has_duplex = caps.find("AdfDuplexInputCaps") != std::string::npos || caps.find("DuplexInputCaps") != std::string::npos;
+
+  Status st = status_of(u);
+  // "auto": alimentador se houver papel nele, senão o vidro
+  bool feeder = src == "feeder" || src == "duplex";
+  if (src == "auto" || src.empty()) feeder = has_adf && (st.adf == "ScannerAdfLoaded" || !has_platen);
+  if (feeder && !has_adf) return fail(FL_SCAN_NO_FEEDER, "Este scanner não tem alimentador automático.");
+  if (src == "duplex" && !has_duplex) return fail(FL_SCAN_NO_DUPLEX, "Este scanner não digitaliza frente e verso.");
+  if (feeder && st.ok) {
+    if (int e = adf_error(st.adf)) return e;
+  }
+  // ainda terminando um trabalho anterior: espera um pouco em vez de falhar
+  for (int i = 0; st.ok && st.state == "Processing" && i < 20 && !sink.cancelled(); ++i) {
+    sleep_ms(500);
+    st = status_of(u);
+  }
+
+  PaperSize ps = paper_size(req.pagesize);
+  int w = ps.w > 0 ? ps.w * 300 / 1000 : 2480, h = ps.h > 0 ? ps.h * 300 / 1000 : 3508;  // 1/300 pol.
+  size_t section = caps.find(feeder ? "Adf" : "Platen");
+  if (section == std::string::npos) section = 0;
+  int maxw = std::atoi(xml_value(caps, "MaxWidth", section).c_str());
+  int maxh = std::atoi(xml_value(caps, "MaxHeight", section).c_str());
+  if (ps.w == 0 && maxw > 0) w = maxw;
+  if (ps.h == 0 && maxh > 0) h = maxh;
+  if (maxw > 0 && w > maxw) w = maxw;
+  if (maxh > 0 && h > maxh) h = maxh;
+  int dpi = req.dpi > 0 ? req.dpi : 300;
+  std::string version = xml_value(caps, "Version");
+  if (version.empty()) version = "2.0";
+  std::string mode = col == "gray" ? "Grayscale8" : col == "bw" ? "BlackAndWhite1" : "RGB24";
+
+  std::string job;
+  for (int attempt = 0; attempt < 12; ++attempt) {
+    if (sink.cancelled()) return 0;
+    std::string xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<scan:ScanSettings xmlns:scan=\"http://schemas.hp.com/imaging/escl/2011/05/03\" "
+        "xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\">"
+        "<pwg:Version>" + version + "</pwg:Version>"
+        "<scan:Intent>Document</scan:Intent>"
+        "<pwg:ScanRegions><pwg:ScanRegion>"
+        "<pwg:Height>" + std::to_string(h) + "</pwg:Height>"
+        "<pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>"
+        "<pwg:Width>" + std::to_string(w) + "</pwg:Width>"
+        "<pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset>"
+        "</pwg:ScanRegion></pwg:ScanRegions>"
+        "<pwg:InputSource>" + std::string(feeder ? "Feeder" : "Platen") + "</pwg:InputSource>" +
+        (feeder ? std::string("<scan:Duplex>") + (src == "duplex" ? "true" : "false") + "</scan:Duplex>" : "") +
+        "<scan:ColorMode>" + mode + "</scan:ColorMode>"
+        "<scan:XResolution>" + std::to_string(dpi) + "</scan:XResolution>"
+        "<scan:YResolution>" + std::to_string(dpi) + "</scan:YResolution>"
+        "<pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat>"
+        "<scan:DocumentFormatExt>image/jpeg</scan:DocumentFormatExt>"
+        "</scan:ScanSettings>";
+    Response r;
+    if (!request(u, "POST", u.root + "/ScanJobs", xml, r)) {
+      // endereço mudou (DHCP) ou porta diferente: sonda de novo uma vez
+      if (attempt == 0 && resolve(host, u, caps, true)) continue;
+      forget(host);
+      return fail(FL_SCAN_OFFLINE, "O scanner de rede não respondeu.");
+    }
+    if (r.status == 409 && mode == "BlackAndWhite1") {
+      mode = "Grayscale8";  // vários scanners não aceitam 1 bit
+      continue;
+    }
+    if (r.status == 503 || (r.status == 409 && attempt < 11)) {
+      // ocupado (ou terminando o trabalho anterior): tenta de novo em instantes
+      if (attempt == 11) break;
+      sleep_ms(attempt < 4 ? 300 : 800);
+      continue;
+    }
+    if (r.status != 201 && r.status != 200) {
+      if (feeder) {
+        Status s2 = status_of(u);
+        if (int e = adf_error(s2.adf)) return e;
+      }
+      return fail(FL_SCAN_FAILED, "O scanner recusou a digitalização (HTTP " + std::to_string(r.status) + ").");
+    }
+    if (r.location.empty()) return fail(FL_SCAN_FAILED, "O scanner não informou o trabalho de digitalização.");
+    job = path_of(u, r.location);
+    while (!job.empty() && job.back() == '/') job.pop_back();
+    break;
+  }
+  if (job.empty()) return fail(FL_SCAN_BUSY, "O scanner está ocupado. Tente novamente em instantes.");
+
+  int pages = 0;
+  auto started = std::chrono::steady_clock::now();
+  auto waited_since = started;
+  int wait_ms = 100;
+  bool begun = false;
+  for (;;) {
+    if (sink.cancelled()) {
+      close_job(u, job);
+      return 0;
+    }
+    if (!begun) {
+      sink.page_start();
+      begun = true;
+    }
+    Response d;
+    DataFn prog = [&](size_t got, size_t total) {
+      if (total > 0) sink.progress(std::min(0.99f, (float)got / (float)total));
+      return !sink.cancelled();
+    };
+    if (!request(u, "GET", job + "/NextDocument", "", d, 120000, "text/xml", prog)) {
+      if (sink.cancelled()) {
+        close_job(u, job);
+        return 0;
+      }
+      close_job(u, job);
+      return pages > 0 ? 0 : fail(FL_SCAN_COMMUNICATION, "A conexão com o scanner caiu durante a digitalização.");
+    }
+    auto now = std::chrono::steady_clock::now();
+    if (d.status == 503) {  // ainda digitalizando / puxando a folha
+      if (now - waited_since > std::chrono::seconds(90)) {
+        close_job(u, job);
+        return pages > 0 ? 0 : fail(FL_SCAN_FAILED, "O scanner não entregou a página.");
+      }
+      sleep_ms(wait_ms);
+      wait_ms = std::min(wait_ms * 3 / 2, 300);  // rede local: perguntar é barato, esperar demais atrasa cada folha
+      continue;
+    }
+    if (d.status == 200 && !d.body.empty()) {
+      sink.progress(1.f);
+      sink.page(std::move(d.body), dpi);
+      ++pages;
+      begun = false;
+      waited_since = now;
+      wait_ms = 100;
+      if (!feeder) break;  // vidro: uma página por trabalho
+      continue;
+    }
+    // 404 (ou vazio) = acabou. Alguns modelos respondem 404 por um instante
+    // antes de puxar a 1ª folha: confere o alimentador antes de desistir.
+    if (pages == 0 && feeder && now - started < std::chrono::seconds(8)) {
+      Status s2 = status_of(u);
+      if (int e = adf_error(s2.adf)) {
+        close_job(u, job);
+        return e;
+      }
+      if (s2.state == "Processing" || !s2.ok) {
+        sleep_ms(400);
+        continue;
+      }
+    }
+    break;
+  }
+  close_job(u, job);
+  if (pages == 0) {
+    if (feeder) {
+      Status s2 = status_of(u);
+      if (int e = adf_error(s2.adf)) return e;
+      return fail(FL_SCAN_FEEDER_EMPTY, "Nenhuma folha foi puxada. Há papel no alimentador?");
+    }
+    return fail(FL_SCAN_FAILED, "Nenhuma página recebida do scanner.");
+  }
+  return 0;
+}
+
+
+}  // namespace scan
 }  // namespace fl
 
 extern "C" {

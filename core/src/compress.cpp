@@ -27,6 +27,8 @@
 #include <qpdf/Buffer.hh>
 #include <qpdf/Pl_Buffer.hh>
 #include <qpdf/Pl_Flate.hh>
+#include <qpdf/Pl_String.hh>
+#include <qpdf/QPDFTokenizer.hh>
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFExc.hh>
 #include <qpdf/QPDFObjectHandle.hh>
@@ -38,6 +40,11 @@
 
 #include "common.hpp"
 #include "filume_core.h"
+#include "pdfium_bridge.hpp"
+
+namespace fl {
+int subset_pdf_fonts(QPDF& pdf);  // compress_fonts.cpp
+}
 
 extern "C" {
 #include <jpeglib.h>
@@ -175,6 +182,7 @@ void jerr_silent(j_common_ptr, int) {}
 struct Pixels {
   int w = 0, h = 0, ch = 0;  // ch: 1 cinza, 3 RGB, 4 CMYK
   std::vector<uint8_t> px;
+  bool adobe = false;  // CMYK: gravar o marcador Adobe do JPEG (como no original)
 };
 
 // Decodifica JPEG. `adobe` informa se havia o marcador Adobe (CMYK invertido).
@@ -255,8 +263,14 @@ bool jpeg_encode(const Pixels& in, int quality, std::string& out) {
   c.image_width = (JDIMENSION)in.w;
   c.image_height = (JDIMENSION)in.h;
   c.input_components = in.ch;
-  c.in_color_space = in.ch == 1 ? JCS_GRAYSCALE : JCS_RGB;
+  c.in_color_space = in.ch == 1 ? JCS_GRAYSCALE : in.ch == 4 ? JCS_CMYK : JCS_RGB;
   jpeg_set_defaults(&c);
+  if (in.ch == 4) {
+    // CMYK passa direto, sem conversão; o marcador Adobe segue o do original para
+    // que cada leitor interprete os valores (e o /Decode) exatamente como antes
+    jpeg_set_colorspace(&c, JCS_CMYK);
+    c.write_Adobe_marker = in.adobe ? TRUE : FALSE;
+  }
   jpeg_set_quality(&c, std::clamp(quality, 5, 100), TRUE);
   c.optimize_coding = TRUE;
   c.write_JFIF_header = FALSE;
@@ -716,6 +730,10 @@ struct ColorInfo {
   bool keep_cs = false; // o espaço de cor original pode ser mantido (ex.: ICC) se os canais forem os mesmos
   QH cs;                // objeto do espaço de cor (para manter)
   QH base_cs;           // base da paleta (para manter em cinza/RGB)
+  QH orig_cs;           // espaço de cor original
+  bool cmyk = false;    // pixels CMYK mantidos como estão (sem converter para RGB)
+  bool cmyk_inverted = false;  // ... com o /Decode invertido ainda por aplicar
+  QH decode;            // /Decode a regravar junto (só CMYK de JPEG)
 };
 
 int components_of(QH cs, QH& keep) {
@@ -768,6 +786,7 @@ bool color_info(QH cs, ColorInfo& ci) {
   QH keep;
   ci.n = components_of(cs, keep);
   ci.cs = keep;
+  ci.orig_cs = cs;
   ci.keep_cs = !keep.isNull();
   return ci.n > 0;
 }
@@ -797,6 +816,94 @@ bool unpack(const std::string& raw, int w, int h, int ch, int bpc, std::vector<u
 }
 
 // ------------------------------------------------------------ motor
+
+// ------------------------------------------------------------ fluxos de conteúdo
+
+// Reescreve um fluxo de conteúdo de forma compacta, sem mudar o que ele desenha:
+// números reais com no máximo 6 algarismos significativos (sem expoente; ".5" em
+// vez de "0.500000"), um único separador entre tokens e sem comentários. A
+// imagem embutida (ID ... EI) passa intacta, com o espaço que a precede.
+class Tidy : public QH::TokenFilter {
+ public:
+  bool bad = false;
+  void handleToken(QPDFTokenizer::Token const& t) override {
+    using T = QPDFTokenizer;
+    switch (t.getType()) {
+      case T::tt_bad:
+        bad = true;
+        emit(t.getRawValue(), false, false);
+        return;
+      case T::tt_comment:
+        return;
+      case T::tt_space:
+        if (after_id_) {  // espaço entre ID e os dados da imagem: obrigatório e exato
+          write(t.getRawValue());
+          pending_ = 0;
+          last_regular_ = false;
+          after_id_ = false;
+        }
+        return;
+      case T::tt_inline_image:
+        write(t.getRawValue());
+        last_regular_ = true;  // termina em "EI"
+        after_id_ = false;
+        return;
+      case T::tt_eof:
+        write("\n");
+        return;
+      case T::tt_real:
+        emit(short_real(t.getRawValue()), true, true);
+        return;
+      case T::tt_integer:
+      case T::tt_bool:
+      case T::tt_null:
+        emit(t.getRawValue(), true, true);
+        return;
+      case T::tt_word:
+        emit(t.getRawValue(), true, true);
+        pending_ = '\n';
+        if (t.getRawValue() == "ID") after_id_ = true;
+        return;
+      case T::tt_name:
+        emit(t.getRawValue(), false, true);
+        return;
+      default:  // cadeias, [ ] << >> { }
+        emit(t.getRawValue(), false, false);
+        return;
+    }
+  }
+
+ private:
+  // starts_regular: o token começa com caractere comum (precisa de separador
+  // depois de outro token que termina com caractere comum).
+  void emit(const std::string& v, bool starts_regular, bool ends_regular) {
+    if (last_regular_ && starts_regular) write(pending_ == '\n' ? "\n" : " ");
+    write(v);
+    last_regular_ = ends_regular;
+    pending_ = ' ';
+  }
+  static std::string short_real(const std::string& raw) {
+    char* end = nullptr;
+    double v = std::strtod(raw.c_str(), &end);
+    if (!end || *end || !std::isfinite(v)) return raw;
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.6g", v);
+    std::string s = buf;
+    if (s.find_first_of("eEnN,") != std::string::npos) return raw;  // expoente/NaN/vírgula decimal  // expoente/NaN: não é sintaxe PDF
+    if (s.find('.') != std::string::npos) {
+      while (s.back() == '0') s.pop_back();
+      if (s.back() == '.') s.pop_back();
+    }
+    if (s == "-0") s = "0";
+    if (s.rfind("0.", 0) == 0) s.erase(0, 1);
+    else if (s.rfind("-0.", 0) == 0) s.erase(1, 1);
+    if (s.empty() || s == "-") s = "0";
+    return s.size() <= raw.size() ? s : raw;
+  }
+  bool last_regular_ = false;
+  bool after_id_ = false;
+  char pending_ = ' ';
+};
 
 struct Engine {
   QPDF pdf;
@@ -1006,6 +1113,55 @@ struct Engine {
     }
   }
 
+  // JPEG 2000: decodifica pela pdfium (a mesma do leitor), montando um PDF mínimo
+  // em memória só com a imagem. O /Decode e o espaço de cor já vêm aplicados.
+  bool read_jpx(QH img, ColorInfo& ci, Pixels& px) {
+    QH d = img.getDict();
+    if (num(d.getKey("/SMaskInData")) != 0) return false;  // alfa embutido no JPX
+    std::string raw;
+    {
+      auto b = img.getRawStreamData();
+      raw.assign(reinterpret_cast<char*>(b->getBuffer()), b->getSize());
+    }
+    std::string mem;
+    try {
+      QPDF tmp;
+      tmp.emptyPDF();
+      QH copy = tmp.copyForeignObject(img);
+      copy.getDict().removeKey("/SMask");
+      copy.getDict().removeKey("/Mask");
+      QH xo = QH::newDictionary();
+      xo.replaceKey("/I", copy);
+      QH res = QH::newDictionary();
+      res.replaceKey("/XObject", xo);
+      QH page = QH::newDictionary();
+      page.replaceKey("/Type", QH::newName("/Page"));
+      page.replaceKey("/MediaBox", QH::newArray({QH::newInteger(0), QH::newInteger(0), QH::newInteger(100), QH::newInteger(100)}));
+      page.replaceKey("/Resources", res);
+      page.replaceKey("/Contents", tmp.newStream("q 100 0 0 100 0 0 cm /I Do Q"));
+      QPDFPageDocumentHelper(tmp).addPage(QPDFPageObjectHelper(tmp.makeIndirectObject(page)), false);
+      QPDFWriter w(tmp);
+      w.setOutputMemory();
+      w.setStreamDataMode(qpdf_s_preserve);
+      w.write();
+      auto b = w.getBufferSharedPointer();
+      mem.assign(reinterpret_cast<char*>(b->getBuffer()), b->getSize());
+    } catch (std::exception&) {
+      return false;
+    }
+    std::vector<uint8_t> bytes(mem.begin(), mem.end());
+    std::vector<fl::RawBitmap> out;
+    if (!fl::pdfium_decode_images_mem(bytes, nullptr, 0, {raw}, out) || out.empty() || out[0].px.empty()) return false;
+    auto& bm = out[0];
+    px.w = bm.w;
+    px.h = bm.h;
+    px.ch = bm.ch;
+    px.px = std::move(bm.px);
+    ci = ColorInfo{};
+    ci.n = px.ch;
+    return true;
+  }
+
   // Lê os pixels (8 bits/canal) de uma imagem. false = formato não suportado.
   bool read_pixels(QH img, ColorInfo& ci, Pixels& px, std::string& raw_jpeg, int& jpeg_q, bool& from_jpeg) {
     QH d = img.getDict();
@@ -1015,8 +1171,9 @@ struct Engine {
     int w = (int)num(d.getKey("/Width")), h = (int)num(d.getKey("/Height"));
     int bpc = (int)num(d.getKey("/BitsPerComponent"), 8);
     if (w <= 0 || h <= 0 || (int64_t)w * h > 150LL * 1000 * 1000) return false;
-    if (!color_info(d.getKey("/ColorSpace"), ci)) return false;
     auto filters = filters_of(d);
+    if (filters.size() == 1 && filters[0] == "/JPXDecode") return read_jpx(img, ci, px);
+    if (!color_info(d.getKey("/ColorSpace"), ci)) return false;
     from_jpeg = false;
     jpeg_q = 0;
     bool invert = false;
@@ -1049,15 +1206,21 @@ struct Engine {
       if (ci.indexed || px.ch != ci.n) return false;
       from_jpeg = true;
       if (px.ch == 4) {
-        px = cmyk_to_rgb(px, adobe != invert);
-        ci.keep_cs = false;
+        // CMYK fica CMYK: a conversão para RGB de cada leitor (perfil de cor da
+        // pdfium, do Acrobat...) não é a fórmula simples, e converter aqui mudaria
+        // as cores. Os valores, o /Decode e o marcador Adobe seguem como no original.
+        px.adobe = adobe;
+        ci.cmyk = true;
+        ci.cmyk_inverted = invert;
+        if (invert) ci.decode = dec;
       } else if (invert) {
         for (auto& v : px.px) v = 255 - v;
       }
       return true;
     }
+    if (filters.size() == 1 && filters[0] == "/JPXDecode") return read_jpx(img, ci, px);
     for (auto& f : filters)
-      if (!lossless_filter(f)) return false;  // JPX, JBIG2, CCITT: já são compactos
+      if (!lossless_filter(f)) return false;  // JBIG2, CCITT: já são compactos (1 bit)
     auto b = img.getStreamData(qpdf_dl_specialized);
     std::string raw(reinterpret_cast<char*>(b->getBuffer()), b->getSize());
     std::vector<uint8_t> samples;
@@ -1096,10 +1259,7 @@ struct Engine {
     px.px = std::move(samples);
     if (invert)
       for (auto& v : px.px) v = 255 - v;
-    if (px.ch == 4) {
-      px = cmyk_to_rgb(px, false);
-      ci.keep_cs = false;
-    }
+    if (px.ch == 4) ci.cmyk = true;  // /Decode já aplicado acima
     return true;
   }
 
@@ -1204,6 +1364,11 @@ struct Engine {
     else DBG("uso desconhecido; ");
     const int w0 = px.w, h0 = px.h;
 
+    if (px.ch == 4 && o.grayscale) {  // pedido cinza: a fórmula simples basta
+      px = cmyk_to_rgb(px, ci.cmyk_inverted);
+      ci.cmyk = false;
+      ci.keep_cs = false;
+    }
     // cor: cinza se a imagem já é cinza ou se pedido
     bool was_color = px.ch == 3;
     Pixels color_copy;
@@ -1213,7 +1378,7 @@ struct Engine {
     }
 
     // ---- digitalização de texto → 1 bit CCITT G4
-    if (o.bitonal && page_sized) {
+    if (o.bitonal && page_sized && px.ch != 4) {
       Pixels g = px.ch == 1 ? px : to_gray(px);
       if (looks_text_scan(g, px.ch == 3 ? &px : (color_copy.ch ? &color_copy : nullptr))) {
         int bdpi = std::max(150, o.bitonal_dpi > 0 ? o.bitonal_dpi : 300);
@@ -1257,7 +1422,7 @@ struct Engine {
     int bpc = 8;
     QH lcs, lparms;
     int lbpc = 8;
-    if (!from_jpeg) {
+    if (!from_jpeg && px.ch != 4) {
       // candidata sem perdas: paleta (gráficos, telas) ou, se pequena, cores completas
       bool small = (int64_t)px.w * px.h <= 1000000;
       if (!encode_lossless(px, lossless, lparms, lbpc, lcs, ci, small)) lossless.clear();
@@ -1266,6 +1431,7 @@ struct Engine {
     filter = QH::newName("/DCTDecode");
     parms = QH::newNull();
     cs = (ci.keep_cs && ci.n == px.ch) ? ci.cs : QH::newName(px.ch == 1 ? "/DeviceGray" : "/DeviceRGB");
+    if (px.ch == 4) cs = ci.orig_cs;
     bpc = 8;
     // sem perdas vence se não for muito maior: gráficos e capturas de tela ficam nítidos,
     // fotos (mesmo pontilhadas em 256 cores) vão para JPEG
@@ -1282,6 +1448,7 @@ struct Engine {
       return false;
     }
     store(img, data, filter, parms, px.w, px.h, bpc, cs);
+    if (px.ch == 4 && ci.decode.isArray()) d.replaceKey("/Decode", ci.decode);
     shrink_smask(d, w0, h0, px.w, px.h);
     return true;
   }
@@ -1314,6 +1481,56 @@ struct Engine {
       sd.replaceKey("/Height", QH::newInteger(nh));
       sd.removeKey("/Decode");
     } catch (std::exception&) {
+    }
+  }
+
+  // ---------- imagens embutidas no conteúdo (BI/ID/EI) viram XObjects comuns,
+  // assim passam pela mesma recodificação (e por dedupe, se repetidas)
+  void inline_images() {
+    for (auto& page : QPDFPageDocumentHelper(pdf).getAllPages()) {
+      try {
+        page.externalizeInlineImages(2048);
+      } catch (std::exception&) {
+      }
+    }
+  }
+
+  // ---------- conteúdo das páginas, formulários, padrões e glifos Type3 compactado
+  void tidy_contents() {
+    std::set<QPDFObjGen> todo;
+    for (auto& page : QPDFPageDocumentHelper(pdf).getAllPages()) {
+      QH c = page.getObjectHandle().getKey("/Contents");
+      if (c.isStream()) todo.insert(c.getObjGen());
+      else if (c.isArray())
+        for (int i = 0; i < c.getArrayNItems(); ++i)
+          if (c.getArrayItem(i).isStream()) todo.insert(c.getArrayItem(i).getObjGen());
+    }
+    for (QH& obj : pdf.getAllObjects()) {
+      if (obj.isStream()) {
+        QH d = obj.getDict();
+        if (name_is(d.getKey("/Subtype"), "/Form") || (num(d.getKey("/PatternType")) == 1))
+          todo.insert(obj.getObjGen());
+      } else if (obj.isDictionary() && name_is(obj.getKey("/Subtype"), "/Type3")) {
+        QH procs = obj.getKey("/CharProcs");
+        if (procs.isDictionary())
+          for (auto& k : procs.getKeys())
+            if (procs.getKey(k).isStream()) todo.insert(procs.getKey(k).getObjGen());
+      }
+    }
+    for (auto& og : todo) {
+      QH s = pdf.getObject(og);
+      try {
+        auto plain = s.getStreamData(qpdf_dl_generalized);
+        std::string out;
+        Tidy t;
+        {
+          Pl_String sink("tidy", nullptr, out);
+          s.filterAsContents(&t, &sink);
+        }
+        if (t.bad || out.empty() || out.size() >= plain->getSize()) continue;
+        s.replaceStreamData(out, QH::newNull(), QH::newNull());
+      } catch (std::exception&) {
+      }
     }
   }
 
@@ -1441,6 +1658,7 @@ int fl_pdf_compress(const char* in, const char* out, const char* password, const
     fl::sanitize_page_tree(e.pdf);
     e.progress(0.05f, 0, 0, 0);
     Pl_Flate::setCompressionLevel(9);
+    e.inline_images();
     if (e.o.dedupe) {
       e.dedupe();
       e.dedupe();  // 2ª passada: objetos que só diferiam por apontar para duplicatas
@@ -1448,6 +1666,9 @@ int fl_pdf_compress(const char* in, const char* out, const char* password, const
     e.strip();
     e.analyze();
     e.images();
+    fl::subset_pdf_fonts(e.pdf);
+    e.tidy_contents();
+    if (e.o.dedupe) e.dedupe();  // fontes/conteúdos que ficaram iguais depois de refeitos
     e.recompress_streams();
     e.progress(0.85f, 3, 0, 100);
     QPDFWriter w(e.pdf, tmp.c_str());

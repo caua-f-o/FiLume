@@ -1,5 +1,5 @@
 // FFmpeg carregado em tempo de execução (engines/ffmpeg): usado pelo Dividir
-// (vsplit.cpp) e pelo Comprimir (vcompress.cpp) do FiVID e pelo editor do FiMotion.
+// (vsplit.cpp) e pelo Comprimir (vcompress.cpp) do FiPlay e pelo editor do FiMotion.
 //
 // Só os cabeçalhos entram na compilação; as funções são procuradas nas DLLs
 // (ou .so, nos testes) na primeira chamada de flff::load().

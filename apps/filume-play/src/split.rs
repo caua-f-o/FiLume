@@ -1,4 +1,4 @@
-//! "Dividir vídeo": painel à direita do FiVID, no mesmo formato do Dividir
+//! "Dividir vídeo": painel à direita do FiPlay, no mesmo formato do Dividir
 //! do FiPDF. A origem é o vídeo aberto no player; os cortes podem ser marcados
 //! na reprodução (quadro a quadro), a cada N minutos, em N partes iguais, por
 //! tamanho ou por capítulos. O corte é feito no núcleo C++ (FFmpeg): no modo

@@ -69,14 +69,17 @@ impl PdfApp {
         }
         let source = if p.duplex && p.source != "glass" { "duplex".to_string() } else { p.source.clone() };
         let title = format!("Digitalizando com \"{}\"…", p.name);
-        if by_ip {
+        if by_ip && !core::scan::supported("escl") {
             let (host, color, dpi, size, deskew) = (p.host.trim().to_string(), p.bitdepth.clone(), p.dpi, p.pagesize.clone(), p.deskew);
             self.start(ctx, &title, move || jobs::scan_network(host, source, color, dpi, size, deskew));
             return;
         }
+        // pelo IP: motor direto (páginas chegam uma a uma, como no WIA); um
+        // scanner eSCL escolhido na lista do NAPS2 continua pelo NAPS2
+        let native = if by_ip { true } else { p.driver != "escl" && core::scan::supported(&p.driver) };
         let opts = ScanOptions {
             driver: p.driver.clone(),
-            device: p.device.clone(),
+            device: if by_ip { p.host.trim().to_string() } else { p.device.clone() },
             source,
             bitdepth: p.bitdepth.clone(),
             pagesize: p.pagesize.clone(),
@@ -84,7 +87,7 @@ impl PdfApp {
             count: 1,
             deskew: p.deskew,
         };
-        if core::scan::supported(&p.driver) {
+        if native {
             let live = crate::ScanLive::default();
             let (pages, cancel, received) = (live.pages.clone(), live.cancel.clone(), live.received.clone());
             let has_naps2 = self.naps2.is_some();
@@ -124,7 +127,7 @@ impl PdfApp {
                 match r {
                     Ok(_) => Ok(Output::Scanned { pages: Vec::new() }),
                     Err(e) if got > 0 => Err(format!("{} ({} página(s) mantida(s))", e.message, got)),
-                    Err(e) if e.should_fallback() && has_naps2 => {
+                    Err(e) if e.should_fallback() && has_naps2 && !by_ip => {
                         eprintln!("digitalização direta indisponível ({}); usando o NAPS2", e.message);
                         naps2_scan(&opts)
                     }

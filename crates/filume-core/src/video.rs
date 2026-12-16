@@ -1,4 +1,4 @@
-//! Reprodução de vídeo (FiVID) sobre o motor libmpv do núcleo C++.
+//! Reprodução de vídeo (FiPlay) sobre o motor libmpv do núcleo C++.
 //!
 //! O `Player` é seguro para usar de várias threads: o núcleo mantém o estado
 //! e o quadro atual atrás de travas próprias. O áudio sai direto pelo motor.

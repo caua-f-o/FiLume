@@ -1,4 +1,4 @@
-//! "Comprimir vídeo": painel à direita do FiVID. A origem é o vídeo aberto
+//! "Comprimir vídeo": painel à direita do FiPlay. A origem é o vídeo aberto
 //! no player; o usuário escolhe por qualidade (CRF) ou pelo tamanho final (duas
 //! passagens), e opcionalmente resolução, codec, fps, áudio e velocidade. O
 //! trabalho é feito no núcleo C++ (FFmpeg + x264/x265).
@@ -982,7 +982,7 @@ fn fmt_fps(f: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
 }
 
-/// Cartão do resultado: (abrir pasta, abrir arquivo, assistir no FiVID).
+/// Cartão do resultado: (abrir pasta, abrir arquivo, assistir no FiPlay).
 fn result_card(ui: &mut egui::Ui, p: &theme::Palette, d: &Finished) -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
     let (mut open_dir, mut open_file, mut watch) = (None, None, None);
     let r = &d.done;
