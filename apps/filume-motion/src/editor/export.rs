@@ -4,7 +4,7 @@
 use super::{fmt_len, Editor};
 use egui::{Align, Color32, Layout, RichText};
 use filume_core::vedit::project::{fps_fraction, Project};
-use filume_core::vedit::render::{estimate, export, out_size, ExportOptions};
+use filume_core::vedit::render::{estimate, export, out_size, ExportOptions, RateCap};
 use filume_core::{self as core};
 use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{icons, panel, theme, theme::font, theme::font_semibold};
@@ -142,12 +142,25 @@ impl Export {
             range: if self.only_range { self.range } else { None },
             chapters: self.chapters,
             loudness: if self.loudness { Some(-14.0) } else { None },
+            cap: self.cap(),
         }
     }
 
     pub fn cancel(&mut self) {
         if let Some(j) = &self.job {
             j.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Teto de taxa por qualidade. A Alta não tem teto nem redução de
+    /// granulado: é a melhor qualidade e não pode perder nada. Nas outras, o
+    /// teto só segura o granulado de vídeos de câmera (conteúdo limpo fica
+    /// bem abaixo dele); a redução de granulado é leve e só no Arquivo menor.
+    fn cap(&self) -> RateCap {
+        match self.quality {
+            Quality::High => RateCap::NONE,
+            Quality::Balanced => RateCap { kbps_1080p30: 8000, denoise: 0 },
+            Quality::Small => RateCap { kbps_1080p30: 4500, denoise: 200 },
         }
     }
 

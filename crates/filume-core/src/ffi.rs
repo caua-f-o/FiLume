@@ -961,6 +961,8 @@ pub struct FlVWriterOptions {
     pub audio_kbps: i32,
     pub chapters: *const FlVChapter,
     pub chapter_count: i32,
+    pub max_kbps: i32,
+    pub denoise: i32,
 }
 #[repr(C)]
 pub struct FlVChapter {

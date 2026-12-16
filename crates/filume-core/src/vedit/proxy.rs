@@ -294,7 +294,7 @@ fn make(r: &(Mutex<Reg>, Condvar), path: &Path, wake: &dyn Fn()) -> State {
     let tmp = out.with_file_name(format!("{key}{MAKING}.mp4"));
     let mut wr = match Writer::create(
         &tmp,
-        &WriterOptions { width: w, height: h, fps_num: num, fps_den: den, hevc: false, crf: 24, speed: 0, audio_kbps: 0, chapters: Vec::new() },
+        &WriterOptions { width: w, height: h, fps_num: num, fps_den: den, hevc: false, crf: 24, speed: 0, audio_kbps: 0, chapters: Vec::new(), max_kbps: 0, denoise: 0 },
     ) {
         Ok(w) => w,
         Err(e) => return State::Failed(e),

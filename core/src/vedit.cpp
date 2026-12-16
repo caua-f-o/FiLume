@@ -492,8 +492,19 @@ struct FlVWriter {
       std::string crf = std::to_string(std::clamp(o.crf, 0, 51));
       F.av_opt_set(venc->priv_data, "preset", hevc ? x265_presets[sp] : x264_presets[sp], 0);
       F.av_opt_set(venc->priv_data, "crf", crf.c_str(), 0);
-      if (hevc) F.av_opt_set(venc->priv_data, "x265-params", "log-level=error:info=0", 0);
-      else F.av_opt_set(venc->priv_data, "x264-params", "log-level=error", 0);
+      // Teto (qualidades abaixo da Alta): sem ele, o CRF gasta bits copiando o
+      // granulado de vídeos de câmera.
+      std::string x264p = "log-level=error", x265p = "log-level=error:info=0";
+      if (o.max_kbps > 0) {
+        venc->rc_max_rate = (int64_t)o.max_kbps * 1000;
+        venc->rc_buffer_size = (int)std::min<int64_t>((int64_t)o.max_kbps * 2000, INT32_MAX);
+        x265p += ":vbv-maxrate=" + std::to_string(o.max_kbps) + ":vbv-bufsize=" + std::to_string(o.max_kbps * 2);
+      }
+      if (o.denoise > 0) {
+        x264p += ":nr=" + std::to_string(o.denoise);
+        x265p += ":nr-inter=" + std::to_string(o.denoise) + ":nr-intra=" + std::to_string(o.denoise / 2);
+      }
+      F.av_opt_set(venc->priv_data, hevc ? "x265-params" : "x264-params", (hevc ? x265p : x264p).c_str(), 0);
       if ((r = F.avcodec_open2(venc, codec, nullptr)) < 0) return (err = "não foi possível iniciar o codificador (" + av_err(r) + ")"), false;
       vs = F.avformat_new_stream(oc, nullptr);
       F.avcodec_parameters_from_context(vs->codecpar, venc);

@@ -28,6 +28,41 @@ pub struct ExportOptions {
     /// Padroniza o volume do resultado para esta sonoridade (LUFS), sem
     /// passar de -1 dBFS de pico. None = como está.
     pub loudness: Option<f64>,
+    /// Teto de taxa de bits das qualidades abaixo da Alta (`RateCap::NONE` = só o CRF).
+    pub cap: RateCap,
+}
+
+/// Teto de taxa de bits de uma qualidade de exportação. Só o CRF gasta bits
+/// copiando o granulado de vídeos de câmera (o arquivo pode sair maior que o
+/// vídeo original); o teto segura isso sem mexer em conteúdo limpo (gráficos,
+/// texto, telas), que fica bem abaixo dele.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RateCap {
+    /// kbps para H.264 em 1080p a 30 q/s (escala com a resolução e o fps); 0 = sem teto.
+    pub kbps_1080p30: u32,
+    /// Redução de granulado do codificador; 0 = desligada.
+    pub denoise: u32,
+}
+
+impl RateCap {
+    pub const NONE: RateCap = RateCap { kbps_1080p30: 0, denoise: 0 };
+
+    /// Teto em kbps para a saída w×h a `fps` (0 = sem teto).
+    pub fn kbps(&self, w: u32, h: u32, fps: f64, hevc: bool) -> u32 {
+        if self.kbps_1080p30 == 0 || w == 0 || h == 0 {
+            return 0;
+        }
+        let px = w as f64 * h as f64 * fps.clamp(1.0, 120.0);
+        let k = (px / (1920.0 * 1080.0 * 30.0)).powf(0.75);
+        let kbps = self.kbps_1080p30 as f64 * k * if hevc { 0.65 } else { 1.0 };
+        kbps.max(300.0) as u32
+    }
+}
+
+impl Default for RateCap {
+    fn default() -> Self {
+        RateCap::NONE
+    }
 }
 
 /// Tamanho da saída para um lado menor pedido (mantém a proporção do projeto).
@@ -83,6 +118,8 @@ pub fn export(p: &Project, o: &ExportOptions, mut progress: impl FnMut(f64) -> b
             speed: o.speed,
             audio_kbps: if has_audio || !o.audio_only { o.audio_kbps } else { 0 },
             chapters: if o.chapters && !o.audio_only { p.chapters(t0, t1) } else { Vec::new() },
+            max_kbps: o.cap.kbps(w, h, fn_ as f64 / fd.max(1) as f64, o.hevc),
+            denoise: o.cap.denoise,
         },
     )?;
     let mut vsrc = Sources::new(true);
@@ -208,7 +245,7 @@ pub fn estimate(p: &Project, o: &ExportOptions, mut progress: impl FnMut(f64) ->
         let tmp = tmp_dir.join(format!("filume-estimativa-{}-{k}.{ext}", std::process::id()));
         let mut wr = Writer::create(
             &tmp,
-            &WriterOptions { width: w, height: h, fps_num: fn_, fps_den: fd, hevc: o.hevc, crf: o.crf, speed: o.speed, audio_kbps: 0, chapters: Vec::new() },
+            &WriterOptions { width: w, height: h, fps_num: fn_, fps_den: fd, hevc: o.hevc, crf: o.crf, speed: o.speed, audio_kbps: 0, chapters: Vec::new(), max_kbps: o.cap.kbps(w, h, fn_ as f64 / fd.max(1) as f64, o.hevc), denoise: o.cap.denoise },
         )?;
         let mut cancelled = false;
         for i in s0..s0 + len {
@@ -305,6 +342,8 @@ pub fn reverse_clip(src: &std::path::Path, a: i64, b: i64, out: &std::path::Path
                     speed: 0,
                     audio_kbps: if audio.is_some() { 192 } else { 0 },
                     chapters: Vec::new(),
+                    max_kbps: 0,
+                    denoise: 0,
                 },
             )?);
         }

@@ -985,6 +985,8 @@ typedef struct FlVWriterOptions {
   int32_t audio_kbps;      /* 0: sem áudio */
   const FlVChapter* chapters;  /* capítulos (MP4/MKV/MOV); pode ser NULL */
   int32_t chapter_count;
+  int32_t max_kbps;        /* > 0: teto da taxa de vídeo (VBV) junto com o CRF */
+  int32_t denoise;         /* > 0: redução de granulado do x264/x265 (ex.: 200) */
 } FlVWriterOptions;
 
 /* Formato pela extensão: mp4, mkv, mov ou m4a. Grava num temporário. */

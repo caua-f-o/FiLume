@@ -48,7 +48,7 @@ fn tone(s: i64) -> f32 {
 fn make_source(path: &Path) {
     let mut w = Writer::create(
         path,
-        &WriterOptions { width: W, height: H, fps_num: FPS, fps_den: 1, hevc: false, crf: 4, speed: 0, audio_kbps: 192, chapters: Vec::new() },
+        &WriterOptions { width: W, height: H, fps_num: FPS, fps_den: 1, hevc: false, crf: 4, speed: 0, audio_kbps: 192, chapters: Vec::new(), max_kbps: 0, denoise: 0 },
     )
     .unwrap();
     let spf = 48000 / FPS as i64;
@@ -133,7 +133,7 @@ fn engine_end_to_end() {
     let out = d.join("saida.mp4");
     let ok = export(
         &p,
-        &ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 4, speed: 0, audio_kbps: 192, audio_only: false, range: None, chapters: false, loudness: None },
+        &ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 4, speed: 0, audio_kbps: 192, audio_only: false, range: None, chapters: false, loudness: None, cap: Default::default() },
         |_| true,
     )
     .unwrap();
@@ -172,7 +172,7 @@ fn engine_end_to_end() {
     let m4a = d.join("audio.m4a");
     assert!(export(
         &p,
-        &ExportOptions { path: m4a.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: true, range: None, chapters: false, loudness: None },
+        &ExportOptions { path: m4a.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: true, range: None, chapters: false, loudness: None, cap: Default::default() },
         |_| true
     )
     .unwrap());
@@ -183,7 +183,7 @@ fn engine_end_to_end() {
     let cancel = d.join("cancelado.mp4");
     let r = export(
         &p,
-        &ExportOptions { path: cancel.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false, loudness: None },
+        &ExportOptions { path: cancel.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false, loudness: None, cap: Default::default() },
         |f| f < 0.3,
     )
     .unwrap();
@@ -218,7 +218,7 @@ fn size_estimate_matches_export() {
     it.effects = vec![Effect { kind: EffectKind::Vhs, amount: 1.0 }, Effect { kind: EffectKind::Glitch, amount: 0.6 }];
     p.place(it, 0);
     let out = d.join("estimativa.mp4");
-    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 23, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false, loudness: None };
+    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 23, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false, loudness: None, cap: Default::default() };
     let t0 = std::time::Instant::now();
     let est = estimate(&p, &o, |_| true).unwrap().unwrap();
     let t_est = t0.elapsed();
@@ -317,6 +317,7 @@ fn reverse_freeze_and_chapters() {
                 range: p.marked_range(),
                 chapters: true,
                 loudness: None,
+                cap: Default::default(),
             },
             |_| true,
         )
@@ -352,7 +353,7 @@ fn proxy_for_heavy_video() {
     let src = d.join("pesado.mp4");
     let mut w = Writer::create(
         &src,
-        &WriterOptions { width: bw, height: bh, fps_num: FPS, fps_den: 1, hevc: true, crf: 18, speed: 0, audio_kbps: 0, chapters: Vec::new() },
+        &WriterOptions { width: bw, height: bh, fps_num: FPS, fps_den: 1, hevc: true, crf: 18, speed: 0, audio_kbps: 0, chapters: Vec::new(), max_kbps: 0, denoise: 0 },
     )
     .unwrap();
     for i in 0..n {
@@ -407,7 +408,7 @@ fn proxy_for_heavy_video() {
 
 /// Áudio de teste (M4A): `f(amostra) -> valor` por `secs` segundos.
 fn make_audio(path: &Path, secs: f64, f: impl Fn(i64) -> f32) {
-    let mut w = Writer::create(path, &WriterOptions { width: 0, height: 0, fps_num: 30, fps_den: 1, hevc: false, crf: 20, speed: 0, audio_kbps: 256, chapters: Vec::new() }).unwrap();
+    let mut w = Writer::create(path, &WriterOptions { width: 0, height: 0, fps_num: 30, fps_den: 1, hevc: false, crf: 20, speed: 0, audio_kbps: 256, chapters: Vec::new(), max_kbps: 0, denoise: 0 }).unwrap();
     let n = (secs * 48000.0) as i64;
     let mut s = 0;
     while s < n {
@@ -479,7 +480,7 @@ fn audio_crossfade_loudness_duck_denoise_compound() {
 
     // exportar com volume padronizado chega em -14 LUFS
     let out = d.join("norm.m4a");
-    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 192, audio_only: true, range: None, chapters: false, loudness: Some(-14.0) };
+    let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf: 20, speed: 0, audio_kbps: 192, audio_only: true, range: None, chapters: false, loudness: Some(-14.0), cap: Default::default() };
     assert!(export(&p, &o, |_| true).unwrap());
     let mut r = AudioReader::open(&out).unwrap();
     let mut pcm = vec![0f32; 48000 * 2 * 5];
@@ -576,5 +577,67 @@ fn audio_crossfade_loudness_duck_denoise_compound() {
     let clean = rms(&at(&n, 2_500_000, SEC, &mut s1));
     eprintln!("redução de ruído: {:.1} dB em {:.2} s (4 s de áudio)", 20.0 * (clean / raw).log10(), t0.elapsed().as_secs_f64());
     assert!(clean < raw * 0.3, "{clean} × {raw}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Teto de taxa nas qualidades abaixo da Alta: vídeo de câmera granulado
+/// encolhe; conteúdo limpo sai idêntico (fica abaixo do teto).
+#[test]
+fn rate_cap_shrinks_grainy_video_only() {
+    use filume_core::vedit::project::{Shape, ShapeKind};
+    use filume_core::vedit::render::RateCap;
+    if !ready() {
+        return;
+    }
+    let d = std::env::temp_dir().join(format!("fimotion-teto-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("granulado.mp4");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("mandelbrot=s=1280x720:r=30,noise=alls=24:allf=t+u")
+        .args(["-t", "4", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "16M", "-pix_fmt", "yuv420p"])
+        .arg(&src)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok {
+        eprintln!("ffmpeg ausente: teste pulado");
+        return;
+    }
+    let size = |p: &Project, name: &str, crf: i32, cap: RateCap| {
+        let out = d.join(name);
+        let o = ExportOptions { path: out.clone(), short_side: 0, fps: None, hevc: false, crf, speed: 0, audio_kbps: 128, audio_only: false, range: None, chapters: false, loudness: None, cap };
+        assert!(export(p, &o, |_| true).unwrap());
+        std::fs::metadata(&out).unwrap().len()
+    };
+    let balanced = RateCap { kbps_1080p30: 8000, denoise: 0 };
+    let small = RateCap { kbps_1080p30: 4500, denoise: 200 };
+    // vídeo granulado em 720p
+    let mut p = Project::new("granulado");
+    p.canvas.width = 1280;
+    p.canvas.height = 720;
+    let a = p.import(&src).unwrap();
+    let it = p.item_for_asset(a, 0).unwrap();
+    p.place(it, 0);
+    let (free, capped) = (size(&p, "livre.mp4", 22, RateCap::NONE), size(&p, "teto.mp4", 22, balanced));
+    let (free_s, capped_s) = (size(&p, "livre_s.mp4", 27, RateCap::NONE), size(&p, "teto_s.mp4", 27, small));
+    eprintln!("granulado: equilibrada {free} -> {capped}; menor {free_s} -> {capped_s}");
+    assert!((capped as f64) < free as f64 * 0.85, "equilibrada {free} -> {capped}");
+    // aqui o Arquivo menor já fica abaixo do teto: só o granulado mais leve age
+    assert!(capped_s <= free_s, "menor {free_s} -> {capped_s}");
+    // conteúdo limpo: forma parada, nada muda
+    let mut q = Project::new("limpo");
+    q.canvas.width = 1280;
+    q.canvas.height = 720;
+    let mut sh = Shape::new(ShapeKind::Rectangle);
+    sh.w = 0.5;
+    sh.h = 0.5;
+    let id = q.id();
+    q.place(Item::new(id, 0, ItemKind::Shape { shape: sh, duration: 2 * SEC }), 0);
+    let (a, b) = (size(&q, "limpo_livre.mp4", 22, RateCap::NONE), size(&q, "limpo_teto.mp4", 22, balanced));
+    assert!((a as f64 - b as f64).abs() < a as f64 * 0.03, "limpo {a} x {b}");
+    // a Alta não tem teto
+    assert_eq!(RateCap::NONE.kbps(1920, 1080, 30.0, false), 0);
+    assert_eq!(balanced.kbps(1920, 1080, 30.0, false), 8000);
     let _ = std::fs::remove_dir_all(&d);
 }

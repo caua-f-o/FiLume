@@ -23,6 +23,7 @@ fn main() {
         range: None,
         chapters: true,
         loudness: None,
+        cap: Default::default(),
     };
     let t = std::time::Instant::now();
     let ok = export(&p, &o, |_| true).expect("exportação");

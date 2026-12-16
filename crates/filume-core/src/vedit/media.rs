@@ -147,6 +147,10 @@ pub struct WriterOptions {
     pub audio_kbps: i32,
     /// Capítulos (início µs, fim µs, título); MP4/MKV/MOV.
     pub chapters: Vec<(i64, i64, String)>,
+    /// Teto da taxa de vídeo junto com o CRF (kbps); 0 = sem teto.
+    pub max_kbps: u32,
+    /// Redução de granulado do codificador; 0 = desligada.
+    pub denoise: u32,
 }
 
 /// Grava quadros RGBA e PCM num arquivo (o formato vem da extensão).
@@ -173,6 +177,8 @@ impl Writer {
             audio_kbps: o.audio_kbps,
             chapters: if chs.is_empty() { std::ptr::null() } else { chs.as_ptr() },
             chapter_count: chs.len() as i32,
+            max_kbps: o.max_kbps.min(i32::MAX as u32) as i32,
+            denoise: o.denoise.min(10_000) as i32,
         };
         let p = unsafe { ffi::fl_vwriter_open(c.as_ptr(), &opts) };
         Ok(Writer { ptr: NonNull::new(p).ok_or_else(last_error)? })

@@ -426,6 +426,11 @@ FIMOTION (EDITOR DE VÍDEO)
       mostra o tamanho estimado do arquivo (calculado codificando alguns
       trechos com as opções escolhidas; pode variar um pouco). A prévia e o
       arquivo final usam o mesmo desenho, então saem iguais.
+      Qualidade Alta: sem limite nenhum (a melhor imagem possível).
+      Equilibrada e Arquivo menor têm um teto de taxa de bits pela
+      resolução (ex.: 8 e 4,5 Mbps em 1080p a 30 q/s), que só atua em
+      vídeo de câmera cheio de granulado — gráficos, texto e telas ficam
+      iguais. O Arquivo menor ainda suaviza levemente o granulado.
     Limitações desta versão: ao mudar a velocidade o som fica mais agudo ou
     grave (ainda não mantém o tom); a exportação sempre recodifica (mesmo
     projetos só com cortes); a prévia em vídeos com quadros-chave muito
