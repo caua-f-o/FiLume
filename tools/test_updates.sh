@@ -55,7 +55,7 @@ release() { # release <stage> <versão (rótulo)> <anterior>: como o publish_rel
   mkdir -p "$W/srv/$CH" "$W/srv/V$2"
   while read -r z; do [ -z "$z" ] || cp "$W/out/$z" "$W/srv/$CH/"; done <"$W/out/modulos.txt"
   cp "$W/out/filume-manifest.json" "$W/srv/$CH/"
-  cp "$W/out/filume-manifest.json" "$W/out"/FiLume-*-win-x64.zip "$W/srv/V$2/"
+  cp "$W/out/filume-manifest.json" "$W/out"/FiLume_V*.zip "$W/srv/V$2/"
   cp "$W/out/filume-manifest.json" "$W/srv/"   # cópia na versão mais recente
 }
 e2e() { # e2e <fase> <stage> <pasta instalada> [env extra...]
@@ -67,7 +67,7 @@ e2e() { # e2e <fase> <stage> <pasta instalada> [env extra...]
 echo "== 1.0: pacote inicial + instalar tudo (cancelando no meio; canal ainda sem manifesto: usa a cópia)"
 stage 1; release stage1 1.0 none
 rm "$W/srv/$CH/filume-manifest.json"
-mkdir "$W/inst"; (cd "$W/inst" && unzip -q "$W/srv/V1.0/FiLume-1.0-win-x64.zip")
+mkdir "$W/inst"; (cd "$W/inst" && unzip -q "$W/srv/V1.0/FiLume_V1.0.zip")
 e2e 1 stage1 "$W/inst/FiLume"
 
 echo "== 1.0.1: FiVID mudou e um arquivo do motor de PDF saiu"
@@ -139,7 +139,7 @@ EOF
 echo "== pacote completo (tudo instalado e registrado, menos o opcional)"
 rm -rf "$W/full"; python3 tools/release.py --stage "$W/stage3" --version 1.0.2 --out "$W/full" --previous "$W/srv/V1.0.1/filume-manifest.json" --base-url "$BASE" | grep -E 'completo'
 cp "$W/full/filume-manifest.json" "$W/srv/$CH/"   # o mesmo do canal (zips determinísticos)
-mkdir "$W/fullinst"; (cd "$W/fullinst" && unzip -q "$W/full/FiLume-1.0.2-win-x64-completo.zip")
+mkdir "$W/fullinst"; (cd "$W/fullinst" && unzip -q "$W/full/FiLume_V1.0.2_Full_Set.zip")
 ! ls "$W/fullinst/FiLume/engines/ai/faces" 2>/dev/null
 e2e 4 stage3 "$W/fullinst/FiLume"
 echo "== desenvolvimento: módulos numa pasta local (FiLume-modulos ao lado de FiLume)"
@@ -154,6 +154,6 @@ m = json.load(open(sys.argv[1])); b = {x["id"]: x["build"] for x in m["modules"]
 assert m["version"] == "V1.0" and b["fivid"] == 2 and b["engine-naps2"] == 2 and b["fipdf"] == 1, b
 assert all("/" not in x["url"] for x in m["modules"]), "URLs locais são só nomes de arquivo"
 EOF
-(cd "$W/dev" && unzip -q FiLume-1.0-win-x64.zip)
+(cd "$W/dev" && unzip -q FiLume_V1.0.zip)
 e2e 1 stage2 "$W/dev/FiLume" FILUME_UPDATE_BASE=../FiLume-modulos
 echo "OK: todos os cenários passaram"

@@ -4,7 +4,7 @@ Itens separados para adicionar mais tarde. Nada aqui está começado.
 
 ## Publicação
 
-- Canal de módulos (versão fixa `modulos` no GitHub) e pacote completo para uso sem internet: feitos e testados com o servidor local (`tools/test_updates.sh`). Publicado na V1.1 (pelo site do GitHub, porque esta sessão não pode criar versões) e conferido com `tools/verify_release.sh`: manifesto, SHA-256 de cada módulo e instalação real a partir do GitHub. Os pacotes da página da V1.1 foram renomeados à mão (`FiLume_V1.1.zip`, `FiLume_V1.1_Full_Set.zip`, `FiLume_V1.1_Codigo_Fonte.zip`); o `tools/release.py` ainda gera os nomes antigos.
+- Canal de módulos (versão fixa `modulos` no GitHub) e pacote completo para uso sem internet: feitos e testados com o servidor local (`tools/test_updates.sh`). Publicado na V1.1 (pelo site do GitHub, porque esta sessão não pode criar versões) e conferido com `tools/verify_release.sh`: manifesto, SHA-256 de cada módulo e instalação real a partir do GitHub. Os pacotes da página da V1.1 foram renomeados à mão (`FiLume_V1.1.zip`, `FiLume_V1.1_Full_Set.zip`, `FiLume_V1.1_Codigo_Fonte.zip`); os scripts passaram a usar esse padrão.
 - O FiPDF não oferece instalar o motor de PDF quando ele falta (os outros apps já oferecem os motores deles). Isso não acontece pela central nem pelo pacote completo, mas vale fazer.
 
 ## FiIMG

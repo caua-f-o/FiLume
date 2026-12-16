@@ -14,8 +14,8 @@ para os arquivos pelo nome e o manifesto anterior é o da própria pasta.
 Saída (em --out):
   filume-manifest.json                  lista de módulos lida pelo FiLume
   <id>-<rótulo>-b<build>.zip            um .zip por módulo NOVO ou ALTERADO
-  FiLume-<rótulo>-win-x64.zip           pacote inicial (só a central): o que o usuário baixa
-  FiLume-<rótulo>-win-x64-completo.zip  tudo instalado (menos os módulos opcionais), para uso sem internet
+  FiLume_V<rótulo>.zip                  pacote inicial (só a central): o que o usuário baixa
+  FiLume_V<rótulo>_Full_Set.zip         tudo instalado (menos os módulos opcionais), para uso sem internet
   publicar.txt                          tag + arquivos da versão numerada (pacotes e cópia do manifesto)
   modulos.txt                           .zip a enviar para o canal de módulos (versão fixa "modulos")
 
@@ -240,7 +240,7 @@ def main():
             if f.endswith(".zip") and f not in keep:
                 os.remove(os.path.join(a.out, f))
     # pacote inicial: pasta FiLume/ com a central e o registro do que está instalado
-    starter = f"FiLume-{label}-win-x64.zip"
+    starter = f"FiLume_{tag}.zip"
     state = {"modules": {"filume": {"version": base_entry["version"], "build": base_entry["build"], "files": base_files}}}
     sp = os.path.join(os.path.dirname(os.path.abspath(a.out)) if a.dev else a.out, starter)
     det_zip(sp, stage, base_files, prefix="FiLume/")
@@ -253,7 +253,7 @@ def main():
     if not a.no_complete:
         # pacote completo: tudo já instalado e registrado (a central não
         # baixa de novo o que veio nele; os opcionais ela instala depois)
-        full = f"FiLume-{label}-win-x64-completo.zip"
+        full = f"FiLume_{tag}_Full_Set.zip"
         inc = [x for x in manifest["modules"] if x["id"] not in OFFLINE_SKIP]
         fp = os.path.join(a.out, full)
         det_zip(fp, stage, sorted(f for x in inc for f in files_of[x["id"]]), prefix="FiLume/")

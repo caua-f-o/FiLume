@@ -28,7 +28,7 @@ for x in m["modules"]:
 EOF
 mkdir "$W/inst"
 # pacote inicial: STARTER=<nome> se o arquivo foi renomeado na página da versão
-STARTER=${STARTER:-FiLume-$(python3 -c "import json;print(json.load(open('$W/m.json'))['version'].lstrip('vV'))")-win-x64.zip}
+STARTER=${STARTER:-FiLume_$(python3 -c "import json;print(json.load(open('$W/m.json'))['version'])").zip}
 curl -fsSL "https://github.com/$REPO/releases/latest/download/$STARTER" -o "$W/starter.zip"
 (cd "$W/inst" && unzip -q "$W/starter.zip")
 env -u FILUME_UPDATE_BASE FILUME_E2E=1 FILUME_E2E_STAGE="$PWD/dist/FiLume" FILUME_INSTALL_DIR="$W/inst/FiLume" \

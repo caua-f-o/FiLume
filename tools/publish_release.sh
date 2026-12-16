@@ -138,19 +138,18 @@ if [ -n "$(release_id "$TAG")" ]; then
   echo "a versão $TAG já existe no GitHub; apague-a, aumente a versão ou use SO_MODULOS=1"; exit 1
 fi
 NOTES=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['notes'])" "$MANIFEST")
-[ -f "$REL/FiLume-$VERSION-codigo-fonte.zip" ] || bash "$ROOT/tools/source_zip.sh"
+SRC="FiLume_${TAG}_Codigo_Fonte.zip"
+[ -f "$REL/$SRC" ] || bash "$ROOT/tools/source_zip.sh"
 mapfile -t FILES < <(tail -n +2 "$LIST" | sed '/^$/d' | grep -v '^filume-manifest.json$')
-FILES+=("FiLume-$VERSION-codigo-fonte.zip")
+FILES+=("$SRC")
 FULL=""
-for f in "${FILES[@]}"; do case "$f" in *-completo.zip) FULL=$f ;; esac; done
+for f in "${FILES[@]}"; do case "$f" in *_Full_Set.zip) FULL=$f ;; esac; done
 
 BODY="$NOTES
 
-Baixe **FiLume-$VERSION-win-x64.zip**, extraia e abra o FiLume.exe. Os apps (FiPDF, FiVID, FiMotion, FiIMG) e os motores são instalados e atualizados pela própria central (Apps › Componentes).${FULL:+
+Você pode baixar o pacote \`FiLume_$TAG.zip\`, que contém apenas a Central e alguns arquivos essenciais, como licenças, permitindo que você escolha quais componentes do ecossistema FiLume deseja baixar de acordo com suas necessidades (Apps › Componentes).${FULL:+ Como alternativa, pode baixar o \`$FULL\`, que contém o pacote completo, incluindo os módulos, exceto a restauração de rostos, para uso offline e sem dependência de internet.}
 
-Sem internet: **$FULL** já traz os apps e os motores (a restauração de rostos com IA, opcional, fica de fora).}
-
-Código-fonte (GPL-3.0): FiLume-$VERSION-codigo-fonte.zip"
+Código-fonte (GPL-3.0): \`$SRC\`"
 ID=$(gh api "repos/$REPO/releases" -f tag_name="$TAG" -f name="FiLume $TAG" -f body="$BODY" -F draft=true --jq .id)
 echo "rascunho $TAG criado (id $ID)"
 for f in "${FILES[@]}"; do upload "$ID" "$REL/$f"; done

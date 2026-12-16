@@ -102,7 +102,7 @@ APPS, COMPONENTES E ATUALIZAÇÕES
     (o app padrão escolhido no Windows continua valendo). Até lá, um vídeo
     aberto pelo FiMotion é repassado ao FiVID (ou o FiMotion oferece
     baixá-lo, se faltar).
-  * Sem internet: baixe o pacote completo (FiLume-<versão>-win-x64-completo.zip),
+  * Sem internet: baixe o pacote completo (FiLume_V<versão>_Full_Set.zip),
     que já traz todos os apps e motores instalados (menos a restauração de
     rostos com IA, opcional, que a central instala depois se você quiser).
     Quando houver internet, a central atualiza só o que mudou desde então.

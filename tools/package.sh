@@ -8,7 +8,7 @@
 # módulos na pasta FiLume-modulos ao lado da pasta FiLume (não no GitHub), e a
 # versão do Cargo.toml não muda. Saída em dist/dev:
 #   FiLume-modulos/            manifesto + módulos (acumula os builds)
-#   FiLume-dev-win-x64.zip     FiLume/ (só a central) + FiLume-modulos/
+#   FiLume_Dev.zip             FiLume/ (só a central) + FiLume-modulos/
 #
 # PUBLICAR=1: versão para o GitHub. Saída em dist/release (ver
 # tools/publish_release.sh): os .zip novos dos módulos para o canal "modulos"
@@ -117,11 +117,11 @@ for f in "$STAGE/LEIA-ME.txt" "$STAGE"/licenses/*.txt "$STAGE"/licenses/*.md; do
 if [ "$PUBLICAR" != 1 ]; then
   DEV="$ROOT/dist/dev"
   mkdir -p "$DEV/FiLume-modulos"
-  rm -f "$DEV"/FiLume-*-win-x64.zip
+  rm -f "$DEV"/FiLume_V*.zip
   python3 "$ROOT/tools/release.py" --dev --stage "$STAGE" --version "$VERSION" --out "$DEV/FiLume-modulos" \
     ${NOTAS:+--notes "$NOTAS"}
-  STARTER=$(ls "$DEV"/FiLume-*-win-x64.zip)
-  BUNDLE="$DEV/FiLume-dev-win-x64.zip"
+  STARTER=$(ls "$DEV"/FiLume_V*.zip)
+  BUNDLE="$DEV/FiLume_Dev.zip"
   cp "$STARTER" "$BUNDLE" && rm -f "$STARTER"
   (cd "$DEV" && zip -qr -0 "$BUNDLE" FiLume-modulos)
   echo "Desenvolvimento: $BUNDLE ($(du -h "$BUNDLE" | cut -f1))"

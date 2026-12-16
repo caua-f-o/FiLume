@@ -17,9 +17,9 @@ reconhece qualquer arquivo e o abre no app certo, e os apps do ecossistema.
 ## Baixar
 
 Em [Releases](https://github.com/caua-f-o/FiLume/releases/latest), baixe
-`FiLume-<versão>-win-x64.zip`, extraia e abra `FiLume.exe`. O pacote inicial
+`FiLume_V<versão>.zip`, extraia e abra `FiLume.exe`. O pacote inicial
 traz só a central; os apps e motores são baixados por ela quando você quiser
-(Apps › Componentes). Sem internet, use `FiLume-<versão>-win-x64-completo.zip`,
+(Apps › Componentes). Sem internet, use `FiLume_V<versão>_Full_Set.zip`,
 que já vem com tudo. Detalhes em `tools/LEIA-ME.txt`.
 
 Os apps e motores moram no [canal de módulos](https://github.com/caua-f-o/FiLume/releases/tag/modulos),
