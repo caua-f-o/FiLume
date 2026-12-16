@@ -915,6 +915,9 @@ typedef struct FlVCompressOptions {
   int32_t speed;        /* 0 rápida · 1 normal · 2 lenta (arquivo um pouco menor) */
   int32_t audio_kbps;   /* 0 manter (copia se couber; senão AAC) · > 0 AAC (estéreo) · < 0 sem áudio */
   int32_t overwrite;
+  int32_t level;        /* modo 0: nível da interface (0 Alta … 3 Mínima) ou -1. Com nível, a taxa
+                           de bits tem teto (pela resolução e pelo vídeo original), Compacta e
+                           Mínima reduzem ruído e áudio "manter" acima de 128/96 kbps vira AAC */
 } FlVCompressOptions;
 
 typedef struct FlVCompressResult {

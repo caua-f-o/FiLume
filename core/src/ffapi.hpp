@@ -35,6 +35,7 @@ extern "C" {
   X(av_dict_get)              \
   X(av_dict_free)             \
   X(av_opt_set)               \
+  X(av_opt_set_int)           \
   X(av_strerror)              \
   X(av_malloc)                \
   X(av_mallocz)               \
@@ -88,6 +89,7 @@ extern "C" {
   X(avformat_free_context)               \
   X(avio_open)                           \
   X(avio_closep)                         \
+  X(avio_size)                           \
   X(avformat_query_codec)                \
   X(av_guess_format)                     \
   X(av_codec_get_id)                     \

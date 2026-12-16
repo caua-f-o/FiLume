@@ -347,6 +347,7 @@ impl CompressPanel {
             max_fps: self.eff_fps(),
             speed: self.speed,
             audio_kbps: if self.has_audio() { self.audio } else { 0 },
+            level: (!self.by_size).then_some(self.level),
         })
     }
 

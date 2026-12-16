@@ -202,7 +202,13 @@ FIPLAY (PLAYER DE VÍDEO)
     legendas que o MP4 não guarda). Objetivo:
       Por qualidade (recomendado): Alta, Equilibrada, Compacta ou Mínima.
         O painel estima o tamanho final antes de começar (codifica alguns
-        trechos curtos; a estimativa costuma errar menos de 10%).
+        trechos curtos; a estimativa costuma ficar um pouco acima do real).
+        Cada nível tem um teto de taxa de bits, conforme a resolução e o
+        vídeo original (Alta até ~80% dele, Equilibrada ~55%, Compacta
+        ~35%, Mínima ~22%), então vídeos de celular, cheios de granulado
+        do sensor, também encolhem de verdade. Compacta e Mínima ainda
+        suavizam o granulado e deixam o áudio em 128/96 kbps; a Mínima
+        reduz para no máximo 1080p.
       Por tamanho final: informe o limite em MB (atalhos 10/25/50/100 MB ou
         "Metade"); o vídeo é analisado em duas passagens e sai um pouco
         abaixo do limite.

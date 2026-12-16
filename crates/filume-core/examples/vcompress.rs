@@ -1,13 +1,14 @@
 //! Ferramenta de teste do Comprimir vídeo:
 //!   vcompress est <vídeo> <opções>
 //!   vcompress run <vídeo> <saída> <opções>
-//! opções: h264|h265  q=<crf> | size=<MB>  h=<altura>  fps=<n>  speed=<0-2>  a=<kbps|0|-1>
+//! opções: h264|h265  lvl=<0-3> | q=<crf> | size=<MB>  h=<altura>  fps=<n>  speed=<0-2>  a=<kbps|0|-1>
 use filume_core::vcompress::{self, Codec, Settings, Target};
 use std::path::Path;
 use std::time::Instant;
 
 fn parse(args: &[String]) -> Settings {
-    let mut s = Settings::default();
+    let mut s = Settings { level: None, ..Settings::default() };
+    let mut lvl = None;
     for a in args {
         let (k, v) = a.split_once('=').unwrap_or((a.as_str(), ""));
         match k {
@@ -19,8 +20,13 @@ fn parse(args: &[String]) -> Settings {
             "fps" => s.max_fps = v.parse().unwrap(),
             "speed" => s.speed = v.parse().unwrap(),
             "a" => s.audio_kbps = v.parse().unwrap(),
+            "lvl" => lvl = Some(v.parse::<usize>().unwrap()),
             _ => panic!("opção desconhecida: {a}"),
         }
+    }
+    if let Some(l) = lvl {
+        s.level = Some(l);
+        s.target = Target::Quality(vcompress::crf_for(l, s.codec));
     }
     s
 }

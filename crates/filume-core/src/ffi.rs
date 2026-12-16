@@ -885,6 +885,7 @@ pub struct FlVCompressOptions {
     pub speed: i32,
     pub audio_kbps: i32,
     pub overwrite: i32,
+    pub level: i32,
 }
 
 #[repr(C)]

@@ -43,11 +43,15 @@ pub struct Settings {
     pub speed: i32,
     /// 0 = manter · > 0 = AAC (estéreo) · < 0 = sem áudio.
     pub audio_kbps: i32,
+    /// Nível de `QUALITIES` (no modo qualidade): limita a taxa de bits pela
+    /// resolução e pelo original, reduz ruído nos níveis menores e deixa o
+    /// áudio "manter" mais leve. `None` = só o CRF.
+    pub level: Option<usize>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { codec: Codec::H264, target: Target::Quality(QUALITIES[1].crf_h264), max_height: 0, max_fps: 0, speed: 1, audio_kbps: 0 }
+        Settings { codec: Codec::H264, target: Target::Quality(QUALITIES[1].crf_h264), max_height: 0, max_fps: 0, speed: 1, audio_kbps: 0, level: Some(1) }
     }
 }
 
@@ -62,8 +66,8 @@ pub struct QualityLevel {
 pub const QUALITIES: [QualityLevel; 4] = [
     QualityLevel { name: "Alta", sub: "Quase igual ao original", crf_h264: 20, crf_h265: 22 },
     QualityLevel { name: "Equilibrada", sub: "Boa imagem, bem menor", crf_h264: 23, crf_h265: 26 },
-    QualityLevel { name: "Compacta", sub: "Menor, com alguma perda", crf_h264: 27, crf_h265: 29 },
-    QualityLevel { name: "Mínima", sub: "Para enviar rápido; perda visível", crf_h264: 31, crf_h265: 33 },
+    QualityLevel { name: "Compacta", sub: "Menor, com alguma perda; áudio até 128 kbps", crf_h264: 27, crf_h265: 29 },
+    QualityLevel { name: "Mínima", sub: "Para enviar rápido; até 1080p, áudio 96 kbps", crf_h264: 31, crf_h265: 33 },
 ];
 
 pub fn crf_for(level: usize, codec: Codec) -> i32 {
@@ -90,6 +94,7 @@ impl Settings {
             speed: self.speed,
             audio_kbps: self.audio_kbps,
             overwrite: overwrite as i32,
+            level: self.level.map_or(-1, |l| l.min(QUALITIES.len() - 1) as i32),
         }
     }
 }

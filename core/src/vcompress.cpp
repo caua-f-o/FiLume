@@ -115,8 +115,67 @@ double src_fps(const AVStream* s) {
 
 std::string quoted(const std::string& p) { return "'" + p + "'"; }
 
+// ------------------------------------------------------------ níveis
+// Só o CRF não basta: vídeo de celular tem ruído do sensor e o CRF gasta bits
+// reproduzindo esse ruído — o arquivo pode até crescer. Cada nível tem um
+// teto de taxa de bits (VBV), o menor entre um valor pela resolução e uma
+// fração do vídeo original, e os níveis menores reduzem o ruído.
+struct LevelCaps {
+  double bps_1080p30;  // H.264 em 1080p a 30 q/s
+  double src_frac;     // fração da taxa do vídeo original
+  int nr;              // redução de ruído do x264 (0 = desligada)
+  int audio_kbps;      // áudio "manter" acima disso vira AAC
+};
+constexpr LevelCaps kLevels[4] = {
+    {10.0e6, 0.80, 0, 0},     // Alta
+    {5.0e6, 0.55, 0, 0},      // Equilibrada
+    {2.8e6, 0.35, 250, 128},  // Compacta
+    {1.6e6, 0.22, 500, 96},   // Mínima
+};
+
+const LevelCaps* level_caps(const FlVCompressOptions& o) {
+  return o.mode == 0 && o.level >= 0 && o.level < 4 ? &kLevels[o.level] : nullptr;
+}
+
+// Opções efetivas do nível: áudio mais leve e, na Mínima, no máximo 1080p.
+FlVCompressOptions with_level(FlVCompressOptions o) {
+  const LevelCaps* c = level_caps(o);
+  if (!c) return o;
+  if (o.audio_kbps == 0 && c->audio_kbps > 0) o.audio_kbps = c->audio_kbps;
+  if (o.level == 3 && (o.max_height <= 0 || o.max_height > 1080)) o.max_height = 1080;
+  return o;
+}
+
+// Taxa de bits do vídeo original (bits/s); 0 se não der para saber.
+int64_t source_video_bps(const AVFormatContext* f, int vi, int64_t dur_us) {
+  const AVStream* s = f->streams[vi];
+  if (s->codecpar->bit_rate > 0) return s->codecpar->bit_rate;
+  int64_t total = f->bit_rate;
+  if (total <= 0 && f->pb && dur_us > 0) {
+    int64_t size = F.avio_size(f->pb);
+    if (size > 0) total = (int64_t)(size * 8.0 / (dur_us / 1e6));
+  }
+  if (total <= 0) return 0;
+  for (unsigned i = 0; i < f->nb_streams; i++) {
+    const AVCodecParameters* c = f->streams[i]->codecpar;
+    if (c->codec_type == AVMEDIA_TYPE_AUDIO) total -= c->bit_rate > 0 ? c->bit_rate : 128000;
+  }
+  return std::max<int64_t>(total, 0);
+}
+
+// Teto (bits/s) para a saída w×h a fps quadros/s.
+int64_t level_cap_bps(const LevelCaps& c, bool hevc, int w, int h, double fps, int64_t src_bps) {
+  double px = (double)w * h * (fps > 0 ? std::min(fps, 120.0) : 30.0);
+  double k = std::pow(px / (1920.0 * 1080.0 * 30.0), 0.75);
+  double cap = c.bps_1080p30 * k * (hevc ? 0.65 : 1.0);
+  if (src_bps > 0) cap = std::min(cap, src_bps * c.src_frac);
+  return (int64_t)std::max(cap, 150000.0);
+}
+
 // ------------------------------------------------------------ vídeo
 struct VideoEnc {
+  int64_t src_bps = 0;  // taxa do vídeo original (teto dos níveis)
+  int64_t cap_bps = 0;  // teto aplicado (0 = sem teto)
   AVStream* st = nullptr;
   AVCodecContext* dec = nullptr;
   AVCodecContext* enc = nullptr;
@@ -195,10 +254,20 @@ struct VideoEnc {
     static const char* x265_presets[] = {"veryfast", "fast", "medium"};
     int sp = std::clamp(o.speed, 0, 2);
     std::string crf = std::to_string(std::clamp(o.crf, 0, 51));
+    const LevelCaps* lc = pass == 0 ? level_caps(o) : nullptr;
+    if (lc) {
+      double ofps = enc->framerate.num && enc->framerate.den ? av_q2d(enc->framerate) : fps;
+      cap_bps = level_cap_bps(*lc, hevc, enc->width, enc->height, ofps, src_bps);
+    }
     if (!hevc) {
       F.av_opt_set(enc->priv_data, "preset", x264_presets[sp], 0);
       if (pass == 0) {
         F.av_opt_set(enc->priv_data, "crf", crf.c_str(), 0);
+        if (cap_bps > 0) {
+          enc->rc_max_rate = cap_bps;
+          enc->rc_buffer_size = (int)std::min<int64_t>(cap_bps * 2, INT32_MAX);
+        }
+        if (lc && lc->nr > 0) F.av_opt_set_int(enc->priv_data, "nr", lc->nr, 0);
       } else {
         enc->bit_rate = bitrate;
         enc->flags |= pass == 1 ? AV_CODEC_FLAG_PASS1 : AV_CODEC_FLAG_PASS2;
@@ -210,6 +279,11 @@ struct VideoEnc {
       std::string xp = "log-level=error:info=0";
       if (pass == 0) {
         F.av_opt_set(enc->priv_data, "crf", crf.c_str(), 0);
+        if (cap_bps > 0) {
+          int kbps = (int)std::max<int64_t>(cap_bps / 1000, 1);
+          xp += ":vbv-maxrate=" + std::to_string(kbps) + ":vbv-bufsize=" + std::to_string(kbps * 2);
+        }
+        if (lc && lc->nr > 0) xp += ":nr-inter=" + std::to_string(lc->nr) + ":nr-intra=" + std::to_string(lc->nr / 2);
       } else {
         enc->bit_rate = bitrate;
         xp += ":pass=" + std::to_string(pass) + ":stats=" + quoted(stats);
@@ -602,6 +676,7 @@ class Compressor {
       if (r < 0 || !oc) return (err = "formato de saída não suportado"), -1;
     }
     bool gh = write ? (oc->oformat->flags & AVFMT_GLOBALHEADER) != 0 : true;
+    venc.src_bps = source_video_bps(in.f, in.vi, in.duration_us());
     if (!venc.open(vs, o, which, stats, bitrate, gh)) return (err = venc.err), -1;
     venc.offset = off[in.vi];
     out_w = venc.enc->width, out_h = venc.enc->height;
@@ -799,6 +874,7 @@ int estimate(const std::string& path, const FlVCompressOptions& o, int64_t& byte
   AVStream* vs = in.f->streams[in.vi];
   for (unsigned i = 0; i < in.f->nb_streams; i++)
     if ((int)i != in.vi) in.f->streams[i]->discard = AVDISCARD_ALL;
+  int64_t src_bps = source_video_bps(in.f, in.vi, dur);
   FlVCompressOptions eo = o;
   eo.speed = std::min(o.speed, 1);  // a estimativa não precisa do modo lento
   const int64_t W = 2'000'000;
@@ -810,6 +886,7 @@ int estimate(const std::string& path, const FlVCompressOptions& o, int64_t& byte
     t0 = std::max<int64_t>(0, t0);
     int64_t t1 = K == 1 ? dur : std::min(dur, t0 + W);
     VideoEnc v;
+    v.src_bps = src_bps;
     if (!v.open(vs, eo, 0, "", 0, true)) return (err = v.err), -1;
     v.offset = F.av_rescale_q(in.start_us, US, vs->time_base);
     v.lo = F.av_rescale_q(t0 + in.start_us, US, vs->time_base);
@@ -913,7 +990,7 @@ int fl_vcompress_estimate(const char* path, const FlVCompressOptions* opts, int6
   *bytes = 0;
   std::string err;
   Progress pr = [&](int part, double f) { return !progress || progress(user, part, f) != 0; };
-  int r = estimate(path, *opts, *bytes, pr, err);
+  int r = estimate(path, with_level(*opts), *bytes, pr, err);
   if (r < 0) fl::set_error(err);
   return r;
 }
@@ -929,7 +1006,7 @@ int fl_vcompress_run(const char* in, const char* out, const FlVCompressOptions* 
   int code;
   std::string tmp;
   {
-    Compressor c(in, out, *opts, [&](int part, double f) { return !progress || progress(user, part, f) != 0; });
+    Compressor c(in, out, with_level(*opts), [&](int part, double f) { return !progress || progress(user, part, f) != 0; });
     code = c.run(r);
     tmp = c.tmp;
     if (code < 0) fl::set_error(c.err);
