@@ -11,6 +11,7 @@
 pub mod archive;
 mod base14;
 pub mod doc;
+pub mod pdfdocx;
 pub mod exec;
 pub mod formats;
 pub mod media;

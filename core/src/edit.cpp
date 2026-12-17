@@ -4604,7 +4604,7 @@ std::string own_spec(const Analysis& a, const Block& blk, bool rewrap = false) {
     std::snprintf(b, sizeof b, "\t%d\t%d\t%d\t%.2f\t%s\t", f.bold ? 1 : 0, f.italic ? 1 : 0, r.underline ? 1 : 0, r.size,
                   color_hex(rgb).c_str());
     out += "R\t" + esc(f.family) + b + esc((f.key.empty() ? f.res : f.key).substr(1)) + "\t" + esc(utf8(r.text)) + "\t" +
-           (r.link >= 0 ? "a" + std::to_string(r.link) : std::string("-")) + "\n";
+           (r.link >= 0 ? "a" + std::to_string(r.link) : std::string("-")) + "\t" + esc(f.basefont) + "\n";
   }
   return out;
 }
@@ -4747,6 +4747,38 @@ char* fl_edit_blocks(FlEdit* e, int32_t page) {
       std::snprintf(b, sizeof b, "\t%d\t%s\t%s\t%.3f\t%.3f\t%d\n", blk.reason ? 0 : 1, blk.reason ? blk.reason : "",
                     kAlignName[blk.align], blk.size > 0 ? blk.pitch / blk.size : 1.2, blk.indent, blk.mark >= 0 ? 1 : 0);
       out += b;
+      // disposição (para reconstruir o documento): X item-de-lista marcador x-marcador x-texto girado caixa
+      // e uma linha Y por linha de texto: x0 x1 linha-de-base tamanho quebra-forçada (normalizados na página exibida)
+      {
+        double u = 0, v = 0, ut = 0;
+        if (blk.frame < 0) {
+          d.map(blk.mx, blk.first_base, u, v);
+          d.map(blk.tx, blk.first_base, ut, v);
+        }
+        std::snprintf(b, sizeof b, "X\t%d\t", blk.mkind);
+        out += b + esc(utf8(blk.mtext));
+        std::snprintf(b, sizeof b, "\t%.5f\t%.5f\t%d\t%d\n", u, ut, blk.frame >= 0 ? 1 : 0, blk.tbox >= 0 ? 1 : 0);
+        out += b;
+        if (blk.frame < 0)
+          for (size_t k = 0; k < blk.lines.size(); ++k) {
+            auto& L = a->lines[(size_t)blk.lines[k]];
+            double u0, v0, u1, v1;
+            d.map(L.x0, L.y, u0, v0);
+            d.map(L.x1, L.y, u1, v1);
+            // caracteres da linha no texto do parágrafo e separador depois dela (como em block_runs)
+            std::u32string lt = line_text(*a, L, nullptr);
+            int sep = 0;
+            if (k + 1 < blk.lines.size()) {
+              char32_t last = lt.empty() ? 0 : lt.back();
+              std::u32string nt = line_text(*a, a->lines[(size_t)blk.lines[k + 1]], nullptr);
+              bool cjk = is_cjk(last) || (!nt.empty() && is_cjk(nt[0]));
+              sep = (blk.hard[k] || (last != U'-' && last != 0xAD && last != U'/' && !cjk)) ? 1 : 0;
+            }
+            std::snprintf(b, sizeof b, "Y\t%.5f\t%.5f\t%.5f\t%.2f\t%d\t%zu\t%d\n", std::min(u0, u1), std::max(u0, u1),
+                          (v0 + v1) / 2, L.size, k < blk.hard.size() && blk.hard[k] ? 1 : 0, lt.size(), sep);
+            out += b;
+          }
+      }
       for (auto& r : block_runs(*a, blk)) {
         auto& f = a->fonts[(size_t)r.font];
         bool known = false;
@@ -4754,7 +4786,7 @@ char* fl_edit_blocks(FlEdit* e, int32_t page) {
         std::snprintf(b, sizeof b, "\t%d\t%d\t%d\t%.2f\t%s\t", f.bold ? 1 : 0, f.italic ? 1 : 0, r.underline ? 1 : 0,
                       r.size, color_hex(rgb).c_str());
         out += "R\t" + esc(f.family) + b + esc((f.key.empty() ? f.res : f.key).substr(1)) + "\t" + esc(utf8(r.text)) + "\t" +
-               (r.link >= 0 ? "a" + std::to_string(r.link) : std::string("-")) + "\n";
+               (r.link >= 0 ? "a" + std::to_string(r.link) : std::string("-")) + "\t" + esc(f.basefont) + "\n";
       }
       // célula de tabela do parágrafo: T tabela linha0 linha1 coluna0 coluna1 (inclusivos)
       if (blk.cell >= 0 && blk.cell < (int)a->cells.size()) {

@@ -421,12 +421,13 @@ impl Editor {
                     src_font: st.src_font.clone(),
                     link: st.link.clone(),
                     text: c.to_string(),
+                    base_font: String::new(),
                 }),
             }
         }
         if runs.is_empty() {
             let st = &self.table[self.typing.unwrap_or(0)];
-            runs.push(Run { family: st.family.clone(), bold: st.bold, italic: st.italic, underline: st.underline, size: st.size, color: st.color, src_font: st.src_font.clone(), link: st.link.clone(), text: String::new() });
+            runs.push(Run { family: st.family.clone(), bold: st.bold, italic: st.italic, underline: st.underline, size: st.size, color: st.color, src_font: st.src_font.clone(), link: st.link.clone(), text: String::new(), base_font: String::new() });
         }
         Spec { align: self.align, line_height: self.line_height, indent: self.indent, runs }
     }
@@ -2315,8 +2316,9 @@ mod tests {
             line_height: 1.2,
             indent: 0.0,
             ours: false,
-            runs: vec![Run { family: "Carlito".into(), bold: false, italic: false, underline: false, size: 11.0, color: 0, src_font: Some("F1".into()), link: None, text: "Olá mundo".into() }],
+            runs: vec![Run { family: "Carlito".into(), bold: false, italic: false, underline: false, size: 11.0, color: 0, src_font: Some("F1".into()), link: None, text: "Olá mundo".into(), base_font: String::new() }],
             cell: None,
+            layout: Default::default(),
         };
         let mut ed = Editor::new(0, blk);
         assert!(!ed.changed());

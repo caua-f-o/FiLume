@@ -111,6 +111,19 @@ fn documents_sheets_and_archives() {
             .unwrap();
         assert!(d.check.starts_with("Conferido"), "{t}: {}", d.check);
     }
+    // o PDF gerado volta para Word com título, tabela e link editáveis
+    let pdf = out.join("nota.pdf");
+    assert_eq!(convert::inspect(&pdf).unwrap().family, Family::Pdf);
+    let d = convert::convert(&runner, &[pdf], Family::Pdf, "docx", &Options::default(), &out, "de-pdf", &never, &mut |_| {})
+        .unwrap_or_else(|e| panic!("pdf→docx: {e}"))
+        .unwrap();
+    assert!(d.check.starts_with("Conferido") && d.check.contains("1 tabela"), "{}", d.check);
+    let mut z = zip::ZipArchive::new(std::fs::File::open(&d.files[0]).unwrap()).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    for want in ["Título", "forte", "<w:tbl>", "<w:hyperlink", "<w:b/>"] {
+        assert!(xml.contains(want), "falta {want} no DOCX");
+    }
     let csv = dir.join("tabela.csv");
     std::fs::write(&csv, "Nome;Valor;Data\nAna;1.234,5;31/01/2024\nBia;2;01/02/2024\n").unwrap();
     assert_eq!(convert::inspect(&csv).unwrap().family, Family::Spreadsheet);

@@ -75,7 +75,7 @@ fn default_target(f: Family) -> &'static str {
         Family::Audio => "mp3",
         Family::Image => "png",
         Family::Animation => "mp4",
-        Family::Pdf => "png",
+        Family::Pdf => "docx",
         Family::Subtitle => "srt",
         Family::Text => "pdf",
         Family::Spreadsheet => "xlsx",
@@ -183,6 +183,8 @@ struct ConvApp {
     max_side: u32,
     strip_metadata: bool,
     merge_pdf: bool,
+    docx_headers: bool,
+    docx_images: bool,
     same_folder: bool,
     folder: Option<PathBuf>,
     tx: Sender<Msg>,
@@ -219,6 +221,8 @@ impl ConvApp {
             max_side: 0,
             strip_metadata: core::settings::get_bool("convert.strip", false),
             merge_pdf: core::settings::get_bool("convert.merge", true),
+            docx_headers: core::settings::get_bool("convert.docx_headers", true),
+            docx_images: core::settings::get_bool("convert.docx_images", true),
             same_folder: core::settings::get_bool("convert.same_folder", true),
             folder: core::settings::get("convert.folder").map(PathBuf::from).filter(|p| p.is_dir()),
             tx,
@@ -308,6 +312,8 @@ impl ConvApp {
             max_side: self.max_side,
             strip_metadata: self.strip_metadata,
             merge_pdf: self.merge_pdf,
+            docx_headers: self.docx_headers,
+            docx_images: self.docx_images,
             ..Options::default()
         }
     }
@@ -617,6 +623,28 @@ impl ConvApp {
                 return;
             }
             _ => {}
+        }
+        if fam == Family::Pdf && target == "docx" {
+            ui.label(RichText::new("Documento do Word").strong());
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                if widgets::switch(ui, &mut self.docx_headers).changed() {
+                    let _ = core::settings::set_bool("convert.docx_headers", self.docx_headers);
+                }
+                ui.label("Cabeçalho e rodapé do Word");
+            });
+            ui.horizontal(|ui| {
+                if widgets::switch(ui, &mut self.docx_images).changed() {
+                    let _ = core::settings::set_bool("convert.docx_images", self.docx_images);
+                }
+                ui.label("Imagens e desenhos");
+            });
+            ui.add_space(6.0);
+            ui.label(widgets::muted(
+                ui,
+                "Textos repetidos no alto e no pé das páginas viram cabeçalho e rodapé. Parágrafos, títulos, listas, tabelas, links, colunas e campos viram texto editável. PDF digitalizado precisa de \"Reconhecer texto\" no FiPDF antes.",
+            ));
+            return;
         }
         let pdf_pages = fam == Family::Pdf && matches!(target.as_str(), "png" | "jpg");
         if !lossless_target || pdf_pages || matches!(fam, Family::Video) {

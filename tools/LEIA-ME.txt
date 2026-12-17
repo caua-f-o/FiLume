@@ -609,8 +609,9 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
                ICO (16 a 256 px), TGA, QOI. Lê também HEIC e AVIF. Várias imagens para PDF podem virar um PDF só (uma por
                página). Fotos JPEG vão para o PDF sem recodificar.
     Animação   GIF/WebP/PNG animados para MP4, GIF, PDF ou imagem (1º quadro).
-    PDF        Imagens por página (PNG/JPG em 300, 200 ou 120 ppp) ou texto
-               (TXT, Markdown, HTML, RTF).
+    PDF        Word (DOCX), imagens por página (PNG/JPG em 300, 200 ou
+               120 ppp) ou texto (TXT, Markdown, HTML, RTF). Veja "PDF PARA
+               WORD" abaixo.
     Legenda    SRT, WebVTT ou texto (legendas antigas em Latin-1 são lidas
                e salvas em UTF-8).
     Texto      Markdown, HTML e TXT para PDF, Word (DOCX), HTML, Markdown,
@@ -651,8 +652,32 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
     * O resultado é conferido (duração, tamanho, páginas, imagem que abre)
       antes de ir para a pasta de destino. Nada é sobrescrito: se o nome já
       existe, ganha (2), (3)... O arquivo original nunca é alterado.
-  Próximas etapas previstas: PDF para Word, documentos do Office (com um
-  módulo opcional) e livros MOBI.
+  PDF PARA WORD
+    O documento é reconstruído para ficar editável e com a mesma cara do
+    PDF, página a página:
+    * texto em parágrafos de verdade (não uma caixa por linha), com fonte,
+      tamanho, cor, negrito/itálico, alinhamento, recuos, espaçamento e
+      quebras nos mesmos lugares; títulos viram estilos Título 1, 2, 3...
+    * listas com marcadores e numeradas (inclusive em vários níveis);
+    * tabelas como tabelas do Word, com bordas, cores de fundo, células
+      mescladas e linha de cabeçalho repetida quando a tabela continua na
+      página seguinte;
+    * links, colunas, margens e tamanho de página;
+    * cabeçalhos e rodapés repetidos viram cabeçalho e rodapé do Word, com
+      o número da página como campo (desligável nas opções);
+    * imagens e desenhos no mesmo lugar (desligável); fundos e faixas de
+      cor viram formas; desenhos muito complexos viram uma imagem;
+    * campos de formulário viram caixas de texto editáveis;
+    * árabe e hebraico da direita para a esquerda; chinês/japonês/coreano.
+    Limites: páginas digitalizadas (sem texto) vão como imagem; use antes
+    "Reconhecer texto" no FiPDF. Texto girado vai como imagem. Se a fonte
+    do PDF não estiver instalada no computador, o Word usa outra e as
+    linhas podem quebrar em lugares diferentes. PDF com senha: tire a
+    senha no FiPDF antes. O resultado é conferido (pacote e XML) antes de
+    ser salvo.
+
+  Próximas etapas previstas: documentos do Office (com um módulo
+  opcional) e livros MOBI.
 
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------

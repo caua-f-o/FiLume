@@ -207,6 +207,7 @@ pub fn targets(family: Family) -> Vec<(&'static Format, Fidelity)> {
             ("pdf", Lossless),
         ],
         Family::Pdf => &[
+            ("docx", Rebuild),
             ("png", Lossless),
             ("jpg", Lossy),
             ("txt", Rebuild),

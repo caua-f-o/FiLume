@@ -10,6 +10,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Options {
     /// 0 Alta · 1 Equilibrada · 2 Menor
     pub quality: u8,
@@ -33,6 +34,10 @@ pub struct Options {
     pub pdf_dpi: u32,
     /// Fundo para formatos sem transparência (JPG, BMP, MP4).
     pub background: [u8; 3],
+    /// PDF → Word: cabeçalhos e rodapés repetidos viram os do Word.
+    pub docx_headers: bool,
+    /// PDF → Word: levar imagens e desenhos.
+    pub docx_images: bool,
 }
 
 impl Default for Options {
@@ -49,6 +54,8 @@ impl Default for Options {
             merge_pdf: false,
             pdf_dpi: 0,
             background: [255, 255, 255],
+            docx_headers: true,
+            docx_images: true,
         }
     }
 }
@@ -97,6 +104,7 @@ pub fn run(task: &Task, progress: Progress) -> Result<Option<Outcome>> {
         (Family::Image | Family::Animation, "pdf") => images_to_pdf(task, progress),
         (Family::Animation, "mp4") => animation_to_mp4(task, progress),
         (Family::Image | Family::Animation, _) => images(task, fmt, progress),
+        (Family::Pdf, "docx") => pdf_to_docx(task, progress),
         (Family::Pdf, "png" | "jpg") => pdf_to_images(task, fmt, progress),
         (Family::Pdf, _) => pdf_to_text(task, fmt, progress),
         (Family::Subtitle, _) => subtitles(task, fmt),
@@ -631,6 +639,36 @@ fn pdf_to_images(task: &Task, fmt: &formats::Format, progress: Progress) -> Resu
     verify_image(&out.files[0], None)?;
     verify_image(out.files.last().unwrap(), None)?;
     out.check = format!("Conferido: {} imagem(ns) a {} ppp", n, dpi as u32);
+    Ok(out)
+}
+
+fn pdf_to_docx(task: &Task, progress: Progress) -> Result<Outcome> {
+    use super::pdfdocx;
+    let opts = pdfdocx::Options { headers: task.options.docx_headers, images: task.options.docx_images };
+    // cancelar vira o erro CANCELLED dentro de `convert`
+    let (data, rep) = pdfdocx::convert(&task.inputs[0], &opts, &mut |f| progress(f as f64 * 0.97))?;
+    pdfdocx::verify(&data)?;
+    let path = out_path(task, "docx", "");
+    write(&path, &data)?;
+    let mut out = Outcome { files: vec![path], ..Default::default() };
+    if rep.scanned.len() == rep.pages {
+        out.notes.push("O PDF é digitalizado e não tem texto: as páginas foram como imagens. Use \"Reconhecer texto\" no FiPDF antes para ter texto editável.".into());
+    } else if !rep.scanned.is_empty() {
+        let list: Vec<String> = rep.scanned.iter().take(8).map(|p| p.to_string()).collect();
+        let more = if rep.scanned.len() > 8 { "…" } else { "" };
+        out.notes.push(format!("Página(s) digitalizada(s) sem texto foram como imagem: {}{more}.", list.join(", ")));
+    }
+    out.notes.extend(rep.notes.iter().cloned());
+    if !task.options.docx_images {
+        out.notes.push("Imagens e desenhos ficaram de fora (opção desligada).".into());
+    }
+    let mut what = vec![format!("{} página(s)", rep.pages), format!("{} parágrafo(s)", rep.paragraphs)];
+    for (n, label) in [(rep.tables, "tabela(s)"), (rep.images, "imagem(ns)"), (rep.lists, "lista(s)")] {
+        if n > 0 {
+            what.push(format!("{n} {label}"));
+        }
+    }
+    out.check = format!("Conferido: {}; pacote e XML íntegros", what.join(", "));
     Ok(out)
 }
 

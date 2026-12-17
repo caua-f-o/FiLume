@@ -844,6 +844,7 @@ pub fn range_pieces(chars: &[crate::RichChar], fonts: &[String], a: usize, b: us
             src_font: None,
             link: None,
             text: String::new(),
+            base_font: name.to_string(),
         }
     };
     let mut out = Vec::new();
@@ -881,6 +882,7 @@ pub fn range_pieces(chars: &[crate::RichChar], fonts: &[String], a: usize, b: us
                     ours: false,
                     runs: std::mem::take(&mut runs),
                     cell: None,
+                    layout: Default::default(),
                 }));
             }
             rect = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
@@ -902,10 +904,10 @@ mod tests {
     use crate::edit::{CellPos, TableInfo};
 
     fn run(t: &str, bold: bool) -> Run {
-        Run { family: "Arial".into(), bold, italic: false, underline: false, size: 11.0, color: 0x112233, src_font: None, link: None, text: t.into() }
+        Run { family: "Arial".into(), bold, italic: false, underline: false, size: 11.0, color: 0x112233, src_font: None, link: None, text: t.into(), base_font: String::new() }
     }
     fn blk(id: usize, runs: Vec<Run>, cell: Option<CellPos>) -> Block {
-        Block { id, rect: [0.0; 4], editable: true, reason: String::new(), align: Align::Justify, line_height: 1.2, indent: 0.0, ours: false, runs, cell }
+        Block { id, rect: [0.0; 4], editable: true, reason: String::new(), align: Align::Justify, line_height: 1.2, indent: 0.0, ours: false, runs, cell, layout: Default::default() }
     }
 
     #[test]

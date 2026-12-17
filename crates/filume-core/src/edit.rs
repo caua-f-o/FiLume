@@ -39,7 +39,7 @@ impl Align {
 }
 
 /// Trecho de texto com a mesma formatação.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Run {
     pub family: String,
     pub bold: bool,
@@ -54,6 +54,16 @@ pub struct Run {
     /// "U:https://…" (novo endereço) ou "P:2" (nova ida à página 3, base 0).
     pub link: Option<String>,
     pub text: String,
+    /// Nome PostScript da fonte no PDF (sem o prefixo do subconjunto); vazio
+    /// em trechos criados no editor.
+    pub base_font: String,
+}
+
+// `base_font` é só informativo (exportação): não conta na comparação
+impl PartialEq for Run {
+    fn eq(&self, o: &Run) -> bool {
+        self.same_style(o) && self.text == o.text
+    }
 }
 
 impl Run {
@@ -87,6 +97,41 @@ pub struct Block {
     pub runs: Vec<Run>,
     /// Célula de tabela que contém o parágrafo.
     pub cell: Option<CellPos>,
+    /// Disposição detalhada (linhas e marcador de lista), para reconstruir o documento.
+    pub layout: BlockLayout,
+}
+
+/// Linha de texto de um parágrafo (normalizado 0..1 na página exibida).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TextLine {
+    pub x0: f32,
+    pub x1: f32,
+    /// Linha de base.
+    pub base: f32,
+    /// Tamanho da fonte (pt).
+    pub size: f32,
+    /// Termina em quebra de linha forçada.
+    pub hard: bool,
+    /// Caracteres (`char`) da linha no texto do parágrafo e do separador que
+    /// vem depois dela (espaço ou quebra; 0 depois de hífen).
+    pub chars: usize,
+    pub sep: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BlockLayout {
+    /// Item de lista: 0 nenhum, 1 marcador (•), 2 número/letra.
+    pub list: u8,
+    /// Texto do marcador ("•", "3.", "b)"); vazio se desenhado.
+    pub marker: String,
+    /// x do marcador e do texto (normalizados).
+    pub marker_x: f32,
+    pub text_x: f32,
+    /// Texto girado (fora da linha horizontal).
+    pub rotated: bool,
+    /// Dentro de uma caixa de texto do FiLume.
+    pub text_box: bool,
+    pub lines: Vec<TextLine>,
 }
 
 /// Posição de um parágrafo numa tabela (índices da grade, inclusivos).
@@ -348,7 +393,26 @@ pub fn parse_blocks(tsv: &str) -> (PageInfo, Vec<Block>) {
                 ours: f[11] == "1",
                 runs: Vec::new(),
                 cell: None,
+                layout: BlockLayout::default(),
             }),
+            "X" if f.len() >= 7 => {
+                if let Some(b) = blocks.last_mut() {
+                    let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+                    b.layout.list = f[1].parse().unwrap_or(0);
+                    b.layout.marker = unesc(f[2]);
+                    b.layout.marker_x = n(3);
+                    b.layout.text_x = n(4);
+                    b.layout.rotated = f[5] == "1";
+                    b.layout.text_box = f[6] == "1";
+                }
+            }
+            "Y" if f.len() >= 6 => {
+                if let Some(b) = blocks.last_mut() {
+                    let n = |i: usize| f[i].parse::<f32>().unwrap_or(0.0);
+                    let u = |i: usize| f.get(i).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+                    b.layout.lines.push(TextLine { x0: n(1), x1: n(2), base: n(3), size: n(4), hard: f[5] == "1", chars: u(6), sep: u(7) });
+                }
+            }
             "T" if f.len() >= 6 => {
                 if let Some(b) = blocks.last_mut() {
                     let n = |i: usize| f[i].parse::<usize>().unwrap_or(0);
@@ -375,6 +439,7 @@ pub fn parse_blocks(tsv: &str) -> (PageInfo, Vec<Block>) {
                         src_font: Some(unesc(f[7])).filter(|s| !s.is_empty()),
                         text: unesc(f[8]),
                         link: f.get(9).filter(|l| **l != "-" && !l.is_empty()).map(|l| unesc(l)),
+                        base_font: f.get(10).map(|v| unesc(v)).unwrap_or_default(),
                     });
                 }
             }
