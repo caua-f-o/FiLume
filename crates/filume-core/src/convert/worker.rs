@@ -64,7 +64,7 @@ impl Limits {
             Video => 6144,
             Audio | Subtitle | Text | Archive => 2048,
             Image | Animation => 4096,
-            Pdf | Spreadsheet | Document | Presentation => 3072,
+            Pdf | Spreadsheet | Document | Presentation | Ebook => 3072,
         };
         Limits { memory_mb, cpu_seconds: 0, stall: Duration::from_secs(300), processes: 1 }
     }
@@ -72,7 +72,12 @@ impl Limits {
     /// processos próprios, presos no mesmo Job).
     pub fn for_task(f: super::Family, target: &str) -> Limits {
         let mut l = Limits::for_family(f);
-        if f.needs_office() || (f == super::Family::Spreadsheet && target == "pdf" && super::office::available()) {
+        let office_route = match f {
+            super::Family::Spreadsheet => target == "pdf",
+            super::Family::Ebook => matches!(target, "pdf" | "docx"),
+            _ => false,
+        };
+        if f.needs_office() || (office_route && super::office::available()) {
             l.processes = super::office::PROCESSES;
         }
         l

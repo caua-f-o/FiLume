@@ -41,7 +41,8 @@ Instalados pela central (Apps › Componentes):
                     AVIF, GIF/WebP/PNG animados, TIFF, BMP, ICO, SVG, PSD,
                     JPEG XL, RAW de câmera e outros. Veja "FIIMG" abaixo.
   FiConverter.exe   Conversor de arquivos: vídeo, áudio, imagem, PDF,
-                    documento e apresentação do Office, legenda, texto,
+                    documento e apresentação do Office, livro (EPUB e
+                    MOBI), legenda, texto,
                     planilha e compactado para outros formatos, com
                     segurança. Veja
                     "FICONVERTER" abaixo.
@@ -646,6 +647,10 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
                colunas; com o componente "Documentos do Office" instalado,
                o PDF da planilha sai pelo LibreOffice, com cores, bordas e
                gráficos.
+    Livro      EPUB e MOBI para EPUB, MOBI, PDF, Word (DOCX), HTML (uma
+               página com tudo), Markdown ou TXT. Veja "LIVROS DIGITAIS"
+               abaixo. Texto (Markdown, HTML, TXT) e Documento também
+               viram EPUB ou MOBI.
     Compactado ZIP, 7z, TAR, TAR.GZ, TAR.XZ, TAR.BZ2 e GZ/BZ2/XZ de um
                arquivo para ZIP, 7z, TAR.GZ ou TAR.XZ, sem extrair nada no
                disco. Pastas e datas são mantidas; atalhos simbólicos e
@@ -715,7 +720,34 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
     parecida (Carlito no lugar da Calibri, Caladea no lugar da Cambria,
     Liberation no lugar de Arial/Times/Courier, que vêm junto).
 
-  Próxima etapa prevista: livros MOBI.
+  LIVROS DIGITAIS (EPUB e MOBI)
+    Lidos e gravados pelo próprio FiConverter, sem programa extra.
+    * Mantém capítulos, sumário (inclusive subtítulos), capa, imagens,
+      links internos e para sites, negrito/itálico, listas, citações,
+      tabelas e alinhamento. Título, autor, idioma, editora e descrição vão
+      junto.
+    * EPUB gerado: EPUB 3 com sumário também no formato antigo (NCX), aceito
+      por celulares, Kobo, Apple Livros, Google Play Livros e pelo "Enviar
+      para o Kindle" da Amazon.
+    * MOBI gerado: o formato clássico, para Kindles antigos (até ~2012) e
+      leitores que só aceitam MOBI. Imagens são adaptadas ao Kindle (GIF ou
+      JPEG, no máximo 2400 px). Kindles atuais preferem EPUB.
+    * PDF e Word: com o componente "Documentos do Office" a página sai pelo
+      LibreOffice com capa, imagens e cada capítulo numa página nova; sem
+      ele, só o texto.
+    * Markdown: um documento feito a partir do Markdown vira um livro com um
+      capítulo por título principal (#).
+    Segurança: scripts, formulários, vídeos, fontes embutidas e qualquer
+    endereço externo são retirados; só ficam imagens que estão dentro do
+    livro. Livros danificados ou "bombas" (ZIP que se expande demais) são
+    recusados.
+    Limites: livros com proteção contra cópia (DRM, comprados na Amazon,
+    Kobo etc.) não são aceitos. O formato novo do Kindle (AZW3/KF8) também
+    não; MOBI "duplo" (clássico + KF8) é lido pela parte clássica. O MOBI
+    gerado não tem o índice interno que o menu "Ir para" de alguns Kindles
+    usa: o sumário fica numa página no fim do livro, ligada ao botão
+    "Sumário". Fórmulas (MathML) viram texto e desenhos SVG soltos no
+    texto ficam de fora.
 
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------

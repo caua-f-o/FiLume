@@ -217,3 +217,41 @@ fn office_documents_and_slides() {
     assert!(!out.join("quebrado.pdf").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ebooks_round_trip() {
+    let Some((runner, dir)) = setup("e") else { return };
+    let never = AtomicBool::new(false);
+    let out = dir.join("saida");
+    let md = dir.join("livro.md");
+    std::fs::write(&md, "# Capítulo um\n\nTexto **forte** com acentuação: ação, coração.\n\n## Seção\n\n- item um\n- item dois\n\n# Capítulo dois\n\nFim do livro com [link](https://example.com).\n").unwrap();
+    let e = convert::convert(&runner, &[md], Family::Text, "epub", &Options::default(), &dir, "livro", &never, &mut |_| {}).unwrap().unwrap();
+    assert!(e.check.contains("2 capítulo(s)"), "{}", e.check);
+    let epub = e.files[0].clone();
+    assert_eq!(convert::inspect(&epub).unwrap().family, Family::Ebook);
+    for t in ["mobi", "epub", "html", "md", "txt", "pdf", "docx"] {
+        let mut last = 0.0;
+        let r = convert::convert(&runner, &[epub.clone()], Family::Ebook, t, &Options::default(), &out, "livro", &never, &mut |f| last = f)
+            .unwrap_or_else(|e| panic!("epub→{t}: {e}"))
+            .unwrap();
+        assert!(r.check.starts_with("Conferido"), "{t}: {}", r.check);
+        assert!(last > 0.5, "{t}: progresso {last}");
+        if matches!(t, "html" | "md" | "txt") {
+            let s = std::fs::read_to_string(&r.files[0]).unwrap();
+            assert!(s.contains("Capítulo dois") && s.contains("coração"), "{t}: {s}");
+        }
+    }
+    // MOBI de volta para EPUB, sem perder capítulos
+    let mobi = out.join("livro.mobi");
+    assert_eq!(convert::inspect(&mobi).unwrap().family, Family::Ebook);
+    let back = convert::convert(&runner, &[mobi], Family::Ebook, "epub", &Options::default(), &dir.join("volta"), "livro", &never, &mut |_| {}).unwrap().unwrap();
+    assert!(back.check.contains("2 capítulo(s)"), "{}", back.check);
+    // livro danificado: erro claro e nada gravado
+    let bad = dir.join("quebrado.epub");
+    let mut data = std::fs::read(&epub).unwrap();
+    data.truncate(data.len() / 3);
+    std::fs::write(&bad, &data).unwrap();
+    let r = convert::convert(&runner, &[bad], Family::Ebook, "mobi", &Options::default(), &dir.join("ruim"), "quebrado", &never, &mut |_| {});
+    assert!(r.is_err(), "livro danificado deveria falhar");
+    assert!(!dir.join("ruim").join("quebrado.mobi").exists());
+}

@@ -114,6 +114,8 @@ pub fn run(task: &Task, progress: Progress) -> Result<Option<Outcome>> {
         (Family::Pdf, "png" | "jpg") => pdf_to_images(task, fmt, progress),
         (Family::Pdf, _) => pdf_to_text(task, fmt, progress),
         (Family::Subtitle, _) => subtitles(task, fmt),
+        (Family::Ebook, _) => ebook_convert(task, fmt, progress),
+        (Family::Text, "epub" | "mobi") => text_to_ebook(task, fmt, progress),
         (Family::Text, _) => text_document(task, fmt, progress),
         (Family::Spreadsheet, _) => spreadsheet(task, fmt, progress),
         (Family::Archive, _) => archive_convert(task, fmt, progress),
@@ -686,6 +688,15 @@ fn office_finish(task: &Task, fmt: &formats::Format, made: &Path, progress: Prog
         }
     };
     match fmt.id {
+        "epub" | "mobi" => {
+            let html = std::fs::read(made).map_err(|e| e.to_string())?;
+            let work = task.out_dir.join("livro-trabalho");
+            let _ = std::fs::create_dir_all(&work);
+            let book = ebook::from_html_page(&decode_text(&html), &task.stem, &work);
+            let r = write_book(task, fmt, book, &work, 0.85, progress);
+            let _ = std::fs::remove_dir_all(&work);
+            r
+        }
         "png" | "jpg" => {
             pdf_pages(made)?;
             pdf_file_to_images(made, task, fmt, 0.85, progress)
@@ -810,7 +821,7 @@ fn pdf_to_text(task: &Task, fmt: &formats::Format, progress: Progress) -> Result
 
 // ------------------------------------------------------------------ documentos de texto
 
-use super::{archive, doc, sheet, textpdf};
+use super::{archive, doc, ebook, sheet, textpdf};
 
 /// Lê TXT, Markdown ou HTML.
 fn read_text_doc(path: &Path) -> Result<doc::Doc> {
@@ -876,6 +887,129 @@ fn text_document(task: &Task, fmt: &formats::Format, progress: Progress) -> Resu
     out.check = write_doc(&d, fmt, &path, textpdf::PdfLayout::default(), &mut out.notes)?;
     if fmt.id == "txt" {
         out.notes.push("Só o texto foi mantido; negrito, links e títulos viram texto simples.".into());
+    }
+    out.files.push(path);
+    tick(progress, 1.0)?;
+    Ok(out)
+}
+
+// ------------------------------------------------------------------ livros
+
+/// Lê um EPUB ou MOBI pelo conteúdo (não pela extensão).
+fn read_book(path: &Path, work: &Path, progress: &mut dyn FnMut(f64) -> bool) -> Result<ebook::Book> {
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size > 512 << 20 {
+        return Err("O livro é grande demais para converter (mais de 512 MB).".into());
+    }
+    let data = std::fs::read(path).map_err(|e| format!("Não foi possível ler o livro: {e}"))?;
+    let r = match data.get(60..68) {
+        Some(b"BOOKMOBI") | Some(b"TEXtREAd") => ebook::mobi::read(&data, work, progress),
+        _ if data.starts_with(b"PK\x03\x04") => ebook::epub::read(&data, work, progress),
+        _ => Err("O arquivo não é um livro EPUB nem MOBI.".into()),
+    };
+    if !progress(1.0) {
+        return Err(CANCELLED.into());
+    }
+    r
+}
+
+fn ebook_convert(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    let work = task.out_dir.join("livro-trabalho");
+    std::fs::create_dir_all(&work).map_err(|e| format!("Não foi possível preparar a conversão: {e}"))?;
+    let r = read_book(&task.inputs[0], &work, &mut |f| progress(f * 0.4)).and_then(|book| write_book(task, fmt, book, &work, 0.4, progress));
+    let _ = std::fs::remove_dir_all(&work);
+    r
+}
+
+fn text_to_ebook(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    let d = read_text_doc(&task.inputs[0])?;
+    if d.blocks.is_empty() {
+        return Err("O arquivo não tem texto para converter.".into());
+    }
+    tick(progress, 0.2)?;
+    let work = task.out_dir.join("livro-trabalho");
+    std::fs::create_dir_all(&work).map_err(|e| format!("Não foi possível preparar a conversão: {e}"))?;
+    let mut book = ebook::from_html_page(&doc::to_html(&d), &task.stem, &work);
+    book.notes.splice(0..0, d.notes.iter().cloned());
+    let r = write_book(task, fmt, book, &work, 0.3, progress);
+    let _ = std::fs::remove_dir_all(&work);
+    r
+}
+
+/// Grava o livro no formato pedido e confere relendo a saída.
+fn write_book(task: &Task, fmt: &formats::Format, book: ebook::Book, work: &Path, from: f64, progress: Progress) -> Result<Outcome> {
+    if book.chapters.is_empty() || book.text_chars() == 0 && book.images.is_empty() {
+        return Err("O livro não tem texto para converter.".into());
+    }
+    let mut out = Outcome { notes: book.notes.clone(), ..Default::default() };
+    let path = out_path(task, fmt.ext, "");
+    let span = |f: f64| from + (1.0 - from) * f;
+    tick(progress, span(0.1))?;
+    match fmt.id {
+        "epub" | "mobi" => {
+            let data = if fmt.id == "epub" { ebook::epub::write(&book)? } else { ebook::mobi::write(&book)? };
+            tick(progress, span(0.7))?;
+            // conferência: o próprio leitor abre o resultado
+            let back = if fmt.id == "epub" {
+                ebook::epub::read(&data, work, &mut |_| true)
+            } else {
+                ebook::mobi::read(&data, work, &mut |_| true)
+            }
+            .map_err(|e| format!("O livro gerado não abre: {e}"))?;
+            let chars = book.text_chars();
+            if back.text_chars() + chars / 50 + 10 < chars {
+                return Err("O livro gerado perdeu parte do texto; a conversão foi cancelada.".into());
+            }
+            write(&path, &data)?;
+            let imgs = ebook::mobi::count_inline_images(&back);
+            let mut parts = vec![format!("{} capítulo(s)", back.chapters.len())];
+            if back.cover.is_some() {
+                parts.push("capa".into());
+            }
+            if imgs > 0 {
+                parts.push(format!("{imgs} imagem(ns)"));
+            }
+            parts.push(format!("sumário com {} item(ns)", back.toc.len()));
+            out.check = format!("Conferido: {}", parts.join(", "));
+            if fmt.id == "mobi" {
+                out.notes.push("Kindles atuais preferem EPUB (o \"Enviar para o Kindle\" não aceita mais MOBI).".into());
+            }
+        }
+        "html" => {
+            let page = ebook::to_html_page(&book, true);
+            write(&path, page.as_bytes())?;
+            out.check = format!("Conferido: {} capítulo(s) numa página, {} imagem(ns) embutidas", book.chapters.len(), book.images.len());
+        }
+        "pdf" | "docx" if office::available() => {
+            let page = work.join("livro.html");
+            write(&page, ebook::to_html_page(&book, true).as_bytes())?;
+            let filter = if fmt.id == "pdf" { "pdf:writer_pdf_Export" } else { "docx:MS Word 2007 XML" };
+            let made = office::convert_with(&page, Some("HTML (StarWriter)"), filter, &task.out_dir, span(0.85), progress);
+            let r = made.and_then(|m| office_finish(task, fmt, &m, progress));
+            for d in ["lo-entrada", "lo-saida", "lo-perfil"] {
+                let _ = std::fs::remove_dir_all(task.out_dir.join(d));
+            }
+            let r = r?;
+            out.check = r.check;
+            out.notes.extend(r.notes);
+            return Ok(Outcome { files: r.files, ..out });
+        }
+        _ => {
+            let d = ebook::to_doc(&book);
+            if d.blocks.is_empty() {
+                return Err("O livro não tem texto para converter.".into());
+            }
+            out.check = write_doc(&d, fmt, &path, textpdf::PdfLayout::default(), &mut out.notes)?;
+            let inline = ebook::mobi::count_inline_images(&book);
+            match fmt.id {
+                "pdf" | "docx" if inline > 0 || book.cover.is_some() => out.notes.push(
+                    "A capa e as imagens do livro ficaram de fora. Instale o componente \"Documentos do Office\" para levá-las ao PDF e ao Word.".into(),
+                ),
+                "pdf" | "docx" => {}
+                _ if inline > 0 => out.notes.push(format!("{inline} imagem(ns) do livro não vão para {}.", fmt.name)),
+                _ => {}
+            }
+        }
     }
     out.files.push(path);
     tick(progress, 1.0)?;
@@ -1002,7 +1136,7 @@ pub fn decode_text(data: &[u8]) -> String {
     }
 }
 
-fn cp1252(b: u8) -> char {
+pub(crate) fn cp1252(b: u8) -> char {
     const HI: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—',
         '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',

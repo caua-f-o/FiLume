@@ -301,7 +301,7 @@ pub fn from_markdown(text: &str, title: &str) -> Doc {
 
 // ------------------------------------------------------------------ HTML
 
-fn entity(name: &str) -> Option<char> {
+pub(crate) fn entity(name: &str) -> Option<char> {
     if let Some(n) = name.strip_prefix('#') {
         let v = if let Some(h) = n.strip_prefix(['x', 'X']) { u32::from_str_radix(h, 16).ok()? } else { n.parse().ok()? };
         return char::from_u32(v).filter(|c| *c != '\0');
@@ -313,6 +313,38 @@ fn entity(name: &str) -> Option<char> {
         "quot" => '"',
         "apos" => '\'',
         "nbsp" => '\u{a0}',
+        "shy" => '\u{ad}',
+        "ensp" => '\u{2002}',
+        "emsp" => '\u{2003}',
+        "thinsp" => '\u{2009}',
+        "zwnj" => '\u{200c}',
+        "zwj" => '\u{200d}',
+        "iexcl" => '¡',
+        "iquest" => '¿',
+        "sup1" => '¹',
+        "sup2" => '²',
+        "sup3" => '³',
+        "frac12" => '½',
+        "frac14" => '¼',
+        "frac34" => '¾',
+        "para" => '¶',
+        "dagger" => '†',
+        "Dagger" => '‡',
+        "prime" => '′',
+        "Prime" => '″',
+        "sbquo" => '‚',
+        "bdquo" => '„',
+        "minus" => '−',
+        "pound" => '£',
+        "yen" => '¥',
+        "cent" => '¢',
+        "szlig" => 'ß',
+        "aelig" => 'æ',
+        "AElig" => 'Æ',
+        "oslash" => 'ø',
+        "Oslash" => 'Ø',
+        "aring" => 'å',
+        "Aring" => 'Å',
         "copy" => '©',
         "reg" => '®',
         "trade" => '™',
@@ -336,8 +368,8 @@ fn entity(name: &str) -> Option<char> {
         "divide" => '÷',
         _ => {
             // letras acentuadas: aacute, ccedil, atilde, ecirc, agrave, uuml...
-            let (base, mark) = name.split_at(1);
-            let b = base.chars().next()?;
+            let b = name.chars().next().filter(|c| c.is_ascii_alphabetic())?;
+            let mark = &name[1..];
             let table: &[(&str, &str, &str)] = &[
                 ("acute", "aeiouyAEIOUY", "áéíóúýÁÉÍÓÚÝ"),
                 ("grave", "aeiouAEIOU", "àèìòùÀÈÌÒÙ"),
@@ -353,7 +385,12 @@ fn entity(name: &str) -> Option<char> {
     })
 }
 
-fn unescape_html(s: &str) -> String {
+#[test]
+fn entity_never_panics() {
+    assert_eq!(unescape_html("&\u{fffd}cute; &aacute; &é;"), "&\u{fffd}cute; á &é;");
+}
+
+pub(crate) fn unescape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {

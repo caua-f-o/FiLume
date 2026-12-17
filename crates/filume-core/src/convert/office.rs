@@ -55,6 +55,12 @@ fn file_url(p: &Path) -> String {
 /// `work/lo-saida`). `progress` recebe frações de 0 a `span` enquanto espera
 /// e devolve `false` para cancelar.
 pub fn convert(input: &Path, filter: &str, work: &Path, span: f64, progress: &mut dyn FnMut(f64) -> bool) -> Result<PathBuf> {
+    convert_with(input, None, filter, work, span, progress)
+}
+
+/// Como `convert`, forçando o filtro de leitura (ex.: `"HTML (StarWriter)"`
+/// para abrir uma página no Writer e não no editor da web).
+pub fn convert_with(input: &Path, infilter: Option<&str>, filter: &str, work: &Path, span: f64, progress: &mut dyn FnMut(f64) -> bool) -> Result<PathBuf> {
     let exe = soffice().ok_or(MISSING)?;
     let ext = input.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let ext: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect();
@@ -73,8 +79,11 @@ pub fn convert(input: &Path, filter: &str, work: &Path, span: f64, progress: &mu
 
     let mut cmd = Command::new(&exe);
     cmd.args(["--headless", "--invisible", "--norestore", "--nologo", "--nodefault", "--nolockcheck", "--nofirststartwizard"])
-        .arg(format!("-env:UserInstallation={}", file_url(&profile)))
-        .args(["--convert-to", filter, "--outdir"])
+        .arg(format!("-env:UserInstallation={}", file_url(&profile)));
+    if let Some(f) = infilter {
+        cmd.arg(format!("--infilter={f}"));
+    }
+    cmd.args(["--convert-to", filter, "--outdir"])
         .arg(&outbox)
         .arg(&copy)
         .current_dir(work)
@@ -130,7 +139,7 @@ pub fn filter_for(family: super::Family, target: &str) -> Option<&'static str> {
         (Document, "odt") => "odt:writer8",
         (Document, "rtf") => "rtf:Rich Text Format",
         (Document, "txt") => "txt:Text (encoded):UTF8",
-        (Document, "html" | "md") => "html:HTML (StarWriter):EmbedImages",
+        (Document, "html" | "md" | "epub" | "mobi") => "html:HTML (StarWriter):EmbedImages",
         (Presentation, "pptx") => "pptx:Impress MS PowerPoint 2007 XML",
         (Presentation, "odp") => "odp:impress8",
         _ => return None,

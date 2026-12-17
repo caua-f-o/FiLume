@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 const APP_TITLE: &str = "FiConverter";
 const PANEL_W: f32 = 372.0;
-const FAMILIES: [Family; 11] = Family::ALL;
+const FAMILIES: [Family; 12] = Family::ALL;
 
 fn file_name(p: &Path) -> String {
     p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
@@ -39,6 +39,7 @@ fn family_icon(f: Family) -> &'static str {
         Family::Archive => icons::FILE_ZIP,
         Family::Document => icons::FILE_DOC,
         Family::Presentation => icons::FILE_PPT,
+        Family::Ebook => icons::BOOK_OPEN,
     }
 }
 
@@ -55,6 +56,7 @@ fn family_plural(f: Family) -> &'static str {
         Family::Archive => "Compactados",
         Family::Document => "Documentos",
         Family::Presentation => "Apresentações",
+        Family::Ebook => "Livros digitais",
     }
 }
 
@@ -71,6 +73,7 @@ fn family_key(f: Family) -> &'static str {
         Family::Archive => "archive",
         Family::Document => "document",
         Family::Presentation => "slides",
+        Family::Ebook => "ebook",
     }
 }
 
@@ -88,6 +91,7 @@ fn default_target(f: Family) -> &'static str {
         Family::Archive => "zip",
         Family::Document => "pdf",
         Family::Presentation => "pdf",
+        Family::Ebook => "epub",
     }
 }
 
@@ -548,6 +552,7 @@ impl ConvApp {
                 (Family::Archive, "ZIP, 7z, TAR.GZ e TAR.XZ entre si"),
                 (Family::Document, "Word, ODT, RTF e WordPerfect para PDF, Word e outros"),
                 (Family::Presentation, "PowerPoint e ODP para PDF, imagens e entre si"),
+                (Family::Ebook, "EPUB e MOBI entre si, para PDF, Word e texto"),
             ] {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(family_icon(f)).font(font(18.0)).color(p.primary));
@@ -657,6 +662,27 @@ impl ConvApp {
                         "Valores, datas e todas as folhas são mantidos. Macros nunca são executadas nem copiadas."
                     },
                 ));
+                return;
+            }
+            Family::Ebook => {
+                if let Some(f) = fmt {
+                    ui.label(widgets::muted(ui, f.desc));
+                }
+                ui.add_space(4.0);
+                let extra = match target.as_str() {
+                    "pdf" | "docx" if self.office => "Paginado pelo LibreOffice, com a capa e as imagens.",
+                    "pdf" | "docx" => "Sem o componente \"Documentos do Office\", só o texto.",
+                    "mobi" => "Kindles atuais e o \"Enviar para o Kindle\" usam EPUB.",
+                    _ => "",
+                };
+                ui.label(widgets::muted(
+                    ui,
+                    "Mantém capítulos, sumário, capa, imagens e links. Não aceita livros com DRM nem AZW3.",
+                ));
+                if !extra.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(widgets::muted(ui, extra));
+                }
                 return;
             }
             Family::Archive => {

@@ -11,6 +11,7 @@
 pub mod archive;
 mod base14;
 pub mod doc;
+pub mod ebook;
 pub mod pdfdocx;
 pub mod exec;
 pub mod formats;
@@ -102,6 +103,7 @@ pub fn inspect(path: &Path) -> Result<Inspect> {
         Kind::Archive => Family::Archive,
         Kind::Document => Family::Document,
         Kind::Presentation => Family::Presentation,
+        Kind::Ebook if matches!(info.format.as_str(), "EPUB" | "MOBI") || matches!(ext.as_str(), "epub" | "mobi" | "prc" | "pdb") => Family::Ebook,
         _ => {
             return Err(format!(
                 "{name}: {} ainda não pode ser convertido pelo FiConverter.",

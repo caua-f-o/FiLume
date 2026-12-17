@@ -20,6 +20,8 @@ pub enum Family {
     Document,
     /// Apresentações (PowerPoint, OpenDocument): pelo motor de Office.
     Presentation,
+    /// Livros digitais (EPUB e MOBI), lidos e gravados pelo próprio núcleo.
+    Ebook,
 }
 
 impl Family {
@@ -36,13 +38,14 @@ impl Family {
             Family::Archive => "Compactado",
             Family::Document => "Documento",
             Family::Presentation => "Apresentação",
+            Family::Ebook => "Livro digital",
         }
     }
     /// Precisa do motor de Office (módulo opcional) para qualquer destino.
     pub fn needs_office(self) -> bool {
         matches!(self, Family::Document | Family::Presentation)
     }
-    pub const ALL: [Family; 11] = [
+    pub const ALL: [Family; 12] = [
         Family::Video,
         Family::Audio,
         Family::Image,
@@ -54,6 +57,7 @@ impl Family {
         Family::Archive,
         Family::Document,
         Family::Presentation,
+        Family::Ebook,
     ];
 }
 
@@ -68,6 +72,7 @@ pub enum Group {
     Slides,
     Subtitle,
     Archive,
+    Ebook,
 }
 
 impl Group {
@@ -81,6 +86,7 @@ impl Group {
             Group::Slides => "Apresentação",
             Group::Subtitle => "Legenda",
             Group::Archive => "Compactado",
+            Group::Ebook => "Livro",
         }
     }
 }
@@ -154,6 +160,8 @@ pub const OUTPUTS: &[Format] = &[
     f!("md", "md", "Markdown", "Texto com títulos e listas marcados", Document),
     f!("html", "html", "HTML", "Página da web, abre no navegador", Document),
     f!("rtf", "rtf", "RTF", "Texto formatado, abre no Word", Document),
+    f!("epub", "epub", "EPUB", "Livro para celular, Kobo, Apple Livros e envio ao Kindle", Ebook),
+    f!("mobi", "mobi", "MOBI", "Livro para Kindles antigos", Ebook),
     f!("xlsx", "xlsx", "Excel (XLSX)", "Abre no Excel, LibreOffice e Google Planilhas", Sheet),
     f!("ods", "ods", "ODS", "Planilha livre do LibreOffice", Sheet),
     f!("csv", "csv", "CSV", "Tabela simples separada por ponto e vírgula; abre no Excel", Sheet),
@@ -233,11 +241,12 @@ pub fn targets(family: Family) -> Vec<(&'static Format, Fidelity)> {
             ("rtf", Rebuild),
         ],
         Family::Subtitle => &[("srt", Lossless), ("vtt", Lossless), ("txt", Rebuild)],
-        Family::Text => &[("pdf", Rebuild), ("docx", Rebuild), ("html", Rebuild), ("md", Rebuild), ("rtf", Rebuild), ("txt", Lossy)],
+        Family::Text => &[("epub", Rebuild), ("mobi", Rebuild), ("pdf", Rebuild), ("docx", Rebuild), ("html", Rebuild), ("md", Rebuild), ("rtf", Rebuild), ("txt", Lossy)],
         Family::Spreadsheet => &[("xlsx", Rebuild), ("ods", Rebuild), ("csv", Rebuild), ("pdf", Rebuild), ("html", Rebuild), ("md", Rebuild)],
         Family::Archive => &[("zip", Lossless), ("7z", Lossless), ("tgz", Lossless), ("txz", Lossless)],
-        Family::Document => &[("pdf", Lossless), ("docx", Lossless), ("odt", Lossless), ("rtf", Rebuild), ("html", Rebuild), ("md", Rebuild), ("txt", Lossy)],
+        Family::Document => &[("pdf", Lossless), ("docx", Lossless), ("odt", Lossless), ("rtf", Rebuild), ("html", Rebuild), ("md", Rebuild), ("txt", Lossy), ("epub", Rebuild), ("mobi", Rebuild)],
         Family::Presentation => &[("pdf", Lossless), ("pptx", Lossless), ("odp", Lossless), ("png", Lossless), ("jpg", Lossy)],
+        Family::Ebook => &[("epub", Rebuild), ("mobi", Rebuild), ("pdf", Rebuild), ("docx", Rebuild), ("html", Rebuild), ("md", Rebuild), ("txt", Lossy)],
     };
     ids.iter().filter_map(|(id, fi)| format(id).map(|f| (f, *fi))).collect()
 }

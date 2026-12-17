@@ -48,7 +48,7 @@ MODULES = [
      ["FiPlay.exe"]),
     ("fiimg", "FiIMG", "app", "Veja fotos e imagens em qualquer formato: JPEG, PNG, HEIC, WebP, AVIF, GIF, SVG, RAW e outros.", ["engine-heif"], "FiIMG.exe", [],
      ["FiIMG.exe"]),
-    ("ficonv", "FiConverter", "app", "Converta vídeos, músicas, imagens, PDFs, documentos do Office, apresentações, legendas, textos, planilhas e compactados entre formatos, com segurança: cada arquivo é convertido isolado e o original não muda.", ["engine-ffmpeg", "engine-naps2", "engine-heif"], "FiConverter.exe", [],
+    ("ficonv", "FiConverter", "app", "Converta vídeos, músicas, imagens, PDFs, documentos do Office, apresentações, livros (EPUB e MOBI), legendas, textos, planilhas e compactados entre formatos, com segurança: cada arquivo é convertido isolado e o original não muda.", ["engine-ffmpeg", "engine-naps2", "engine-heif"], "FiConverter.exe", [],
      ["FiConverter.exe", "licenses/LICENCA-libwebp"]),
     ("engine-naps2", "Motor de PDF e digitalização", "engine", "NAPS2 e PDFium: abrir e gerar PDFs, digitalizar, OCR (português incluído) e e-mail.", [], "", [],
      ["engines/naps2/", "licenses/NAPS2-LICENSE.txt", "licenses/PDFium-LICENSE.txt", "licenses/Tesseract-tessdata-LICENCA.txt"]),
