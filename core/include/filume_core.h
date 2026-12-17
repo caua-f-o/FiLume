@@ -1006,6 +1006,84 @@ int64_t fl_aout_pulled(FlAOut* o);  /* quadros já pedidos */
 int fl_aout_device(FlAOut* o);      /* 1: placa de som · 0: só relógio */
 void fl_aout_close(FlAOut* o);
 
+/* ------------------------------------------------------------ converter mídia (FiConverter)
+ * Converte áudio e vídeo para o formato do nome de saída (.mp4, .mkv, .mov,
+ * .avi, .mp3, .m4a, .ogg, .opus, .flac, .wav, .aiff, .wma...). O que o
+ * contêiner novo aceita e não precisa mudar é copiado sem perda (troca de
+ * contêiner); o resto é recodificado. Usa o motor de edição de vídeo
+ * (engines/ffmpeg) e só lê/grava arquivos locais. */
+enum {
+  FL_AC_AUTO = 0, /* o padrão do contêiner */
+  FL_AC_AAC = 1,
+  FL_AC_MP3 = 2,
+  FL_AC_OPUS = 3,
+  FL_AC_VORBIS = 4,
+  FL_AC_FLAC = 5,
+  FL_AC_ALAC = 6,
+  FL_AC_PCM = 7, /* WAV (little-endian) ou AIFF (big-endian), pelo contêiner */
+  FL_AC_WMA = 8,
+};
+
+typedef struct FlMConvertOptions {
+  int32_t video;         /* -1 tira o vídeo · 0 automático (copia se der) · 1 H.264 · 2 H.265 */
+  int32_t quality;       /* 0 Alta (sem teto) · 1 Equilibrada · 2 Menor */
+  int32_t max_height;    /* lado menor máximo do vídeo (0 = manter) */
+  int32_t audio;         /* -1 tira o áudio · FL_AC_* */
+  int32_t audio_kbps;    /* estéreo; 0 = pela qualidade */
+  int32_t sample_rate;   /* 0 = manter (o mais próximo aceito) */
+  int32_t channels;      /* 0 manter · 1 mono · 2 estéreo */
+  int32_t strip_metadata;/* 1: não copia etiquetas (título, artista, GPS...) nem capa */
+  int32_t all_audio;     /* 1: todas as faixas de áudio · 0: só a principal */
+} FlMConvertOptions;
+
+typedef struct FlMConvertResult {
+  int32_t video_copied, video_encoded;
+  int32_t audio_copied, audio_encoded;
+  int32_t subs_copied, subs_dropped;
+  int64_t duration_us;
+  int64_t bytes;
+} FlMConvertResult;
+
+typedef struct FlMProbe {
+  int32_t has_video, has_audio;
+  int32_t width, height;     /* já com a rotação */
+  double fps;
+  int64_t duration_us;
+  int32_t audio_tracks, subtitle_tracks;
+  int32_t channels, sample_rate;
+  int64_t video_bps, audio_bps;
+  char container[32];        /* nome do formato do FFmpeg */
+  char video_codec[32];
+  char audio_codec[32];
+} FlMProbe;
+
+/* 0 se o motor converte áudio e vídeo; senão -1 (fl_last_error). */
+int fl_mconvert_engine(void);
+/* 1 se o motor tem o codificador (FL_AC_*). */
+int fl_mconvert_has_audio(int32_t codec);
+int fl_mconvert_probe(const char* path, FlMProbe* out);
+/* 0 ok · 1 cancelado · < 0 erro (fl_last_error). Bloqueia. Grava num
+ * temporário ao lado e só troca pelo nome final no fim; nunca sobrescreve
+ * a entrada. progress(part = 0, fração). */
+int fl_mconvert_run(const char* in, const char* out, const FlMConvertOptions* opts, FlVSplitProgress progress,
+                    void* user, FlMConvertResult* res);
+
+/* ------------------------------------------------------------ isolamento (FiConverter)
+ * Cada conversão roda num processo trabalhador. O app cria a pasta de
+ * trabalho (marcada como de integridade baixa no Windows), inicia o
+ * trabalhador e o prende num Job Object (memória, um só processo, morre com
+ * o app). O trabalhador, antes de abrir o arquivo, baixa a própria
+ * integridade, proíbe criar processos e limita memória/CPU. */
+/* Prende o processo `pid` num Job. Devolve o Job (fechar com
+ * fl_sandbox_job_close, que encerra o processo se ainda estiver vivo) ou NULL. */
+void* fl_sandbox_job(uint32_t pid, int64_t memory_mb, int32_t max_processes);
+void fl_sandbox_job_close(void* job);
+/* Marca a pasta (e o que for criado dentro) como gravável pelo trabalhador. */
+int fl_sandbox_prepare_dir(const char* dir);
+/* Chamado pelo próprio trabalhador. Devolve uma máscara do que ficou ativo:
+ * 1 integridade baixa · 2 sem processos filhos · 4 limite de memória · 8 limite de CPU. */
+int32_t fl_sandbox_enter(int64_t memory_mb, int32_t cpu_seconds);
+
 /* ------------------------------------------------------------ ampliar imagem (IA)
  * Super-resolução local (Motor de IA em engines/ai, carregado só quando usado;
  * placa de vídeo via Vulkan, ou CPU). A imagem é processada em blocos com

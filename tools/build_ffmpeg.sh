@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Compila o motor de edição de vídeo para Windows: FFmpeg (DLLs compartilhadas)
-# com o x264 e o x265 (8 e 10 bits) embutidos. Usado pelo "Dividir" do FiPlay
-# para cortar no quadro exato (recodifica só os quadros na borda de cada corte).
+# Compila o motor de mídia para Windows: FFmpeg (DLLs compartilhadas) com o
+# x264 e o x265 (8 e 10 bits) e os codificadores de áudio LAME (MP3), Opus e
+# Vorbis embutidos. Usado pelo FiPlay (Dividir/Comprimir), pelo editor do
+# FiMotion e pelo FiConverter (conversão de vídeo e áudio).
 #
 # Uso: tools/build_ffmpeg.sh <pasta de trabalho> [windows|linux]
 #   linux: a mesma versão para os testes do núcleo neste sistema
@@ -15,6 +16,13 @@ WORK=$(realpath "${1:?pasta de trabalho}")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FFMPEG=7.1.1
 X265=4.1
+LAME=3.100
+OPUS=1.5.2
+OGG=1.3.5
+VORBIS=1.3.7
+# codificadores: vídeo (H.264, H.265, GIF) e áudio (AAC, MP3, Opus, Vorbis,
+# FLAC, ALAC, WAV/AIFF em PCM, WMA)
+ENCODERS=libx264,libx265,gif,aac,libmp3lame,libopus,libvorbis,flac,alac,wmav2,pcm_s16le,pcm_s24le,pcm_f32le,pcm_s16be,pcm_s24be
 HOST=x86_64-w64-mingw32
 TARGET=${2:-windows}
 J=$(nproc)
@@ -23,6 +31,35 @@ mkdir -p "$WORK" && cd "$WORK"
 [ -d "ffmpeg-$FFMPEG" ] || { curl -fsSL "https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz" | tar -xJ; }
 [ -d x264-stable ] || { curl -fsSL https://code.videolan.org/videolan/x264/-/archive/stable/x264-stable.tar.bz2 | tar -xj; }
 [ -d "x265_$X265" ] || { curl -fsSL "https://download.videolan.org/videolan/x265/x265_$X265.tar.gz" | tar -xz; }
+[ -d "lame-$LAME" ] || { curl -fsSL "https://downloads.sourceforge.net/project/lame/lame/$LAME/lame-$LAME.tar.gz" | tar -xz; }
+[ -d "opus-$OPUS" ] || { curl -fsSL "https://downloads.xiph.org/releases/opus/opus-$OPUS.tar.gz" | tar -xz; }
+[ -d "libogg-$OGG" ] || { curl -fsSL "https://downloads.xiph.org/releases/ogg/libogg-$OGG.tar.gz" | tar -xz; }
+[ -d "libvorbis-$VORBIS" ] || { curl -fsSL "https://downloads.xiph.org/releases/vorbis/libvorbis-$VORBIS.tar.gz" | tar -xz; }
+
+# bibliotecas de áudio estáticas em $1 (prefixo); $2.. = opções extras do configure (--host)
+build_audio() {
+  local P=$1; shift
+  local B; B=$(pwd)/audio-build; mkdir -p "$B"
+  if [ ! -f "$P/lib/libmp3lame.a" ]; then
+    rm -rf "$B/lame" && cp -a "$SRC/lame-$LAME" "$B/lame"
+    (cd "$B/lame" && ./configure "$@" --prefix="$P" --enable-static --disable-shared --disable-frontend \
+       --disable-decoder --disable-gtktest --with-pic && make -j"$J" && make install)
+  fi
+  if [ ! -f "$P/lib/libopus.a" ]; then
+    rm -rf "$B/opus" && cp -a "$SRC/opus-$OPUS" "$B/opus"
+    (cd "$B/opus" && ./configure "$@" --prefix="$P" --enable-static --disable-shared --disable-doc \
+       --disable-extra-programs --with-pic && make -j"$J" && make install)
+  fi
+  if [ ! -f "$P/lib/libogg.a" ]; then
+    rm -rf "$B/ogg" && cp -a "$SRC/libogg-$OGG" "$B/ogg"
+    (cd "$B/ogg" && ./configure "$@" --prefix="$P" --enable-static --disable-shared --with-pic && make -j"$J" && make install)
+  fi
+  if [ ! -f "$P/lib/libvorbis.a" ]; then
+    rm -rf "$B/vorbis" && cp -a "$SRC/libvorbis-$VORBIS" "$B/vorbis"
+    (cd "$B/vorbis" && PKG_CONFIG_LIBDIR="$P/lib/pkgconfig" ./configure "$@" --prefix="$P" --enable-static --disable-shared \
+       --disable-docs --disable-examples --disable-oggtest --with-ogg="$P" --with-pic && make -j"$J" && make install)
+  fi
+}
 SRC="$WORK"
 if [ "$TARGET" = linux ]; then
   mkdir -p "$WORK/linux" && cd "$WORK/linux"
@@ -42,13 +79,15 @@ if [ "$TARGET" = linux ]; then
     printf 'prefix=%s\nName: x265\nDescription: x265\nVersion: %s\nLibs: -L%s/lib -lx265 -lstdc++ -lm -lpthread -ldl\nCflags: -I%s/include\n' "$PREFIX" "$X265" "$PREFIX" "$PREFIX" \
       | sed 's/ -lnuma//' > "$PREFIX/lib/pkgconfig/x265.pc"
   fi
+  build_audio "$PREFIX"
   rm -rf ff && cp -r "$SRC/ffmpeg-$FFMPEG" ff && cd ff && rm -f build-ok && (make distclean >/dev/null 2>&1 || true)
-  PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" PKG_CONFIG_PATH="" ./configure --prefix="$WORK/linux/out" \
+  PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" PKG_CONFIG_PATH="" ./configure --prefix="$WORK/linux/out" --pkg-config-flags=--static \
     --enable-shared --disable-static --enable-gpl --disable-programs --disable-doc --disable-avdevice --disable-avfilter \
     --disable-postproc --disable-network --disable-protocols --enable-protocol=file \
-    --disable-encoders --enable-libx264 --enable-libx265 --enable-encoder=libx264,libx265,aac --disable-hwaccels \
+    --disable-encoders --enable-libx264 --enable-libx265 --enable-libmp3lame --enable-libopus --enable-libvorbis \
+    --enable-encoder=$ENCODERS --disable-hwaccels \
     --disable-devices --disable-vaapi --disable-vdpau --disable-xlib --disable-libxcb --disable-debug \
-    --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib" --extra-libs="-lstdc++ -lpthread -ldl"
+    --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib" --extra-libs="-lstdc++ -lpthread -ldl -lm"
   make -j"$J" && make install
   ls -la "$WORK/linux/out/lib"
   exit 0
@@ -103,15 +142,19 @@ Cflags: -I\${includedir}
 T
 fi
 
+# ---------------------------------------------------------------- áudio (LAME, Opus, Ogg/Vorbis)
+build_audio "$PREFIX" --host=$HOST
+
 # ---------------------------------------------------------------- FFmpeg
 cd "ffmpeg-$FFMPEG"
 if [ ! -f build-ok ]; then
   PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig" PKG_CONFIG_PATH="" ./configure \
-    --prefix="$WORK/ffmpeg-out" --target-os=mingw32 --arch=x86_64 --cross-prefix=$HOST- --pkg-config=pkg-config \
+    --prefix="$WORK/ffmpeg-out" --target-os=mingw32 --arch=x86_64 --cross-prefix=$HOST- --pkg-config=pkg-config --pkg-config-flags=--static \
     --enable-shared --disable-static --enable-gpl \
     --disable-programs --disable-doc --disable-avdevice --disable-avfilter --disable-postproc \
     --disable-network --disable-protocols --enable-protocol=file \
-    --disable-encoders --enable-libx264 --enable-libx265 --enable-encoder=libx264,libx265,aac \
+    --disable-encoders --enable-libx264 --enable-libx265 --enable-libmp3lame --enable-libopus --enable-libvorbis \
+    --enable-encoder=$ENCODERS \
     --disable-hwaccels --disable-devices --disable-debug --enable-w32threads \
     --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib -static-libgcc -static-libstdc++" \
     --extra-libs="-static -lstdc++ -l:libwinpthread.a"
@@ -130,5 +173,9 @@ cp -r "$WORK/ffmpeg-out/include" "$OUT/include"
 cp "ffmpeg-$FFMPEG/COPYING.GPLv2" "$OUT/LICENCA-FFmpeg.txt"
 cp x264-stable/COPYING "$OUT/LICENCA-x264.txt"
 cp "x265_$X265/COPYING" "$OUT/LICENCA-x265.txt"
+cp "lame-$LAME/COPYING" "$OUT/LICENCA-LAME.txt"
+cp "opus-$OPUS/COPYING" "$OUT/LICENCA-Opus.txt"
+cp "libogg-$OGG/COPYING" "$OUT/LICENCA-Ogg.txt"
+cp "libvorbis-$VORBIS/COPYING" "$OUT/LICENCA-Vorbis.txt"
 for d in "$OUT"/bin/*.dll; do echo "$(basename "$d"): $($HOST-objdump -p "$d" | grep "DLL Name" | awk '{print $3}' | tr '\n' ' ')"; done
 du -sh "$OUT/bin"

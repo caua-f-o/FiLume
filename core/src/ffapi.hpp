@@ -10,7 +10,9 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/audio_fifo.h>
 #include <libavutil/avutil.h>
+#include <libavutil/display.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
@@ -46,11 +48,20 @@ extern "C" {
   X(av_channel_layout_default) \
   X(av_channel_layout_copy)   \
   X(av_channel_layout_uninit) \
-  X(av_get_sample_fmt_name)
+  X(av_get_sample_fmt_name)   \
+  X(av_sample_fmt_is_planar)  \
+  X(av_get_bytes_per_sample)  \
+  X(av_audio_fifo_alloc)      \
+  X(av_audio_fifo_write)      \
+  X(av_audio_fifo_read)       \
+  X(av_audio_fifo_size)       \
+  X(av_audio_fifo_free)       \
+  X(av_display_rotation_get)
 #define FL_LAVC(X)                    \
   X(avcodec_version)                  \
   X(avcodec_find_decoder)             \
   X(avcodec_find_encoder_by_name)     \
+  X(avcodec_get_name)                 \
   X(avcodec_alloc_context3)           \
   X(avcodec_free_context)             \
   X(avcodec_parameters_to_context)    \

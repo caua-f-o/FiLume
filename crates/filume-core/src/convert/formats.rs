@@ -1,0 +1,220 @@
+//! Formatos de saída do FiConverter e as rotas (de que tipo para qual).
+
+use serde::{Deserialize, Serialize};
+
+/// Família do arquivo de entrada (decide quais destinos aparecem).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Family {
+    Video,
+    Audio,
+    Image,
+    /// Imagem com vários quadros (GIF, WebP, PNG animados).
+    Animation,
+    Pdf,
+    Subtitle,
+}
+
+impl Family {
+    pub fn label(self) -> &'static str {
+        match self {
+            Family::Video => "Vídeo",
+            Family::Audio => "Áudio",
+            Family::Image => "Imagem",
+            Family::Animation => "Animação",
+            Family::Pdf => "PDF",
+            Family::Subtitle => "Legenda",
+        }
+    }
+}
+
+/// Grupo do destino na interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Group {
+    Video,
+    Audio,
+    Image,
+    Document,
+    Subtitle,
+}
+
+impl Group {
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Video => "Vídeo",
+            Group::Audio => "Áudio",
+            Group::Image => "Imagem",
+            Group::Document => "Documento",
+            Group::Subtitle => "Legenda",
+        }
+    }
+}
+
+/// O que acontece com a qualidade nessa rota.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Fidelity {
+    /// Nada se perde (troca de contêiner, formato sem perda).
+    Lossless,
+    /// Recodifica com perda controlada pela qualidade escolhida.
+    Lossy,
+    /// O conteúdo é reconstruído (ex.: texto tirado de um PDF): a aparência muda.
+    Rebuild,
+}
+
+impl Fidelity {
+    pub fn label(self) -> &'static str {
+        match self {
+            Fidelity::Lossless => "sem perda",
+            Fidelity::Lossy => "com perda",
+            Fidelity::Rebuild => "reconstrução",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Format {
+    /// Identificador (também a extensão, salvo `alac`).
+    pub id: &'static str,
+    pub ext: &'static str,
+    pub name: &'static str,
+    pub desc: &'static str,
+    pub group: Group,
+}
+
+macro_rules! f {
+    ($id:literal, $ext:literal, $name:literal, $desc:literal, $g:ident) => {
+        Format { id: $id, ext: $ext, name: $name, desc: $desc, group: Group::$g }
+    };
+}
+
+/// Todos os formatos de saída.
+pub const OUTPUTS: &[Format] = &[
+    f!("mp4", "mp4", "MP4", "Toca em qualquer aparelho e site", Video),
+    f!("mkv", "mkv", "MKV", "Guarda todas as faixas de áudio e legendas", Video),
+    f!("mov", "mov", "MOV", "QuickTime, para Mac e iPhone", Video),
+    f!("avi", "avi", "AVI", "Formato antigo, para aparelhos de DVD e TVs antigas", Video),
+    f!("gif", "gif", "GIF animado", "Animação sem som, para mensagens e sites", Image),
+    f!("mp3", "mp3", "MP3", "Áudio que toca em qualquer lugar", Audio),
+    f!("m4a", "m4a", "M4A (AAC)", "Melhor que o MP3 no mesmo tamanho; Apple e Android", Audio),
+    f!("ogg", "ogg", "OGG (Vorbis)", "Livre, para jogos e programas", Audio),
+    f!("opus", "opus", "Opus", "O menor arquivo com boa qualidade; voz e música", Audio),
+    f!("flac", "flac", "FLAC", "Sem perda e compactado", Audio),
+    f!("alac", "m4a", "M4A (ALAC)", "Sem perda, para iPhone e iTunes", Audio),
+    f!("wav", "wav", "WAV", "Sem perda e sem compactação (arquivo grande)", Audio),
+    f!("aiff", "aiff", "AIFF", "Sem perda, padrão antigo do Mac", Audio),
+    f!("wma", "wma", "WMA", "Windows Media, para aparelhos antigos", Audio),
+    f!("png", "png", "PNG", "Sem perda, aceita transparência", Image),
+    f!("jpg", "jpg", "JPG", "Fotos em arquivo pequeno", Image),
+    f!("webp", "webp", "WebP", "Sem perda, para sites", Image),
+    f!("bmp", "bmp", "BMP", "Bitmap do Windows, sem compactação", Image),
+    f!("tiff", "tif", "TIFF", "Sem perda, para impressão e arquivo", Image),
+    f!("ico", "ico", "ICO", "Ícone do Windows (16 a 256 pixels)", Image),
+    f!("tga", "tga", "TGA", "Texturas e programas gráficos antigos", Image),
+    f!("qoi", "qoi", "QOI", "Sem perda, rápido de abrir", Image),
+    f!("pdf", "pdf", "PDF", "Documento para enviar e imprimir", Document),
+    f!("txt", "txt", "Texto", "Só o texto, sem formatação", Document),
+    f!("md", "md", "Markdown", "Texto com títulos e listas marcados", Document),
+    f!("html", "html", "HTML", "Página da web, abre no navegador", Document),
+    f!("rtf", "rtf", "RTF", "Texto formatado, abre no Word", Document),
+    f!("srt", "srt", "SRT", "Legenda que quase todo player aceita", Subtitle),
+    f!("vtt", "vtt", "WebVTT", "Legenda para sites e YouTube", Subtitle),
+];
+
+pub fn format(id: &str) -> Option<&'static Format> {
+    OUTPUTS.iter().find(|f| f.id == id)
+}
+
+/// Destinos possíveis para a família, com a fidelidade esperada.
+pub fn targets(family: Family) -> Vec<(&'static Format, Fidelity)> {
+    use Fidelity::*;
+    let ids: &[(&str, Fidelity)] = match family {
+        Family::Video => &[
+            ("mp4", Lossy),
+            ("mkv", Lossless),
+            ("mov", Lossy),
+            ("avi", Lossy),
+            ("gif", Lossy),
+            ("mp3", Lossy),
+            ("m4a", Lossy),
+            ("ogg", Lossy),
+            ("opus", Lossy),
+            ("flac", Lossless),
+            ("alac", Lossless),
+            ("wav", Lossless),
+            ("aiff", Lossless),
+            ("wma", Lossy),
+        ],
+        Family::Audio => &[
+            ("mp3", Lossy),
+            ("m4a", Lossy),
+            ("ogg", Lossy),
+            ("opus", Lossy),
+            ("flac", Lossless),
+            ("alac", Lossless),
+            ("wav", Lossless),
+            ("aiff", Lossless),
+            ("wma", Lossy),
+        ],
+        Family::Image => &[
+            ("png", Lossless),
+            ("jpg", Lossy),
+            ("webp", Lossless),
+            ("pdf", Lossless),
+            ("bmp", Lossless),
+            ("tiff", Lossless),
+            ("gif", Lossy),
+            ("ico", Lossy),
+            ("tga", Lossless),
+            ("qoi", Lossless),
+        ],
+        Family::Animation => &[
+            ("gif", Lossy),
+            ("mp4", Lossy),
+            ("png", Lossless),
+            ("jpg", Lossy),
+            ("webp", Lossless),
+            ("pdf", Lossless),
+        ],
+        Family::Pdf => &[
+            ("png", Lossless),
+            ("jpg", Lossy),
+            ("txt", Rebuild),
+            ("md", Rebuild),
+            ("html", Rebuild),
+            ("rtf", Rebuild),
+        ],
+        Family::Subtitle => &[("srt", Lossless), ("vtt", Lossless), ("txt", Rebuild)],
+    };
+    ids.iter().filter_map(|(id, fi)| format(id).map(|f| (f, *fi))).collect()
+}
+
+/// Extensões que nunca entram numa conversão (programas, scripts, atalhos).
+pub const BLOCKED_EXTENSIONS: &[&str] = &[
+    "exe", "dll", "com", "scr", "pif", "msi", "msp", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "lnk",
+    "url", "reg", "cpl", "jar", "sys", "drv", "ocx", "inf", "scf", "msc", "appx", "msix", "application", "gadget", "sh", "app",
+];
+
+/// Assinaturas de programas executáveis.
+pub fn looks_executable(head: &[u8]) -> bool {
+    head.starts_with(b"MZ")
+        || head.starts_with(b"\x7fELF")
+        || head.starts_with(&[0xCF, 0xFA, 0xED, 0xFE])
+        || head.starts_with(&[0xCE, 0xFA, 0xED, 0xFE])
+        || head.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE])
+        || head.starts_with(b"#!")
+        || head.starts_with(&[0x4C, 0x00, 0x00, 0x00, 0x01, 0x14, 0x02, 0x00])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_target_exists() {
+        for fam in [Family::Video, Family::Audio, Family::Image, Family::Animation, Family::Pdf, Family::Subtitle] {
+            assert!(!targets(fam).is_empty());
+        }
+        assert_eq!(format("alac").unwrap().ext, "m4a");
+        assert!(looks_executable(b"MZ\x90\0"));
+        assert!(!looks_executable(b"%PDF-1.7"));
+    }
+}

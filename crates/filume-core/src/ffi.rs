@@ -1002,6 +1002,70 @@ extern "C" {
     pub fn fl_aout_close(o: *mut FlAOut);
 }
 
+// ------------------------------------------------------------ converter mídia
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FlMConvertOptions {
+    pub video: i32,
+    pub quality: i32,
+    pub max_height: i32,
+    pub audio: i32,
+    pub audio_kbps: i32,
+    pub sample_rate: i32,
+    pub channels: i32,
+    pub strip_metadata: i32,
+    pub all_audio: i32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FlMConvertResult {
+    pub video_copied: i32,
+    pub video_encoded: i32,
+    pub audio_copied: i32,
+    pub audio_encoded: i32,
+    pub subs_copied: i32,
+    pub subs_dropped: i32,
+    pub duration_us: i64,
+    pub bytes: i64,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FlMProbe {
+    pub has_video: i32,
+    pub has_audio: i32,
+    pub width: i32,
+    pub height: i32,
+    pub fps: f64,
+    pub duration_us: i64,
+    pub audio_tracks: i32,
+    pub subtitle_tracks: i32,
+    pub channels: i32,
+    pub sample_rate: i32,
+    pub video_bps: i64,
+    pub audio_bps: i64,
+    pub container: [c_char; 32],
+    pub video_codec: [c_char; 32],
+    pub audio_codec: [c_char; 32],
+}
+
+extern "C" {
+    pub fn fl_mconvert_engine() -> c_int;
+    pub fn fl_mconvert_has_audio(codec: i32) -> c_int;
+    pub fn fl_mconvert_probe(path: *const c_char, out: *mut FlMProbe) -> c_int;
+    pub fn fl_mconvert_run(
+        input: *const c_char,
+        out: *const c_char,
+        opts: *const FlMConvertOptions,
+        progress: Option<FlVSplitProgress>,
+        user: *mut c_void,
+        res: *mut FlMConvertResult,
+    ) -> c_int;
+    pub fn fl_sandbox_job(pid: u32, memory_mb: i64, max_processes: i32) -> *mut c_void;
+    pub fn fl_sandbox_job_close(job: *mut c_void);
+    pub fn fl_sandbox_prepare_dir(dir: *const c_char) -> c_int;
+    pub fn fl_sandbox_enter(memory_mb: i64, cpu_seconds: i32) -> i32;
+}
+
 // ------------------------------------------------------------ ampliar imagem (IA)
 #[repr(C)]
 pub struct FlUpscaleOptions {

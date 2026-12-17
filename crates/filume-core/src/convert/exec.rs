@@ -1,0 +1,751 @@
+//! Execução de uma conversão. Roda dentro do processo trabalhador isolado
+//! (ver `worker`): lê os arquivos de entrada, grava as saídas na pasta de
+//! trabalho e confere cada saída antes de dizer que deu certo.
+
+use super::formats::{self, Family};
+use super::media;
+use crate::{clip, edit, extract, photo, PdfDoc, PdfWriter, Result};
+use serde::{Deserialize, Serialize};
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Options {
+    /// 0 Alta · 1 Equilibrada · 2 Menor
+    pub quality: u8,
+    /// Vídeo: lado menor máximo. Imagem: lado maior máximo. 0 = manter.
+    pub max_side: u32,
+    /// 0 automático · 1 H.264 · 2 H.265
+    pub video_codec: u8,
+    /// Áudio com perda: kbps (estéreo); 0 = pela qualidade.
+    pub audio_kbps: u32,
+    /// 0 = manter.
+    pub sample_rate: u32,
+    /// 0 manter · 1 mono · 2 estéreo
+    pub channels: u8,
+    /// Não copiar etiquetas, GPS, autor, capa.
+    pub strip_metadata: bool,
+    /// Todas as faixas de áudio (só MKV/MP4/MOV).
+    pub all_audio: bool,
+    /// Várias imagens → um PDF só.
+    pub merge_pdf: bool,
+    /// PDF → imagem: resolução (0 = pela qualidade).
+    pub pdf_dpi: u32,
+    /// Fundo para formatos sem transparência (JPG, BMP, MP4).
+    pub background: [u8; 3],
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            quality: 1,
+            max_side: 0,
+            video_codec: 0,
+            audio_kbps: 0,
+            sample_rate: 0,
+            channels: 0,
+            strip_metadata: false,
+            all_audio: false,
+            merge_pdf: false,
+            pdf_dpi: 0,
+            background: [255, 255, 255],
+        }
+    }
+}
+
+/// Uma conversão: uma entrada (ou várias, ao juntar imagens num PDF).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Task {
+    pub inputs: Vec<PathBuf>,
+    pub family: Family,
+    /// Id do formato de saída (`formats::OUTPUTS`).
+    pub target: String,
+    /// Pasta de trabalho onde as saídas são gravadas.
+    pub out_dir: PathBuf,
+    /// Nome base das saídas.
+    pub stem: String,
+    pub options: Options,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Outcome {
+    /// Arquivos gravados na pasta de trabalho.
+    pub files: Vec<PathBuf>,
+    /// Observações para a pessoa (o que foi copiado, o que ficou de fora...).
+    pub notes: Vec<String>,
+    /// O que a conferência da saída encontrou.
+    pub check: String,
+}
+
+type Progress<'a> = &'a mut dyn FnMut(f64) -> bool;
+
+const CANCELLED: &str = "\u{1}cancelado";
+
+/// Converte. `Ok(None)` = cancelado.
+pub fn run(task: &Task, progress: Progress) -> Result<Option<Outcome>> {
+    let fmt = formats::format(&task.target).ok_or_else(|| format!("Formato de saída desconhecido: {}", task.target))?;
+    if task.inputs.is_empty() {
+        return Err("Nenhum arquivo para converter.".into());
+    }
+    if !formats::targets(task.family).iter().any(|(f, _)| f.id == fmt.id) {
+        return Err(format!("Não há como converter {} para {}.", task.family.label().to_lowercase(), fmt.name));
+    }
+    std::fs::create_dir_all(&task.out_dir).map_err(|e| format!("Não foi possível criar a pasta de trabalho: {e}"))?;
+    let r = match (task.family, fmt.id) {
+        (Family::Video, "gif") => video_to_gif(task, progress),
+        (Family::Video | Family::Audio, _) => media_convert(task, fmt, progress),
+        (Family::Image | Family::Animation, "pdf") => images_to_pdf(task, progress),
+        (Family::Animation, "mp4") => animation_to_mp4(task, progress),
+        (Family::Image | Family::Animation, _) => images(task, fmt, progress),
+        (Family::Pdf, "png" | "jpg") => pdf_to_images(task, fmt, progress),
+        (Family::Pdf, _) => pdf_to_text(task, fmt, progress),
+        (Family::Subtitle, _) => subtitles(task, fmt),
+    };
+    match r {
+        Err(e) if e == CANCELLED => Ok(None),
+        Err(e) => Err(e),
+        Ok(o) => Ok(Some(o)),
+    }
+}
+
+fn out_path(task: &Task, ext: &str, suffix: &str) -> PathBuf {
+    task.out_dir.join(format!("{}{suffix}.{ext}", task.stem))
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn write(path: &Path, data: &[u8]) -> Result<()> {
+    std::fs::write(path, data).map_err(|e| format!("Não foi possível gravar {}: {e}", file_name(path)))
+}
+
+fn tick(progress: &mut dyn FnMut(f64) -> bool, f: f64) -> Result<()> {
+    if progress(f.clamp(0.0, 1.0)) {
+        Ok(())
+    } else {
+        Err(CANCELLED.into())
+    }
+}
+
+fn duration_label(us: i64) -> String {
+    let s = (us.max(0) as f64 / 1e6).round() as i64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+// ------------------------------------------------------------------ áudio e vídeo
+
+fn audio_codec_for(id: &str) -> i32 {
+    match id {
+        "mp3" => media::AC_MP3,
+        "m4a" => media::AC_AAC,
+        "ogg" => media::AC_VORBIS,
+        "opus" => media::AC_OPUS,
+        "flac" => media::AC_FLAC,
+        "alac" => media::AC_ALAC,
+        "wav" | "aiff" => media::AC_PCM,
+        "wma" => media::AC_WMA,
+        _ => media::AC_AUTO,
+    }
+}
+
+fn media_convert(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    media::engine()?;
+    let input = &task.inputs[0];
+    let src = media::probe(input)?;
+    let o = &task.options;
+    let video_out = fmt.group == formats::Group::Video;
+    if !video_out && !src.has_audio {
+        return Err("Este arquivo não tem áudio para converter.".into());
+    }
+    if video_out && !src.has_video {
+        return Err("Este arquivo não tem vídeo.".into());
+    }
+    let s = media::Settings {
+        video: if video_out { o.video_codec as i32 } else { -1 },
+        quality: o.quality as i32,
+        max_height: o.max_side as i32,
+        audio: audio_codec_for(fmt.id),
+        audio_kbps: o.audio_kbps as i32,
+        sample_rate: o.sample_rate as i32,
+        channels: o.channels as i32,
+        strip_metadata: o.strip_metadata,
+        all_audio: o.all_audio,
+    };
+    let out = out_path(task, fmt.ext, "");
+    let done = media::run(input, &out, &s, |f| progress(f * 0.97))?.ok_or_else(|| CANCELLED.to_string())?;
+    let mut notes = Vec::new();
+    if done.video_copied > 0 {
+        notes.push("Vídeo copiado sem recodificar (sem perda).".into());
+    } else if done.video_encoded > 0 {
+        notes.push("Vídeo recodificado.".into());
+    }
+    if done.audio_copied > 0 {
+        notes.push("Áudio copiado sem recodificar (sem perda).".into());
+    } else if done.audio_encoded > 0 {
+        notes.push("Áudio recodificado.".into());
+    }
+    if done.subs_dropped > 0 {
+        notes.push(format!("{} legenda(s) não cabem em {}; use MKV para mantê-las.", done.subs_dropped, fmt.name));
+    }
+    // conferência: o arquivo novo abre e tem a mesma duração
+    let got = media::probe(&out).map_err(|e| format!("A conversão terminou, mas o arquivo gerado não abre: {e}"))?;
+    if video_out && !got.has_video {
+        return Err("A conversão terminou sem vídeo no arquivo gerado.".into());
+    }
+    if src.has_audio && s.audio >= 0 && !got.has_audio && (!video_out || done.audio_copied + done.audio_encoded > 0) {
+        return Err("A conversão terminou sem áudio no arquivo gerado.".into());
+    }
+    if src.duration_us > 2_000_000 && got.duration_us > 0 {
+        let diff = (src.duration_us - got.duration_us).abs();
+        if diff > (src.duration_us / 50).max(1_500_000) {
+            return Err(format!(
+                "O arquivo gerado tem {} e o original {}; a conversão foi interrompida no meio.",
+                duration_label(got.duration_us),
+                duration_label(src.duration_us)
+            ));
+        }
+    }
+    let mut check = format!("Conferido: {}", duration_label(got.duration_us));
+    if got.has_video {
+        check += &format!(", {}×{}", got.width, got.height);
+    }
+    if got.has_audio {
+        check += &format!(", áudio {}", got.audio_codec.to_uppercase());
+    }
+    tick(progress, 1.0)?;
+    Ok(Outcome { files: vec![out], notes, check })
+}
+
+fn gif_settings(q: u8, max_side: u32) -> (u32, f64) {
+    let side = [640, 480, 360][q.min(2) as usize];
+    let fps = [15.0, 12.0, 10.0][q.min(2) as usize];
+    (if max_side > 0 { max_side.min(side * 2) } else { side }, fps)
+}
+
+/// Duração máxima de um GIF feito de vídeo (o arquivo cresce muito).
+const GIF_MAX_US: i64 = 60_000_000;
+
+fn video_to_gif(task: &Task, progress: Progress) -> Result<Outcome> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    let mut r = crate::vedit::media::Reader::open(&task.inputs[0])?;
+    if !r.info.has_video {
+        return Err("Este arquivo não tem vídeo.".into());
+    }
+    let (side, fps) = gif_settings(task.options.quality, task.options.max_side);
+    let dur = r.info.duration_us.max(0);
+    let span = dur.min(GIF_MAX_US);
+    let n = ((span as f64 / 1e6) * fps).ceil().max(1.0) as i64;
+    let out = out_path(task, "gif", "");
+    let file = std::fs::File::create(&out).map_err(|e| format!("Não foi possível gravar {}: {e}", file_name(&out)))?;
+    let mut enc = GifEncoder::new_with_speed(std::io::BufWriter::new(file), 10);
+    enc.set_repeat(Repeat::Infinite).map_err(|e| e.to_string())?;
+    let delay = image::Delay::from_numer_denom_ms(1000, fps as u32);
+    let (mut w, mut h) = (0, 0);
+    for i in 0..n {
+        let t = (i as f64 * 1e6 / fps) as i64;
+        let (fr, _) = r.frame(t, side, side, true)?;
+        (w, h) = (fr.w, fr.h);
+        let img = image::RgbaImage::from_raw(fr.w, fr.h, fr.px).ok_or("quadro inválido")?;
+        enc.encode_frame(image::Frame::from_parts(img, 0, 0, delay)).map_err(|e| format!("Falha ao gravar o GIF: {e}"))?;
+        tick(progress, (i + 1) as f64 / n as f64 * 0.98)?;
+    }
+    drop(enc);
+    let mut notes = vec![format!("{} quadros por segundo, {}×{}, sem som.", fps as u32, w, h)];
+    if dur > GIF_MAX_US {
+        notes.push(format!("GIF limitado aos primeiros {} segundos (o vídeo tem {}).", GIF_MAX_US / 1_000_000, duration_label(dur)));
+    }
+    let check = verify_image(&out, Some((w, h)))?;
+    Ok(Outcome { files: vec![out], notes, check })
+}
+
+// ------------------------------------------------------------------ imagens
+
+fn load_photo(path: &Path, max_side: u32) -> Result<photo::Photo> {
+    photo::load(path, if max_side > 0 { max_side } else { 1 << 15 })
+}
+
+fn flatten(rgba: &[u8], bg: [u8; 3]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgba.len() / 4 * 3);
+    for p in rgba.chunks_exact(4) {
+        let a = p[3] as u32;
+        for c in 0..3 {
+            out.push(((p[c] as u32 * a + bg[c] as u32 * (255 - a) + 127) / 255) as u8);
+        }
+    }
+    out
+}
+
+fn opaque(rgba: &[u8]) -> bool {
+    rgba.chunks_exact(4).all(|p| p[3] == 255)
+}
+
+fn rgb_of(rgba: &[u8]) -> Vec<u8> {
+    rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect()
+}
+
+/// Codifica um quadro RGBA no formato `id`.
+pub fn encode_still(rgba: &[u8], w: u32, h: u32, id: &str, quality: u8, bg: [u8; 3]) -> Result<Vec<u8>> {
+    use image::{ExtendedColorType as C, ImageEncoder};
+    let err = |e: image::ImageError| format!("Falha ao gravar a imagem: {e}");
+    let mut buf = Vec::new();
+    let solid = opaque(rgba);
+    match id {
+        "png" => {
+            use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+            let enc = PngEncoder::new_with_quality(&mut buf, CompressionType::Best, FilterType::Adaptive);
+            if solid {
+                enc.write_image(&rgb_of(rgba), w, h, C::Rgb8).map_err(err)?;
+            } else {
+                enc.write_image(rgba, w, h, C::Rgba8).map_err(err)?;
+            }
+        }
+        "jpg" => {
+            let q = [95, 88, 78][quality.min(2) as usize];
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, q).write_image(&flatten(rgba, bg), w, h, C::Rgb8).map_err(err)?;
+        }
+        "webp" => {
+            image::codecs::webp::WebPEncoder::new_lossless(&mut buf).write_image(rgba, w, h, C::Rgba8).map_err(err)?;
+        }
+        "bmp" => {
+            image::codecs::bmp::BmpEncoder::new(&mut buf).write_image(&flatten(rgba, bg), w, h, C::Rgb8).map_err(err)?;
+        }
+        "tiff" => {
+            let mut cur = Cursor::new(Vec::new());
+            let enc = image::codecs::tiff::TiffEncoder::new(&mut cur);
+            if solid {
+                enc.write_image(&rgb_of(rgba), w, h, C::Rgb8).map_err(err)?;
+            } else {
+                enc.write_image(rgba, w, h, C::Rgba8).map_err(err)?;
+            }
+            buf = cur.into_inner();
+        }
+        "tga" => {
+            image::codecs::tga::TgaEncoder::new(&mut buf).write_image(rgba, w, h, C::Rgba8).map_err(err)?;
+        }
+        "qoi" => {
+            image::codecs::qoi::QoiEncoder::new(&mut buf).write_image(rgba, w, h, C::Rgba8).map_err(err)?;
+        }
+        "gif" => {
+            use image::codecs::gif::GifEncoder;
+            let mut enc = GifEncoder::new_with_speed(&mut buf, 5);
+            let img = image::RgbaImage::from_raw(w, h, rgba.to_vec()).ok_or("imagem inválida")?;
+            enc.encode_frame(image::Frame::new(img)).map_err(err)?;
+        }
+        "ico" => {
+            use image::codecs::ico::{IcoEncoder, IcoFrame};
+            let src = image::RgbaImage::from_raw(w, h, rgba.to_vec()).ok_or("imagem inválida")?;
+            // quadrado com fundo transparente, nos tamanhos que o Windows usa
+            let side = w.max(h);
+            let mut sq = image::RgbaImage::new(side, side);
+            image::imageops::overlay(&mut sq, &src, ((side - w) / 2) as i64, ((side - h) / 2) as i64);
+            let mut frames = Vec::new();
+            for s in [256u32, 128, 64, 48, 32, 24, 16] {
+                if s > side && s != 16 {
+                    continue;
+                }
+                let im = image::imageops::resize(&sq, s, s, image::imageops::FilterType::Lanczos3);
+                frames.push(IcoFrame::as_png(im.as_raw(), s, s, C::Rgba8).map_err(err)?);
+            }
+            IcoEncoder::new(&mut buf).encode_images(&frames).map_err(err)?;
+        }
+        _ => return Err(format!("Formato de imagem não suportado: {id}")),
+    }
+    Ok(buf)
+}
+
+fn verify_image(path: &Path, want: Option<(u32, u32)>) -> Result<String> {
+    let p = photo::load(path, 4096).map_err(|e| format!("A conversão terminou, mas a imagem gerada não abre: {e}"))?;
+    if let Some((w, h)) = want {
+        if p.width != w || p.height != h {
+            return Err(format!("A imagem gerada tem {}×{} em vez de {}×{}.", p.width, p.height, w, h));
+        }
+    }
+    Ok(format!("Conferido: {}×{}", p.width, p.height))
+}
+
+fn images(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    let o = &task.options;
+    let n = task.inputs.len();
+    let mut out = Outcome::default();
+    for (k, input) in task.inputs.iter().enumerate() {
+        let p = load_photo(input, o.max_side)?;
+        let suffix = if n > 1 { format!(" ({})", k + 1) } else { String::new() };
+        let path = out_path(task, fmt.ext, &suffix);
+        let (w, h): (u32, u32);
+        if fmt.id == "gif" && p.frames.len() > 1 {
+            use image::codecs::gif::{GifEncoder, Repeat};
+            let file = std::fs::File::create(&path).map_err(|e| format!("Não foi possível gravar {}: {e}", file_name(&path)))?;
+            let mut enc = GifEncoder::new_with_speed(std::io::BufWriter::new(file), 10);
+            enc.set_repeat(Repeat::Infinite).map_err(|e| e.to_string())?;
+            let nf = p.frames.len();
+            for (i, f) in p.frames.iter().enumerate() {
+                let img = image::RgbaImage::from_raw(f.width, f.height, f.rgba.clone()).ok_or("quadro inválido")?;
+                let d = image::Delay::from_numer_denom_ms(f.delay_ms.max(20), 1);
+                enc.encode_frame(image::Frame::from_parts(img, 0, 0, d)).map_err(|e| format!("Falha ao gravar o GIF: {e}"))?;
+                tick(progress, (k as f64 + (i + 1) as f64 / nf as f64) / n as f64)?;
+            }
+            w = p.frames[0].width;
+            h = p.frames[0].height;
+            out.notes.push(format!("Animação com {nf} quadros."));
+        } else {
+            let f = &p.frames[0];
+            let data = encode_still(&f.rgba, f.width, f.height, fmt.id, o.quality, o.background)?;
+            write(&path, &data)?;
+            (w, h) = (f.width, f.height);
+            if p.frames.len() > 1 {
+                out.notes.push(format!("{} é uma animação: só o primeiro quadro foi salvo em {}.", file_name(input), fmt.name));
+            }
+            if p.has_alpha && matches!(fmt.id, "jpg" | "bmp") {
+                out.notes.push(format!("{} não tem transparência: o fundo ficou branco.", fmt.name));
+            }
+        }
+        out.check = verify_image(&path, if fmt.id == "ico" { None } else { Some((w, h)) })?;
+        out.files.push(path);
+        tick(progress, (k + 1) as f64 / n as f64)?;
+    }
+    if n > 1 {
+        out.check = format!("Conferidas: {} imagens", n);
+    }
+    Ok(out)
+}
+
+/// ppp para a imagem caber numa folha A4 (lado maior ~29,7 cm).
+fn page_dpi(w: u32, h: u32) -> f64 {
+    (w.max(h) as f64 / 11.69).clamp(96.0, 600.0)
+}
+
+fn images_to_pdf(task: &Task, progress: Progress) -> Result<Outcome> {
+    let o = &task.options;
+    let n = task.inputs.len();
+    let mut out = Outcome::default();
+    let groups: Vec<Vec<&PathBuf>> = if o.merge_pdf { vec![task.inputs.iter().collect()] } else { task.inputs.iter().map(|p| vec![p]).collect() };
+    let total = n.max(1) as f64;
+    let mut done = 0usize;
+    for (g, group) in groups.iter().enumerate() {
+        let mut w = PdfWriter::new()?;
+        for input in group {
+            let p = load_photo(input, o.max_side)?;
+            let f = &p.frames[0];
+            let rgba = if opaque(&f.rgba) { f.rgba.clone() } else { flatten(&f.rgba, o.background).chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect() };
+            let img = crate::Image::from_rgba(f.width, f.height, &rgba)?;
+            // fotos (JPEG, HEIC...) vão em JPEG de alta qualidade; o resto sem perda
+            let photo_like = matches!(p.format.as_str(), "JPEG" | "HEIC" | "HEIF" | "AVIF" | "RAW" | "JXL" | "JXR");
+            let jq = if o.quality == 0 || !photo_like { 0 } else if o.quality == 1 { 92 } else { 80 };
+            w.add_image(&img, page_dpi(f.width, f.height), jq, 0)?;
+            done += 1;
+            tick(progress, done as f64 / total * 0.95)?;
+        }
+        // separados: cada PDF leva o nome da sua imagem
+        let path = if groups.len() > 1 {
+            let stem = group[0].file_stem().map(|s| super::sanitize_stem(&s.to_string_lossy())).unwrap_or_else(|| format!("{} {}", task.stem, g + 1));
+            super::unique_path(&task.out_dir, &format!("{stem}.pdf"))
+        } else {
+            out_path(task, "pdf", "")
+        };
+        w.save(&path)?;
+        let doc = PdfDoc::open(&path, None).map_err(|e| format!("A conversão terminou, mas o PDF gerado não abre: {}", e.message))?;
+        if doc.page_count() != group.len() {
+            return Err(format!("O PDF gerado tem {} página(s) em vez de {}.", doc.page_count(), group.len()));
+        }
+        out.check = format!("Conferido: {} página(s)", doc.page_count());
+        out.files.push(path);
+    }
+    if o.merge_pdf && n > 1 {
+        out.notes.push(format!("{n} imagens juntadas num PDF, uma por página."));
+    }
+    tick(progress, 1.0)?;
+    Ok(out)
+}
+
+fn animation_to_mp4(task: &Task, progress: Progress) -> Result<Outcome> {
+    use crate::vedit::media::{Writer, WriterOptions};
+    media::engine()?;
+    let o = &task.options;
+    let p = load_photo(&task.inputs[0], if o.max_side > 0 { o.max_side } else { 1920 })?;
+    let f0 = &p.frames[0];
+    let (w, h) = (f0.width + f0.width % 2, f0.height + f0.height % 2);
+    let fps = 30u32;
+    let out = out_path(task, "mp4", "");
+    let crf = [18, 22, 27][o.quality.min(2) as usize];
+    let mut wr = Writer::create(&out, &WriterOptions { width: w, height: h, fps_num: fps, fps_den: 1, hevc: false, crf, speed: 1, audio_kbps: 0, ..Default::default() })?;
+    let nf = p.frames.len();
+    let mut total_ms = 0u64;
+    let mut written = 0u64;
+    for (i, f) in p.frames.iter().enumerate() {
+        // quadro sobre o fundo, com borda repetida se a largura/altura for ímpar
+        let flat = flatten(&f.rgba, o.background);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            let sy = y.min(f.height - 1);
+            for x in 0..w {
+                let sx = x.min(f.width - 1);
+                let s = ((sy * f.width + sx) * 3) as usize;
+                let d = ((y * w + x) * 4) as usize;
+                px[d..d + 3].copy_from_slice(&flat[s..s + 3]);
+                px[d + 3] = 255;
+            }
+        }
+        total_ms += f.delay_ms.max(20) as u64;
+        let until = (total_ms * fps as u64).div_ceil(1000).max(written + 1);
+        while written < until {
+            wr.video(&px)?;
+            written += 1;
+        }
+        tick(progress, (i + 1) as f64 / nf as f64 * 0.95)?;
+    }
+    wr.finish()?;
+    let got = media::probe(&out).map_err(|e| format!("A conversão terminou, mas o vídeo gerado não abre: {e}"))?;
+    if !got.has_video {
+        return Err("O vídeo gerado não tem imagem.".into());
+    }
+    Ok(Outcome {
+        files: vec![out],
+        notes: vec![format!("{nf} quadros da animação em {} de vídeo a {fps} q/s.", duration_label(total_ms as i64 * 1000))],
+        check: format!("Conferido: {}, {}×{}", duration_label(got.duration_us), got.width, got.height),
+    })
+}
+
+// ------------------------------------------------------------------ PDF
+
+fn open_pdf(path: &Path) -> Result<PdfDoc> {
+    PdfDoc::open(path, None).map_err(|e| if e.needs_password { "O PDF está protegido por senha; tire a senha no FiPDF antes de converter.".to_string() } else { e.message })
+}
+
+fn pdf_to_images(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    let o = &task.options;
+    let doc = open_pdf(&task.inputs[0])?;
+    let n = doc.page_count();
+    if n == 0 {
+        return Err("O PDF não tem páginas.".into());
+    }
+    let dpi = if o.pdf_dpi > 0 { o.pdf_dpi as f64 } else { [300.0, 200.0, 120.0][o.quality.min(2) as usize] };
+    let digits = n.to_string().len();
+    let mut out = Outcome::default();
+    for i in 0..n {
+        let img = doc.render_dpi(i, dpi)?;
+        let (w, h) = (img.width(), img.height());
+        let data = encode_still(img.pixels(), w, h, fmt.id, o.quality, o.background)?;
+        let suffix = if n > 1 { format!(" - página {:0digits$}", i + 1) } else { String::new() };
+        let path = out_path(task, fmt.ext, &suffix);
+        write(&path, &data)?;
+        out.files.push(path);
+        tick(progress, (i + 1) as f64 / n as f64 * 0.97)?;
+    }
+    // confere a primeira e a última
+    verify_image(&out.files[0], None)?;
+    verify_image(out.files.last().unwrap(), None)?;
+    out.check = format!("Conferido: {} imagem(ns) a {} ppp", n, dpi as u32);
+    Ok(out)
+}
+
+fn pdf_to_text(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    let tf = match fmt.id {
+        "md" => clip::TextFormat::Md,
+        "html" => clip::TextFormat::Html,
+        "rtf" => clip::TextFormat::Rtf,
+        _ => clip::TextFormat::Txt,
+    };
+    let doc = open_pdf(&task.inputs[0])?;
+    drop(doc);
+    let ses = edit::Session::open(&task.inputs[0], None)?;
+    let n = ses.page_count();
+    let mut all: Vec<extract::Piece> = Vec::new();
+    let mut first: Option<edit::PageInfo> = None;
+    let mut empty = Vec::new();
+    for page in 0..n {
+        let (info, blocks) = ses.blocks(page).unwrap_or_default();
+        let sel: Vec<usize> = (0..blocks.len()).collect();
+        let p = extract::pieces(&info, &blocks, &sel);
+        if !p.iter().any(|x| matches!(x, extract::Piece::Para(_) | extract::Piece::Table(_))) {
+            empty.push(page + 1);
+        }
+        if page > 0 {
+            all.push(extract::Piece::PageBreak);
+        }
+        all.extend(p);
+        first.get_or_insert(edit::PageInfo { width: info.width, height: info.height, ..Default::default() });
+        tick(progress, (page + 1) as f64 / n.max(1) as f64 * 0.95)?;
+    }
+    if empty.len() == n {
+        return Err("O PDF não tem texto (deve ser digitalizado). Use \"Reconhecer texto\" no FiPDF antes de converter.".into());
+    }
+    let data = clip::text_bytes(&first.unwrap_or_default(), &all, tf);
+    let path = out_path(task, fmt.ext, "");
+    write(&path, &data)?;
+    let mut out = Outcome { files: vec![path], ..Default::default() };
+    out.notes.push("O texto foi reconstruído a partir do PDF: a disposição da página pode mudar.".into());
+    if !empty.is_empty() {
+        out.notes.push(format!("{} página(s) sem texto (digitalizadas?) ficaram de fora.", empty.len()));
+    }
+    let chars = String::from_utf8_lossy(&data).chars().count();
+    out.check = format!("Conferido: {} página(s), {} caracteres", n, chars);
+    Ok(out)
+}
+
+// ------------------------------------------------------------------ legendas
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cue {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+}
+
+/// Texto de um arquivo de legenda: UTF-8 (com ou sem BOM) ou, se não for
+/// UTF-8 válido, Windows-1252/Latin-1 (comum em legendas antigas em português).
+pub fn decode_text(data: &[u8]) -> String {
+    let d = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
+    match std::str::from_utf8(d) {
+        Ok(s) => s.to_string(),
+        Err(_) => d.iter().map(|&b| cp1252(b)).collect(),
+    }
+}
+
+fn cp1252(b: u8) -> char {
+    const HI: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—',
+        '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+    ];
+    if (0x80..0xA0).contains(&b) {
+        HI[(b - 0x80) as usize]
+    } else {
+        b as char
+    }
+}
+
+fn parse_time(s: &str) -> Option<i64> {
+    let s = s.trim().replace(',', ".");
+    let s = s.split_whitespace().next()?;
+    let (hms, ms) = s.split_once('.').unwrap_or((s, "0"));
+    let parts: Vec<&str> = hms.split(':').collect();
+    let (h, m, sec) = match parts.as_slice() {
+        [h, m, s] => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?, s.parse::<i64>().ok()?),
+        [m, s] => (0, m.parse::<i64>().ok()?, s.parse::<i64>().ok()?),
+        _ => return None,
+    };
+    let ms: String = ms.chars().take(3).collect();
+    let frac = format!("{ms:0<3}").parse::<i64>().ok()?;
+    Some(((h * 60 + m) * 60 + sec) * 1000 + frac)
+}
+
+pub fn parse_subtitles(text: &str) -> Vec<Cue> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut cues = Vec::new();
+    for block in text.split("\n\n") {
+        let lines: Vec<&str> = block.lines().collect();
+        let Some(i) = lines.iter().position(|l| l.contains("-->")) else { continue };
+        let Some((a, b)) = lines[i].split_once("-->") else { continue };
+        let (Some(s), Some(e)) = (parse_time(a), parse_time(b)) else { continue };
+        let body = lines[i + 1..].join("\n").trim().to_string();
+        if body.is_empty() {
+            continue;
+        }
+        cues.push(Cue { start_ms: s, end_ms: e.max(s), text: body });
+    }
+    cues
+}
+
+fn stamp(ms: i64, sep: char) -> String {
+    let ms = ms.max(0);
+    format!("{:02}:{:02}:{:02}{sep}{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+}
+
+pub fn write_srt(cues: &[Cue]) -> String {
+    let mut s = String::new();
+    for (i, c) in cues.iter().enumerate() {
+        s += &format!("{}\n{} --> {}\n{}\n\n", i + 1, stamp(c.start_ms, ','), stamp(c.end_ms, ','), c.text);
+    }
+    s
+}
+
+pub fn write_vtt(cues: &[Cue]) -> String {
+    let mut s = String::from("WEBVTT\n\n");
+    for c in cues {
+        s += &format!("{} --> {}\n{}\n\n", stamp(c.start_ms, '.'), stamp(c.end_ms, '.'), c.text);
+    }
+    s
+}
+
+fn strip_tags(s: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for ch in s.chars() {
+        match ch {
+            '<' | '{' => depth += 1,
+            '>' | '}' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn subtitles(task: &Task, fmt: &formats::Format) -> Result<Outcome> {
+    let data = std::fs::read(&task.inputs[0]).map_err(|e| format!("Não foi possível ler a legenda: {e}"))?;
+    if data.len() > 50 << 20 {
+        return Err("Arquivo de legenda grande demais.".into());
+    }
+    let cues = parse_subtitles(&decode_text(&data));
+    if cues.is_empty() {
+        return Err("Nenhuma fala encontrada na legenda (o arquivo é SRT ou WebVTT?).".into());
+    }
+    let text = match fmt.id {
+        "vtt" => write_vtt(&cues),
+        "srt" => write_srt(&cues),
+        _ => cues.iter().map(|c| strip_tags(&c.text)).collect::<Vec<_>>().join("\n") + "\n",
+    };
+    let path = out_path(task, fmt.ext, "");
+    write(&path, text.as_bytes())?;
+    let back = parse_subtitles(&text);
+    if fmt.id != "txt" && back.len() != cues.len() {
+        return Err("A legenda gerada não confere com a original.".into());
+    }
+    Ok(Outcome { files: vec![path], notes: vec!["Texto salvo em UTF-8.".into()], check: format!("Conferido: {} falas", cues.len()) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subtitles_roundtrip() {
+        let srt = "1\r\n00:00:01,500 --> 00:00:03,000\r\nOlá, <i>mundo</i>\r\n\r\n2\r\n00:01:02,000 --> 00:01:04,250\r\nSegunda\r\nlinha\r\n";
+        let cues = parse_subtitles(srt);
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[1].start_ms, 62_000);
+        let vtt = write_vtt(&cues);
+        assert!(vtt.starts_with("WEBVTT"));
+        assert_eq!(parse_subtitles(&vtt), cues);
+        assert_eq!(parse_subtitles(&write_srt(&cues)), cues);
+        assert_eq!(strip_tags(&cues[0].text), "Olá, mundo");
+        assert_eq!(parse_time("01:02.5"), Some(62_500));
+        // legenda antiga em Latin-1
+        assert_eq!(decode_text(b"Ol\xe1, a\xe7\xe3o"), "Olá, ação");
+    }
+
+    #[test]
+    fn encode_every_image_format() {
+        let (w, h) = (37u32, 21u32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        for (i, p) in px.chunks_exact_mut(4).enumerate() {
+            p.copy_from_slice(&[(i * 7) as u8, (i * 3) as u8, 200, if i % 5 == 0 { 128 } else { 255 }]);
+        }
+        for id in ["png", "jpg", "webp", "bmp", "tiff", "tga", "qoi", "gif", "ico"] {
+            let d = encode_still(&px, w, h, id, 1, [255, 255, 255]).unwrap();
+            // TGA não tem assinatura: o formato vem da extensão (como em photo::load)
+            let img = if id == "tga" {
+                image::load_from_memory_with_format(&d, image::ImageFormat::Tga)
+            } else {
+                image::load_from_memory(&d)
+            }
+            .unwrap_or_else(|e| panic!("{id}: {e}"));
+            let (ew, eh) = if id == "ico" { (256, 256) } else { (w, h) };
+            assert!(img.width() == ew && img.height() == eh || id == "ico", "{id}: {}×{}", img.width(), img.height());
+        }
+    }
+}
