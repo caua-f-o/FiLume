@@ -75,8 +75,18 @@ impl Reader {
 
     /// Quadro exibido em `t_us`, reduzido para caber em `max_w` × `max_h`.
     pub fn frame(&mut self, t_us: i64, max_w: u32, max_h: u32, hq: bool) -> Result<(Frame, i64)> {
-        let (mw, mh) = (max_w.max(2) as i32, max_h.max(2) as i32);
+        // o quadro só é reduzido, nunca ampliado: a caixa não precisa passar do
+        // tamanho do vídeo (senão uma caixa "sem limite" reservaria gigabytes)
+        let (mut sw, mut sh) = (self.info.width, self.info.height);
+        if self.info.rotation.rem_euclid(180) == 90 {
+            std::mem::swap(&mut sw, &mut sh);
+        }
+        let (bw, bh) = if sw > 0 && sh > 0 { (max_w.min(sw), max_h.min(sh)) } else { (max_w.min(16384), max_h.min(16384)) };
+        let (mw, mh) = (bw.max(2) as i32, bh.max(2) as i32);
         let cap = (mw as usize) * (mh as usize) * 4;
+        if cap > i32::MAX as usize {
+            return Err(format!("Quadro grande demais ({mw}×{mh})."));
+        }
         let mut px = vec![0u8; cap];
         let (mut w, mut h, mut pts) = (0i32, 0i32, 0i64);
         let r = unsafe {

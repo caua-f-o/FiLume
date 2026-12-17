@@ -40,8 +40,9 @@ Instalados pela central (Apps › Componentes):
   FiIMG.exe         Visualizador de fotos e imagens: JPEG, PNG, HEIC, WebP,
                     AVIF, GIF/WebP/PNG animados, TIFF, BMP, ICO, SVG, PSD,
                     JPEG XL, RAW de câmera e outros. Veja "FIIMG" abaixo.
-  FiConverter.exe   Conversor de arquivos: vídeo, áudio, imagem, PDF e
-                    legenda para outros formatos, com segurança. Veja
+  FiConverter.exe   Conversor de arquivos: vídeo, áudio, imagem, PDF,
+                    legenda, texto, planilha e compactado para outros
+                    formatos, com segurança. Veja
                     "FICONVERTER" abaixo.
   engines\mpv\      Motor de vídeo do FiPlay (libmpv, GPLv2+).
   engines\whisper\  Reconhecimento de fala da legenda automática do FiPlay
@@ -588,7 +589,8 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
 -----------------------------------
   Solte arquivos na janela (ou clique na área central / Ctrl+O). Pastas
   soltas entram com os arquivos de dentro. À direita, escolha o formato de
-  destino de cada tipo (vídeos, áudios, imagens, animações, PDFs, legendas);
+  destino de cada tipo (vídeos, áudios, imagens, animações, PDFs, legendas,
+  textos, planilhas, compactados);
   o FiConverter só mostra destinos que fazem sentido para aquele tipo e
   marca cada um como:
     sem perda      nada se perde (troca de contêiner, formato sem perda);
@@ -603,14 +605,38 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
                formato aceita.
     Áudio      MP3, M4A (AAC), OGG (Vorbis), Opus, FLAC, M4A (ALAC), WAV,
                AIFF, WMA.
-    Imagem     PNG, JPG, WebP, PDF, BMP, TIFF, GIF, ICO (16 a 256 px), TGA,
-               QOI. Várias imagens para PDF podem virar um PDF só (uma por
+    Imagem     PNG, JPG, WebP, WebP (menor, com perda), PDF, BMP, TIFF, GIF,
+               ICO (16 a 256 px), TGA, QOI. Lê também HEIC e AVIF. Várias imagens para PDF podem virar um PDF só (uma por
                página). Fotos JPEG vão para o PDF sem recodificar.
     Animação   GIF/WebP/PNG animados para MP4, GIF, PDF ou imagem (1º quadro).
     PDF        Imagens por página (PNG/JPG em 300, 200 ou 120 ppp) ou texto
                (TXT, Markdown, HTML, RTF).
     Legenda    SRT, WebVTT ou texto (legendas antigas em Latin-1 são lidas
                e salvas em UTF-8).
+    Texto      Markdown, HTML e TXT para PDF, Word (DOCX), HTML, Markdown,
+               RTF ou TXT. Títulos, negrito/itálico, listas (inclusive de
+               tarefas), citações, código, tabelas e links são mantidos.
+               O PDF usa as fontes padrão do PDF: letras fora do alfabeto
+               latino (chinês, emojis) viram "?" e o aviso diz quantas;
+               para mantê-las, converta para DOCX. TXT em ANSI antigo
+               (Windows-1252) é reconhecido.
+    Planilha   XLSX, XLS, XLSB, ODS e CSV para Excel (XLSX), ODS, CSV, PDF,
+               HTML ou Markdown. Valores, datas e folhas vão juntos; de XLSX
+               para XLSX/ODS as fórmulas também. Cores, bordas, gráficos e
+               macros não são levados. CSV: o separador é descoberto
+               sozinho; números e datas no padrão brasileiro são
+               reconhecidos e códigos com zero à esquerda (CEP, CPF) ficam
+               como texto. A saída CSV usa ";" e vírgula decimal (abre
+               direto no Excel brasileiro); uma planilha com várias folhas
+               gera um CSV por folha. PDF deita a página quando há muitas
+               colunas.
+    Compactado ZIP, 7z, TAR, TAR.GZ, TAR.XZ, TAR.BZ2 e GZ/BZ2/XZ de um
+               arquivo para ZIP, 7z, TAR.GZ ou TAR.XZ, sem extrair nada no
+               disco. Pastas e datas são mantidas; atalhos simbólicos e
+               nomes perigosos ("..\", caminhos absolutos) são descartados
+               e contados no aviso. "Bombas" (compactados que se expandem
+               de forma absurda) são interrompidas. RAR não é aceito (o
+               formato é fechado). Arquivos protegidos por senha também não.
   Opções: qualidade (Máxima, Equilibrada, Menor arquivo), tamanho máximo,
   remover metadados (vídeo/áudio), juntar imagens num PDF e onde salvar
   (pasta do original ou outra pasta).
@@ -625,8 +651,8 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
     * O resultado é conferido (duração, tamanho, páginas, imagem que abre)
       antes de ir para a pasta de destino. Nada é sobrescrito: se o nome já
       existe, ganha (2), (3)... O arquivo original nunca é alterado.
-  Próximas etapas previstas: planilhas, documentos do Office (com um módulo
-  opcional), arquivos compactados e livros MOBI.
+  Próximas etapas previstas: PDF para Word, documentos do Office (com um
+  módulo opcional) e livros MOBI.
 
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------
@@ -1071,7 +1097,11 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   Fonte Inter (SIL OFL 1.1) · fontes padrão do egui (Ubuntu Font Licence,
   Hack, Noto Emoji OFL) · stb_image (domínio público/MIT)
   egui/eframe e demais crates Rust (MIT/Apache-2.0 e outras permissivas;
-  lista completa em Rust-crates-LICENCAS.txt)
+  lista completa em Rust-crates-LICENCAS.txt), entre eles os do
+  FiConverter: calamine, rust_xlsxwriter, quick-xml, pulldown-cmark,
+  zip, sevenz-rust2, lzma-rust2, tar, flate2, bzip2/libbz2-rs-sys
+  · libwebp (BSD-3-Clause, embutido no FiConverter;
+  LICENCA-libwebp.txt)
   Motor de PDF: qpdf (Apache-2.0) · libjpeg-turbo (IJG/BSD-3-Clause)
   · zlib (zlib) · HarfBuzz (MIT), embutidos no FiPDF.
   Fontes do editor (pasta fonts\): Liberation, Carlito e Caladea (SIL OFL

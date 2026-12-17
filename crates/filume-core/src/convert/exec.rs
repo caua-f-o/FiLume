@@ -79,7 +79,7 @@ pub struct Outcome {
 
 type Progress<'a> = &'a mut dyn FnMut(f64) -> bool;
 
-const CANCELLED: &str = "\u{1}cancelado";
+pub(crate) const CANCELLED: &str = "\u{1}cancelado";
 
 /// Converte. `Ok(None)` = cancelado.
 pub fn run(task: &Task, progress: Progress) -> Result<Option<Outcome>> {
@@ -100,6 +100,9 @@ pub fn run(task: &Task, progress: Progress) -> Result<Option<Outcome>> {
         (Family::Pdf, "png" | "jpg") => pdf_to_images(task, fmt, progress),
         (Family::Pdf, _) => pdf_to_text(task, fmt, progress),
         (Family::Subtitle, _) => subtitles(task, fmt),
+        (Family::Text, _) => text_document(task, fmt, progress),
+        (Family::Spreadsheet, _) => spreadsheet(task, fmt, progress),
+        (Family::Archive, _) => archive_convert(task, fmt, progress),
     };
     match r {
         Err(e) if e == CANCELLED => Ok(None),
@@ -310,6 +313,15 @@ pub fn encode_still(rgba: &[u8], w: u32, h: u32, id: &str, quality: u8, bg: [u8;
         }
         "webp" => {
             image::codecs::webp::WebPEncoder::new_lossless(&mut buf).write_image(rgba, w, h, C::Rgba8).map_err(err)?;
+        }
+        "webpq" => {
+            // WebP com perda (libwebp); sem canal alfa quando a imagem é opaca
+            let q = [90.0, 80.0, 70.0][quality.min(2) as usize];
+            let mem = if solid { webp::Encoder::from_rgb(&rgb_of(rgba), w, h).encode(q) } else { webp::Encoder::from_rgba(rgba, w, h).encode(q) };
+            if mem.is_empty() {
+                return Err("Falha ao gravar a imagem em WebP.".into());
+            }
+            buf = mem.to_vec();
         }
         "bmp" => {
             image::codecs::bmp::BmpEncoder::new(&mut buf).write_image(&flatten(rgba, bg), w, h, C::Rgb8).map_err(err)?;
@@ -664,6 +676,181 @@ fn pdf_to_text(task: &Task, fmt: &formats::Format, progress: Progress) -> Result
     let chars = String::from_utf8_lossy(&data).chars().count();
     out.check = format!("Conferido: {} página(s), {} caracteres", n, chars);
     Ok(out)
+}
+
+// ------------------------------------------------------------------ documentos de texto
+
+use super::{archive, doc, sheet, textpdf};
+
+/// Lê TXT, Markdown ou HTML.
+fn read_text_doc(path: &Path) -> Result<doc::Doc> {
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size > 64 << 20 {
+        return Err("O arquivo de texto é grande demais para converter (mais de 64 MB).".into());
+    }
+    let data = std::fs::read(path).map_err(|e| format!("Não foi possível ler o arquivo: {e}"))?;
+    let text = decode_text(&data);
+    let title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let head = text.trim_start().get(..15.min(text.trim_start().len())).unwrap_or("").to_ascii_lowercase();
+    Ok(match ext.as_str() {
+        "md" | "markdown" => doc::from_markdown(&text, &title),
+        "html" | "htm" => doc::from_html(&text, &title),
+        _ if head.starts_with("<!doctype html") || head.starts_with("<html") => doc::from_html(&text, &title),
+        _ => doc::from_txt(&text, &title),
+    })
+}
+
+/// Grava o documento no formato pedido e confere a saída.
+fn write_doc(d: &doc::Doc, fmt: &formats::Format, path: &Path, layout: textpdf::PdfLayout, notes: &mut Vec<String>) -> Result<String> {
+    match fmt.id {
+        "pdf" => {
+            let (data, pages, missing) = textpdf::render(d, layout)?;
+            write(path, &data)?;
+            let pdf = PdfDoc::open(path, None).map_err(|e| format!("A conversão terminou, mas o PDF gerado não abre: {}", e.message))?;
+            if pdf.page_count() != pages {
+                return Err(format!("O PDF gerado tem {} página(s) em vez de {pages}.", pdf.page_count()));
+            }
+            if missing > 0 {
+                notes.push(format!("{missing} caractere(s) fora do alfabeto latino (ex.: chinês, emojis) viraram \"?\" no PDF. Converta para DOCX para mantê-los."));
+            }
+            Ok(format!("Conferido: {pages} página(s)"))
+        }
+        "docx" => {
+            let data = doc::to_docx(d)?;
+            doc::check_package(&data, &["word/document.xml", "word/styles.xml", "[Content_Types].xml"])?;
+            write(path, &data)?;
+            Ok(format!("Conferido: {} parágrafo(s) e tabela(s)", d.blocks.len()))
+        }
+        id => {
+            let text = match id {
+                "html" => doc::to_html(d),
+                "md" => doc::to_markdown(d),
+                "rtf" => doc::to_rtf(d),
+                _ => doc::to_txt(d),
+            };
+            write(path, text.as_bytes())?;
+            Ok(format!("Conferido: {} caracteres", text.chars().count()))
+        }
+    }
+}
+
+fn text_document(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    let d = read_text_doc(&task.inputs[0])?;
+    if d.blocks.is_empty() {
+        return Err("O arquivo não tem texto para converter.".into());
+    }
+    tick(progress, 0.4)?;
+    let mut out = Outcome { notes: d.notes.clone(), ..Default::default() };
+    let path = out_path(task, fmt.ext, "");
+    out.check = write_doc(&d, fmt, &path, textpdf::PdfLayout::default(), &mut out.notes)?;
+    if fmt.id == "txt" {
+        out.notes.push("Só o texto foi mantido; negrito, links e títulos viram texto simples.".into());
+    }
+    out.files.push(path);
+    tick(progress, 1.0)?;
+    Ok(out)
+}
+
+// ------------------------------------------------------------------ planilhas
+
+fn spreadsheet(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    let input = &task.inputs[0];
+    let book = sheet::read(input)?;
+    tick(progress, 0.3)?;
+    let mut out = Outcome { notes: book.notes.clone(), ..Default::default() };
+    let cells_in: usize = book.sheets.iter().map(|s| s.cells()).sum();
+    match fmt.id {
+        "xlsx" | "ods" => {
+            let (data, notes) = if fmt.id == "xlsx" { sheet::to_xlsx(&book)? } else { sheet::to_ods(&book)? };
+            out.notes.extend(notes);
+            let path = out_path(task, fmt.ext, "");
+            write(&path, &data)?;
+            tick(progress, 0.8)?;
+            // conferência: abre de novo e conta folhas e células
+            let back = sheet::read(&path).map_err(|e| format!("A planilha gerada não abre: {e}"))?;
+            let cells_out: usize = back.sheets.iter().map(|s| s.cells()).sum();
+            let formulas: usize = book.sheets.iter().map(|s| s.formulas.iter().flatten().filter(|f| f.is_some()).count()).sum();
+            if back.sheets.len() != book.sheets.len() || cells_out + formulas < cells_in {
+                return Err(format!("A planilha gerada não confere: {} folha(s) e {cells_out} célula(s) em vez de {} e {cells_in}.", back.sheets.len(), book.sheets.len()));
+            }
+            out.check = format!("Conferido: {} folha(s), {cells_out} célula(s)", back.sheets.len());
+            out.files.push(path);
+        }
+        "csv" => {
+            let many = book.sheets.len() > 1;
+            for (i, sh) in book.sheets.iter().enumerate() {
+                let path = if many {
+                    super::unique_path(&task.out_dir, &format!("{} - {}.csv", task.stem, super::sanitize_stem(&sh.name)))
+                } else {
+                    out_path(task, "csv", "")
+                };
+                write(&path, &sheet::to_csv(sh))?;
+                out.files.push(path);
+                tick(progress, 0.3 + 0.7 * (i + 1) as f64 / book.sheets.len() as f64)?;
+            }
+            if many {
+                out.notes.push(format!("CSV guarda uma folha só: {} arquivos, um por folha.", book.sheets.len()));
+            }
+            out.notes.push("Separador ponto e vírgula e vírgula decimal (padrão do Excel em português), em UTF-8.".into());
+            out.check = format!("Conferido: {cells_in} célula(s)");
+        }
+        _ => {
+            let max = if fmt.id == "pdf" { 300_000 } else { 2_000_000 };
+            let title = input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let (d, dropped) = sheet::to_doc(&book, &title, max);
+            if dropped > 0 {
+                out.notes.push(format!("{dropped} linha(s) ficaram de fora (planilha grande demais para {}).", fmt.name));
+            }
+            let cols = book.sheets.iter().map(|s| s.rows.iter().map(|r| r.len()).max().unwrap_or(0)).max().unwrap_or(0);
+            let layout = textpdf::PdfLayout {
+                landscape: cols > 6,
+                table_size: match cols {
+                    0..=6 => 9.5,
+                    7..=10 => 8.5,
+                    11..=15 => 7.0,
+                    _ => 6.0,
+                },
+            };
+            let path = out_path(task, fmt.ext, "");
+            out.check = write_doc(&d, fmt, &path, layout, &mut out.notes)?;
+            out.files.push(path);
+        }
+    }
+    if book.from_office && fmt.id != "xlsx" && fmt.id != "ods" {
+        out.notes.push("A formatação das células (cores, moeda, porcentagem) não é levada; os valores, sim.".into());
+    } else if book.from_office {
+        out.notes.push("Valores, datas e folhas foram mantidos; cores, bordas, gráficos e macros não são levados.".into());
+    }
+    tick(progress, 1.0)?;
+    Ok(out)
+}
+
+// ------------------------------------------------------------------ compactados
+
+fn archive_convert(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    let input = &task.inputs[0];
+    let stem = task.stem.strip_suffix(".tar").unwrap_or(&task.stem);
+    let path = task.out_dir.join(format!("{stem}.{}", fmt.ext));
+    let c = archive::convert(input, fmt.id, &path, task.options.quality, &mut *progress)?;
+    tick(progress, 0.96)?;
+    let (files, bytes) = archive::verify(&path)?;
+    let s = &c.stats;
+    if files != s.files || bytes != s.bytes {
+        return Err(format!("O compactado gerado não confere: {files} arquivo(s) e {bytes} bytes em vez de {} e {}.", s.files, s.bytes));
+    }
+    let mut notes = vec![format!("{} arquivo(s) e {} pasta(s), sem extrair nada no disco.", s.files, s.dirs)];
+    if s.links > 0 {
+        notes.push(format!("{} atalho(s)/link(s) simbólico(s) ficaram de fora por segurança.", s.links));
+    }
+    if s.bad_names > 0 {
+        notes.push(format!("{} item(ns) com nome inválido ficaram de fora.", s.bad_names));
+    }
+    if s.renamed > 0 {
+        notes.push(format!("{} arquivo(s) com nome repetido ganharam \" (2)\" no nome.", s.renamed));
+    }
+    let mb = bytes as f64 / 1_048_576.0;
+    Ok(Outcome { files: vec![path], notes, check: format!("Conferido: {files} arquivo(s), {mb:.1} MB lidos de volta sem erro") })
 }
 
 // ------------------------------------------------------------------ legendas

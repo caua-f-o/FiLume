@@ -58,9 +58,9 @@ impl Limits {
         use super::Family::*;
         let memory_mb = match f {
             Video => 6144,
-            Audio | Subtitle => 2048,
+            Audio | Subtitle | Text | Archive => 2048,
             Image | Animation => 4096,
-            Pdf => 3072,
+            Pdf | Spreadsheet => 3072,
         };
         Limits { memory_mb, cpu_seconds: 0, stall: Duration::from_secs(300) }
     }

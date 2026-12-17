@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 const APP_TITLE: &str = "FiConverter";
 const PANEL_W: f32 = 372.0;
-const FAMILIES: [Family; 6] = [Family::Video, Family::Audio, Family::Image, Family::Animation, Family::Pdf, Family::Subtitle];
+const FAMILIES: [Family; 9] = Family::ALL;
 
 fn file_name(p: &Path) -> String {
     p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
@@ -34,6 +34,9 @@ fn family_icon(f: Family) -> &'static str {
         Family::Animation => icons::PHOTO_VIDEO,
         Family::Pdf => icons::FILE_PDF,
         Family::Subtitle => icons::SUBTITLES,
+        Family::Text => icons::FILE_TEXT,
+        Family::Spreadsheet => icons::TABLE,
+        Family::Archive => icons::FILE_ZIP,
     }
 }
 
@@ -45,6 +48,9 @@ fn family_plural(f: Family) -> &'static str {
         Family::Animation => "Animações",
         Family::Pdf => "PDFs",
         Family::Subtitle => "Legendas",
+        Family::Text => "Textos",
+        Family::Spreadsheet => "Planilhas",
+        Family::Archive => "Compactados",
     }
 }
 
@@ -56,6 +62,9 @@ fn family_key(f: Family) -> &'static str {
         Family::Animation => "animation",
         Family::Pdf => "pdf",
         Family::Subtitle => "subtitle",
+        Family::Text => "text",
+        Family::Spreadsheet => "sheet",
+        Family::Archive => "archive",
     }
 }
 
@@ -68,6 +77,9 @@ fn default_target(f: Family) -> &'static str {
         Family::Animation => "mp4",
         Family::Pdf => "png",
         Family::Subtitle => "srt",
+        Family::Text => "pdf",
+        Family::Spreadsheet => "xlsx",
+        Family::Archive => "zip",
     }
 }
 
@@ -500,6 +512,9 @@ impl ConvApp {
                 (Family::Image, "PNG, JPG, WebP, PDF, TIFF, ICO e outros"),
                 (Family::Pdf, "Imagens por página ou texto"),
                 (Family::Subtitle, "SRT, WebVTT ou texto"),
+                (Family::Text, "Markdown, HTML e TXT para PDF, Word e outros"),
+                (Family::Spreadsheet, "Excel, ODS e CSV entre si, PDF ou HTML"),
+                (Family::Archive, "ZIP, 7z, TAR.GZ e TAR.XZ entre si"),
             ] {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(family_icon(f)).font(font(18.0)).color(p.primary));
@@ -570,6 +585,39 @@ impl ConvApp {
         let lossless_target = matches!(target.as_str(), "flac" | "alac" | "wav" | "aiff" | "png" | "webp" | "bmp" | "tiff" | "tga" | "qoi" | "srt" | "vtt" | "txt" | "md" | "html" | "rtf" | "mkv");
         ui.label(widgets::title("Opções", 17.0));
         ui.add_space(4.0);
+        match fam {
+            Family::Text | Family::Spreadsheet => {
+                if let Some(f) = fmt {
+                    ui.label(widgets::muted(ui, f.desc));
+                }
+                ui.add_space(4.0);
+                ui.label(widgets::muted(
+                    ui,
+                    if fam == Family::Text {
+                        "Títulos, listas, tabelas, negrito e links são mantidos. Imagens e endereços externos nunca são baixados."
+                    } else {
+                        "Valores, datas e todas as folhas são mantidos. Macros nunca são executadas nem copiadas."
+                    },
+                ));
+                return;
+            }
+            Family::Archive => {
+                ui.label(RichText::new("Compactação").strong());
+                let mut q = self.quality;
+                if widgets::segmented(ui, &mut q, &[(Quality::Max, "Menor arquivo"), (Quality::Balanced, "Equilibrada"), (Quality::Small, "Mais rápida")]) {
+                    self.quality = q;
+                    let _ = core::settings::set("convert.quality", &(q as u8).to_string());
+                }
+                ui.add_space(8.0);
+                if let Some(f) = fmt {
+                    ui.label(widgets::muted(ui, f.desc));
+                }
+                ui.add_space(4.0);
+                ui.label(widgets::muted(ui, "Os itens passam direto de um compactado para o outro, sem serem extraídos no disco. Atalhos e links simbólicos ficam de fora."));
+                return;
+            }
+            _ => {}
+        }
         let pdf_pages = fam == Family::Pdf && matches!(target.as_str(), "png" | "jpg");
         if !lossless_target || pdf_pages || matches!(fam, Family::Video) {
             ui.label(RichText::new(if pdf_pages { "Resolução das páginas" } else { "Qualidade" }).strong());

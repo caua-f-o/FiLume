@@ -8,9 +8,14 @@
 //!    move para o destino sem sobrescrever nada (nome (2), nome (3)...).
 //!    O original nunca é tocado.
 
+pub mod archive;
+mod base14;
+pub mod doc;
 pub mod exec;
 pub mod formats;
 pub mod media;
+pub mod sheet;
+pub mod textpdf;
 pub mod worker;
 
 pub use exec::{Options, Outcome, Task};
@@ -87,6 +92,12 @@ pub fn inspect(path: &Path) -> Result<Inspect> {
         Kind::Image => Family::Image,
         Kind::Pdf => Family::Pdf,
         _ if matches!(ext.as_str(), "srt" | "vtt") => Family::Subtitle,
+        Kind::Spreadsheet => Family::Spreadsheet,
+        Kind::Text if matches!(ext.as_str(), "txt" | "text" | "md" | "markdown" | "html" | "htm" | "log") => Family::Text,
+        Kind::Archive if info.format == "RAR" || ext == "rar" => {
+            return Err(format!("{name}: RAR é um formato fechado e o FiConverter não consegue abrir. Abra no 7-Zip ou WinRAR e salve em ZIP ou 7z."))
+        }
+        Kind::Archive => Family::Archive,
         _ => {
             return Err(format!(
                 "{name}: {} ainda não pode ser convertido pelo FiConverter.",
@@ -103,8 +114,11 @@ pub fn unique_path(dir: &Path, file: &str) -> PathBuf {
     if !p.exists() {
         return p;
     }
-    let (stem, ext) = match file.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+    let low = file.to_ascii_lowercase();
+    let double = [".tar.gz", ".tar.xz", ".tar.bz2"].iter().find(|e| low.ends_with(*e) && low.len() > e.len());
+    let (stem, ext) = match (double, file.rsplit_once('.')) {
+        (Some(d), _) => (file[..file.len() - d.len()].to_string(), file[file.len() - d.len()..].to_string()),
+        (None, Some((s, e))) if !s.is_empty() => (s.to_string(), format!(".{e}")),
         _ => (file.to_string(), String::new()),
     };
     (2..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap()
@@ -260,6 +274,8 @@ mod tests {
         std::fs::write(d.join("x (2).mp3"), b"1").unwrap();
         assert_eq!(unique_path(&d, "x.mp3"), d.join("x (3).mp3"));
         assert_eq!(unique_path(&d, "y.mp3"), d.join("y.mp3"));
+        std::fs::write(d.join("p.tar.gz"), b"1").unwrap();
+        assert_eq!(unique_path(&d, "p.tar.gz"), d.join("p (2).tar.gz"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

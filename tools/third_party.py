@@ -92,4 +92,11 @@ fonts = next(Path(p["manifest_path"]).parent / "fonts" for p in crates if p["nam
 for src, dst in [("UFL.txt", "Fonte-Ubuntu-UFL.txt"), ("OFL.txt", "Fonte-NotoEmoji-OFL.txt"),
                  ("Hack-Regular.txt", "Fonte-Hack-LICENCA.txt"), ("emoji-icon-font-mit-license.txt", "Fonte-emoji-icon-font-MIT.txt")]:
     shutil.copy(fonts / src, out / dst)
+# código C embutido por crates *-sys (o texto da licença fica em vendor/)
+for p in crates:
+    if p["name"] == "libwebp-sys":
+        v = Path(p["manifest_path"]).parent / "vendor"
+        (out / "LICENCA-libwebp.txt").write_text(
+            "libwebp (embutido no FiConverter via libwebp-sys) — BSD-3-Clause\n\n"
+            + (v / "COPYING").read_text() + "\n\n" + (v / "PATENTS").read_text())
 print(len(crates), "crates,", len(order), "textos de licença distintos")

@@ -4,8 +4,22 @@ da Adobe, distribuídas com o reportlab) e as codificações Standard, WinAnsi e
 MacRoman, usadas pelo Tarjar para posicionar glifos sem /Widths.
 
 Uso: python3 tools/gen_base14.py > core/src/base14.hpp
+     python3 tools/gen_base14.py --rust > crates/filume-core/src/convert/base14.rs
 """
+import sys
 from reportlab.pdfbase import _fontdata as f
+
+if "--rust" in sys.argv:
+    print("//! Gerado por tools/gen_base14.py (--rust): larguras das fontes Helvetica do PDF")
+    print("//! na codificação WinAnsi, em 1/1000 em (métricas AFM da Adobe, via reportlab).")
+    print("//! Courier tem 600 em todos os glifos.\n")
+    print("/// Helvetica, -Bold, -Oblique, -BoldOblique; índice = byte WinAnsi.")
+    print("pub const HELVETICA: [[u16; 256]; 4] = [")
+    for n in ["Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"]:
+        w = f.widthsByFontGlyph[n]
+        print("    [" + ", ".join(str(w.get(g, 0) if g else 0) for g in f.WinAnsiEncoding) + "],")
+    print("];")
+    sys.exit(0)
 
 FONTS = ["Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique",
          "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"]

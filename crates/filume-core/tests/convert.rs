@@ -95,3 +95,49 @@ fn refuses_and_reports_damage() {
     assert!(!dir.join("o").join("musica.wav").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn documents_sheets_and_archives() {
+    let Some((runner, dir)) = setup("d") else { return };
+    let never = AtomicBool::new(false);
+    let out = dir.join("saida");
+    let md = dir.join("nota.md");
+    std::fs::write(&md, "# Título\n\nTexto **forte** com [link](https://exemplo.com).\n\n- a\n- b\n\n| x | y |\n|---|---|\n| 1 | 2 |\n").unwrap();
+    let info = convert::inspect(&md).unwrap();
+    assert_eq!(info.family, Family::Text);
+    for t in ["pdf", "docx", "html", "rtf", "txt"] {
+        let d = convert::convert(&runner, &[md.clone()], Family::Text, t, &Options::default(), &out, "nota", &never, &mut |_| {})
+            .unwrap_or_else(|e| panic!("{t}: {e}"))
+            .unwrap();
+        assert!(d.check.starts_with("Conferido"), "{t}: {}", d.check);
+    }
+    let csv = dir.join("tabela.csv");
+    std::fs::write(&csv, "Nome;Valor;Data\nAna;1.234,5;31/01/2024\nBia;2;01/02/2024\n").unwrap();
+    assert_eq!(convert::inspect(&csv).unwrap().family, Family::Spreadsheet);
+    for t in ["xlsx", "ods", "csv", "pdf", "html", "md"] {
+        let d = convert::convert(&runner, &[csv.clone()], Family::Spreadsheet, t, &Options::default(), &out, "tabela", &never, &mut |_| {})
+            .unwrap_or_else(|e| panic!("{t}: {e}"))
+            .unwrap();
+        assert!(d.check.starts_with("Conferido"), "{t}: {}", d.check);
+    }
+    // o XLSX gerado vira de novo ODS e CSV
+    let xlsx = out.join("tabela.xlsx");
+    let d = convert::convert(&runner, &[xlsx], Family::Spreadsheet, "ods", &Options::default(), &out, "de-xlsx", &never, &mut |_| {}).unwrap().unwrap();
+    assert!(d.check.contains("9 célula"), "{}", d.check);
+    // texto não é compactado: a rota de compactados recusa
+    assert!(convert::convert(&runner, &[md.clone()], Family::Archive, "7z", &Options::default(), &out, "x", &never, &mut |_| {}).is_err());
+    let src = dir.join("pacote.tar.gz");
+    let ok = Command::new("tar").args(["czf", src.to_str().unwrap(), "-C", dir.to_str().unwrap(), "nota.md", "tabela.csv"]).status().map(|s| s.success()).unwrap_or(false);
+    if ok {
+        assert_eq!(convert::inspect(&src).unwrap().family, Family::Archive);
+        for t in ["zip", "7z", "txz"] {
+            let d = convert::convert(&runner, &[src.clone()], Family::Archive, t, &Options::default(), &out, "pacote.tar", &never, &mut |_| {})
+                .unwrap_or_else(|e| panic!("{t}: {e}"))
+                .unwrap();
+            assert!(d.check.contains("2 arquivo"), "{t}: {}", d.check);
+            let name = d.files[0].file_name().unwrap().to_string_lossy().into_owned();
+            assert!(name == format!("pacote.{}", if t == "txz" { "tar.xz" } else { t }), "{t}: {name}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

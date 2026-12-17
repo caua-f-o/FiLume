@@ -12,6 +12,10 @@ pub enum Family {
     Animation,
     Pdf,
     Subtitle,
+    /// Texto, Markdown e páginas HTML.
+    Text,
+    Spreadsheet,
+    Archive,
 }
 
 impl Family {
@@ -23,8 +27,22 @@ impl Family {
             Family::Animation => "Animação",
             Family::Pdf => "PDF",
             Family::Subtitle => "Legenda",
+            Family::Text => "Texto",
+            Family::Spreadsheet => "Planilha",
+            Family::Archive => "Compactado",
         }
     }
+    pub const ALL: [Family; 9] = [
+        Family::Video,
+        Family::Audio,
+        Family::Image,
+        Family::Animation,
+        Family::Pdf,
+        Family::Subtitle,
+        Family::Text,
+        Family::Spreadsheet,
+        Family::Archive,
+    ];
 }
 
 /// Grupo do destino na interface.
@@ -34,7 +52,9 @@ pub enum Group {
     Audio,
     Image,
     Document,
+    Sheet,
     Subtitle,
+    Archive,
 }
 
 impl Group {
@@ -44,7 +64,9 @@ impl Group {
             Group::Audio => "Áudio",
             Group::Image => "Imagem",
             Group::Document => "Documento",
+            Group::Sheet => "Planilha",
             Group::Subtitle => "Legenda",
+            Group::Archive => "Compactado",
         }
     }
 }
@@ -105,16 +127,25 @@ pub const OUTPUTS: &[Format] = &[
     f!("png", "png", "PNG", "Sem perda, aceita transparência", Image),
     f!("jpg", "jpg", "JPG", "Fotos em arquivo pequeno", Image),
     f!("webp", "webp", "WebP", "Sem perda, para sites", Image),
+    f!("webpq", "webp", "WebP (menor)", "Fotos para sites, bem menores que em JPG", Image),
     f!("bmp", "bmp", "BMP", "Bitmap do Windows, sem compactação", Image),
     f!("tiff", "tif", "TIFF", "Sem perda, para impressão e arquivo", Image),
     f!("ico", "ico", "ICO", "Ícone do Windows (16 a 256 pixels)", Image),
     f!("tga", "tga", "TGA", "Texturas e programas gráficos antigos", Image),
     f!("qoi", "qoi", "QOI", "Sem perda, rápido de abrir", Image),
     f!("pdf", "pdf", "PDF", "Documento para enviar e imprimir", Document),
+    f!("docx", "docx", "Word (DOCX)", "Abre no Word, LibreOffice e Google Docs", Document),
     f!("txt", "txt", "Texto", "Só o texto, sem formatação", Document),
     f!("md", "md", "Markdown", "Texto com títulos e listas marcados", Document),
     f!("html", "html", "HTML", "Página da web, abre no navegador", Document),
     f!("rtf", "rtf", "RTF", "Texto formatado, abre no Word", Document),
+    f!("xlsx", "xlsx", "Excel (XLSX)", "Abre no Excel, LibreOffice e Google Planilhas", Sheet),
+    f!("ods", "ods", "ODS", "Planilha livre do LibreOffice", Sheet),
+    f!("csv", "csv", "CSV", "Tabela simples separada por ponto e vírgula; abre no Excel", Sheet),
+    f!("zip", "zip", "ZIP", "Abre em qualquer computador, sem programa extra", Archive),
+    f!("7z", "7z", "7z", "Fica menor; abre no 7-Zip e no WinRAR", Archive),
+    f!("tgz", "tar.gz", "TAR.GZ", "Padrão do Linux e de servidores", Archive),
+    f!("txz", "tar.xz", "TAR.XZ", "Fica bem menor; Linux", Archive),
     f!("srt", "srt", "SRT", "Legenda que quase todo player aceita", Subtitle),
     f!("vtt", "vtt", "WebVTT", "Legenda para sites e YouTube", Subtitle),
 ];
@@ -158,6 +189,7 @@ pub fn targets(family: Family) -> Vec<(&'static Format, Fidelity)> {
             ("png", Lossless),
             ("jpg", Lossy),
             ("webp", Lossless),
+            ("webpq", Lossy),
             ("pdf", Lossless),
             ("bmp", Lossless),
             ("tiff", Lossless),
@@ -183,6 +215,9 @@ pub fn targets(family: Family) -> Vec<(&'static Format, Fidelity)> {
             ("rtf", Rebuild),
         ],
         Family::Subtitle => &[("srt", Lossless), ("vtt", Lossless), ("txt", Rebuild)],
+        Family::Text => &[("pdf", Rebuild), ("docx", Rebuild), ("html", Rebuild), ("md", Rebuild), ("rtf", Rebuild), ("txt", Lossy)],
+        Family::Spreadsheet => &[("xlsx", Rebuild), ("ods", Rebuild), ("csv", Rebuild), ("pdf", Rebuild), ("html", Rebuild), ("md", Rebuild)],
+        Family::Archive => &[("zip", Lossless), ("7z", Lossless), ("tgz", Lossless), ("txz", Lossless)],
     };
     ids.iter().filter_map(|(id, fi)| format(id).map(|f| (f, *fi))).collect()
 }
@@ -210,7 +245,7 @@ mod tests {
 
     #[test]
     fn every_target_exists() {
-        for fam in [Family::Video, Family::Audio, Family::Image, Family::Animation, Family::Pdf, Family::Subtitle] {
+        for fam in Family::ALL {
             assert!(!targets(fam).is_empty());
         }
         assert_eq!(format("alac").unwrap().ext, "m4a");
