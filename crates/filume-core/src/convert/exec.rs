@@ -419,6 +419,76 @@ fn page_dpi(w: u32, h: u32) -> f64 {
     (w.max(h) as f64 / 11.69).clamp(96.0, 600.0)
 }
 
+/// Bytes, largura e altura de um JPEG que pode ir para o PDF sem recodificar:
+/// RGB ou cinza (CMYK não), sem orientação EXIF diferente de "normal".
+fn jpeg_as_is(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > 256 << 20 {
+        return None;
+    }
+    let d = std::fs::read(path).ok()?;
+    if d.len() < 4 || d[0] != 0xFF || d[1] != 0xD8 {
+        return None;
+    }
+    let (mut i, mut size) = (2usize, None);
+    while i + 4 <= d.len() {
+        if d[i] != 0xFF {
+            return None;
+        }
+        let m = d[i + 1];
+        if m == 0xFF {
+            i += 1;
+            continue;
+        }
+        if m == 0xD9 || m == 0xDA {
+            break;
+        }
+        let len = u16::from_be_bytes([d[i + 2], d[i + 3]]) as usize;
+        let seg = d.get(i + 4..i + 2 + len)?;
+        match m {
+            // SOF0/1/2 (baseline, estendido, progressivo); os demais (sem perda, aritmético) ficam fora
+            0xC0 | 0xC1 | 0xC2 => {
+                let h = u16::from_be_bytes([*seg.get(1)?, *seg.get(2)?]) as u32;
+                let w = u16::from_be_bytes([*seg.get(3)?, *seg.get(4)?]) as u32;
+                let comps = *seg.get(5)?;
+                if !(comps == 1 || comps == 3) || w == 0 || h == 0 {
+                    return None;
+                }
+                size = Some((w, h));
+            }
+            0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => return None,
+            0xE1 if seg.starts_with(b"Exif\0\0") => {
+                if exif_orientation(&seg[6..]).unwrap_or(1) != 1 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        i += 2 + len;
+    }
+    let (w, h) = size?;
+    Some((d, w, h))
+}
+
+fn exif_orientation(t: &[u8]) -> Option<u16> {
+    let le = match t.get(..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let u16_at = |o: usize| -> Option<u16> {
+        let b = [*t.get(o)?, *t.get(o + 1)?];
+        Some(if le { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) })
+    };
+    let u32_at = |o: usize| -> Option<u32> {
+        let b = [*t.get(o)?, *t.get(o + 1)?, *t.get(o + 2)?, *t.get(o + 3)?];
+        Some(if le { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) })
+    };
+    let ifd = u32_at(4)? as usize;
+    let n = u16_at(ifd)? as usize;
+    (0..n.min(256)).map(|k| ifd + 2 + k * 12).find(|&e| u16_at(e) == Some(0x0112)).and_then(|e| u16_at(e + 8))
+}
+
 fn images_to_pdf(task: &Task, progress: Progress) -> Result<Outcome> {
     let o = &task.options;
     let n = task.inputs.len();
@@ -429,6 +499,15 @@ fn images_to_pdf(task: &Task, progress: Progress) -> Result<Outcome> {
     for (g, group) in groups.iter().enumerate() {
         let mut w = PdfWriter::new()?;
         for input in group {
+            // JPEG que não precisa girar nem encolher: vai para o PDF como está
+            if let Some((data, jw, jh)) = jpeg_as_is(input) {
+                if o.max_side == 0 || jw.max(jh) <= o.max_side {
+                    w.add_jpeg(&data, jw, jh, page_dpi(jw, jh))?;
+                    done += 1;
+                    tick(progress, done as f64 / total * 0.95)?;
+                    continue;
+                }
+            }
             let p = load_photo(input, o.max_side)?;
             let f = &p.frames[0];
             let rgba = if opaque(&f.rgba) { f.rgba.clone() } else { flatten(&f.rgba, o.background).chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect() };
@@ -747,5 +826,30 @@ mod tests {
             let (ew, eh) = if id == "ico" { (256, 256) } else { (w, h) };
             assert!(img.width() == ew && img.height() == eh || id == "ico", "{id}: {}×{}", img.width(), img.height());
         }
+    }
+
+    #[test]
+    fn jpeg_goes_into_pdf_as_is_only_when_safe() {
+        let px = vec![200u8; 40 * 30 * 4];
+        let jpg = encode_still(&px, 40, 30, "jpg", 1, [255, 255, 255]).unwrap();
+        let dir = std::env::temp_dir().join(format!("flconv-jpg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("a.jpg");
+        std::fs::write(&plain, &jpg).unwrap();
+        assert_eq!(jpeg_as_is(&plain).map(|(_, w, h)| (w, h)), Some((40, 30)));
+        // EXIF com orientação 6 (girar 90°): precisa decodificar
+        let mut tiff = b"MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+        tiff.extend_from_slice(&[0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]);
+        let mut app1 = b"Exif\0\0".to_vec();
+        app1.extend_from_slice(&tiff);
+        let mut rotated = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        rotated.extend_from_slice(&((app1.len() + 2) as u16).to_be_bytes());
+        rotated.extend_from_slice(&app1);
+        rotated.extend_from_slice(&jpg[2..]);
+        let r = dir.join("r.jpg");
+        std::fs::write(&r, &rotated).unwrap();
+        assert!(jpeg_as_is(&r).is_none());
+        assert!(jpeg_as_is(&dir.join("nada.jpg")).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

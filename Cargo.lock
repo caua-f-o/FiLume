@@ -1223,6 +1223,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "filume-convert"
+version = "1.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "embed-resource",
+ "filume-core",
+ "filume-ui",
+ "rfd",
+]
+
+[[package]]
 name = "filume-core"
 version = "1.1.0"
 dependencies = [

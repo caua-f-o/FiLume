@@ -250,6 +250,8 @@ int fl_pdf_writer_order(FlPdfWriter* w, const int32_t* order, int32_t n);
 /* dpi define o tamanho físico da página; jpeg_quality 0 = sem perdas */
 int fl_pdf_writer_add_image(FlPdfWriter* w, const FlImage* img, double dpi,
                             int32_t jpeg_quality, int32_t quarter_turns_cw);
+/* JPEG já pronto, embutido como está (sem recodificar); width/height do JPEG. */
+int fl_pdf_writer_add_jpeg(FlPdfWriter* w, const uint8_t* data, size_t len, int32_t width, int32_t height, double dpi);
 int fl_pdf_writer_save(FlPdfWriter* w, const char* path);
 int32_t fl_pdf_writer_page_count(const FlPdfWriter* w);
 

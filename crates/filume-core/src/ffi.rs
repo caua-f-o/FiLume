@@ -300,6 +300,7 @@ extern "C" {
     pub fn fl_pdf_writer_add_page(w: *mut FlPdfWriter, src: *const FlPdf, index: i32, q: i32) -> c_int;
     pub fn fl_pdf_writer_add_pages(w: *mut FlPdfWriter, src: *const FlPdf, index: *const i32, n: i32, q: *const i32) -> c_int;
     pub fn fl_pdf_writer_order(w: *mut FlPdfWriter, order: *const i32, n: i32) -> c_int;
+    pub fn fl_pdf_writer_add_jpeg(w: *mut FlPdfWriter, data: *const u8, len: usize, width: i32, height: i32, dpi: f64) -> c_int;
     pub fn fl_pdf_writer_add_image(
         w: *mut FlPdfWriter,
         img: *const FlImage,

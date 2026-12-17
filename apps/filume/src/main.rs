@@ -32,6 +32,7 @@ fn app_icon(id: &str) -> &'static str {
     match id {
         "filume.pdf" => icons::FILE_PDF,
         "filume.image" => icons::IMAGE,
+        "filume.convert" => icons::ARROWS_EXCHANGE,
         "filume.video" => icons::FILM_STRIP,
         "filume.motion" => icons::MOVIE,
         "filume.audio" => icons::MUSIC_NOTES,
@@ -81,6 +82,7 @@ struct Hub {
     logo_video: Option<egui::TextureHandle>,
     logo_motion: Option<egui::TextureHandle>,
     logo_image: Option<egui::TextureHandle>,
+    logo_convert: Option<egui::TextureHandle>,
     apps: Vec<AppInfo>,
     recents: Vec<core::Recent>,
     pending: Vec<Pending>,
@@ -111,6 +113,7 @@ impl Hub {
             logo_video: filume_ui::texture_from_png(ctx, "logo-video", filume_ui::LOGO_VIDEO_PNG),
             logo_motion: filume_ui::texture_from_png(ctx, "logo-motion", filume_ui::LOGO_MOTION_PNG),
             logo_image: filume_ui::texture_from_png(ctx, "logo-image", filume_ui::LOGO_IMAGE_PNG),
+            logo_convert: filume_ui::texture_from_png(ctx, "logo-convert", filume_ui::LOGO_CONVERT_PNG),
             apps: core::apps(),
             recents: core::recents::list(),
             pending: Vec::new(),
@@ -600,6 +603,7 @@ impl Hub {
                         "filume.video" => self.logo_video.as_ref(),
                         "filume.motion" => self.logo_motion.as_ref(),
                         "filume.image" => self.logo_image.as_ref(),
+                        "filume.convert" => self.logo_convert.as_ref(),
                         _ => None,
                     };
                     if logo.is_some() {

@@ -20,6 +20,7 @@ pub const LOGO_PDF_PNG: &[u8] = include_bytes!("../../../assets/logo_pdf_256.png
 pub const LOGO_VIDEO_PNG: &[u8] = include_bytes!("../../../assets/logo_video_256.png");
 pub const LOGO_MOTION_PNG: &[u8] = include_bytes!("../../../assets/logo_motion_256.png");
 pub const LOGO_IMAGE_PNG: &[u8] = include_bytes!("../../../assets/logo_image_256.png");
+pub const LOGO_CONVERT_PNG: &[u8] = include_bytes!("../../../assets/logo_convert_256.png");
 
 // ----------------------------------------------------------------- texturas
 

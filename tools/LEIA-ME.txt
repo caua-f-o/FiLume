@@ -4,7 +4,8 @@ FiLume V1.1 (Windows 10/11, 64 bits)
 Versão portátil: não há instalador. Extraia a pasta FiLume inteira para onde
 quiser (Documentos, pen drive...) e execute FiLume.exe.
 
-O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiPlay, FiMotion, FiIMG)
+O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiPlay, FiMotion, FiIMG,
+FiConverter)
 e os motores que eles usam são baixados pela própria central, do GitHub do FiLume
 (github.com/caua-f-o/FiLume), quando você quiser — veja "APPS, COMPONENTES E
 ATUALIZAÇÕES" abaixo.
@@ -39,14 +40,18 @@ Instalados pela central (Apps › Componentes):
   FiIMG.exe         Visualizador de fotos e imagens: JPEG, PNG, HEIC, WebP,
                     AVIF, GIF/WebP/PNG animados, TIFF, BMP, ICO, SVG, PSD,
                     JPEG XL, RAW de câmera e outros. Veja "FIIMG" abaixo.
+  FiConverter.exe   Conversor de arquivos: vídeo, áudio, imagem, PDF e
+                    legenda para outros formatos, com segurança. Veja
+                    "FICONVERTER" abaixo.
   engines\mpv\      Motor de vídeo do FiPlay (libmpv, GPLv2+).
   engines\whisper\  Reconhecimento de fala da legenda automática do FiPlay
                     (whisper.cpp, MIT). Opcional: o FiPlay oferece baixar
                     quando você pede a primeira legenda automática. Os
                     modelos ficam em data\models\whisper.
   engines\ffmpeg\   Motor de edição de vídeo do "Dividir" e do "Comprimir"
-                    do FiPlay e do editor FiMotion (FFmpeg com x264/x265 e
-                    AAC, GPLv2+). Vem junto com o FiMotion; no FiPlay é
+                    do FiPlay, do editor FiMotion e do FiConverter (FFmpeg
+                    com x264/x265, AAC, MP3/LAME, Opus e Vorbis, GPLv2+).
+                    Vem junto com o FiMotion e o FiConverter; no FiPlay é
                     opcional: ele oferece baixar quando você abre uma
                     dessas ferramentas pela 1ª vez. O Comprimir precisa da
                     versão nova do motor (com o codificador AAC); se a sua
@@ -579,6 +584,50 @@ REMOVER FUNDO (FiIMG)
   * Placa de vídeo: com Vulkan, o recorte leva 1 a 2 segundos; só com o
     processador, cerca de 8 a 20 segundos por foto.
 
+FICONVERTER (CONVERSOR DE ARQUIVOS)
+-----------------------------------
+  Solte arquivos na janela (ou clique na área central / Ctrl+O). Pastas
+  soltas entram com os arquivos de dentro. À direita, escolha o formato de
+  destino de cada tipo (vídeos, áudios, imagens, animações, PDFs, legendas);
+  o FiConverter só mostra destinos que fazem sentido para aquele tipo e
+  marca cada um como:
+    sem perda      nada se perde (troca de contêiner, formato sem perda);
+    com perda      recodifica com a qualidade escolhida;
+    reconstrução   o conteúdo é refeito (ex.: texto tirado de um PDF).
+  Rotas desta versão:
+    Vídeo      MP4, MKV, MOV, AVI, GIF animado ou só o áudio (MP3, M4A,
+               OGG, Opus, FLAC, ALAC, WAV, AIFF, WMA). Quando o vídeo já
+               está num codec aceito pelo destino (ex.: H.264 de MP4 para
+               MKV/MOV), ele é copiado sem recodificar: rápido e sem perda.
+               Legendas, capítulos, capa e metadados vão junto quando o
+               formato aceita.
+    Áudio      MP3, M4A (AAC), OGG (Vorbis), Opus, FLAC, M4A (ALAC), WAV,
+               AIFF, WMA.
+    Imagem     PNG, JPG, WebP, PDF, BMP, TIFF, GIF, ICO (16 a 256 px), TGA,
+               QOI. Várias imagens para PDF podem virar um PDF só (uma por
+               página). Fotos JPEG vão para o PDF sem recodificar.
+    Animação   GIF/WebP/PNG animados para MP4, GIF, PDF ou imagem (1º quadro).
+    PDF        Imagens por página (PNG/JPG em 300, 200 ou 120 ppp) ou texto
+               (TXT, Markdown, HTML, RTF).
+    Legenda    SRT, WebVTT ou texto (legendas antigas em Latin-1 são lidas
+               e salvas em UTF-8).
+  Opções: qualidade (Máxima, Equilibrada, Menor arquivo), tamanho máximo,
+  remover metadados (vídeo/áudio), juntar imagens num PDF e onde salvar
+  (pasta do original ou outra pasta).
+  Segurança:
+    * Programas, scripts e atalhos são recusados, mesmo com a extensão
+      trocada; uma extensão que não bate com o conteúdo gera um aviso.
+    * Cada conversão roda num processo separado (o próprio FiConverter.exe),
+      num "Job" do Windows com memória limitada, em integridade baixa (não
+      consegue gravar fora da pasta temporária dele) e proibido de abrir
+      outros programas. Se travar ou estourar a memória, só aquele arquivo
+      falha.
+    * O resultado é conferido (duração, tamanho, páginas, imagem que abre)
+      antes de ir para a pasta de destino. Nada é sobrescrito: se o nome já
+      existe, ganha (2), (3)... O arquivo original nunca é alterado.
+  Próximas etapas previstas: planilhas, documentos do Office (com um módulo
+  opcional), arquivos compactados e livros MOBI.
+
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------
   O FiPDF não se registra sozinho no Windows. Se quiser usá-lo para abrir
@@ -1032,7 +1081,9 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   HEIC/HEIF; a DLL pode ser trocada por outra compilação compatível.
   FFmpeg 7.1.1 (LGPL/GPL, compilado com --enable-gpl), x264 e x265 (GPL v2
   ou posterior), em engines\ffmpeg: motor do Dividir e do Comprimir do
-  FiPlay e do editor FiMotion (inclui o codificador AAC e a libswresample do FFmpeg).
+  FiPlay, do editor FiMotion e do FiConverter (inclui o codificador AAC e a
+  libswresample do FFmpeg). Junto, estáticos: LAME 3.100 (LGPL-2.0+, MP3),
+  Opus 1.5.2, libogg 1.3.5 e libvorbis 1.3.7 (BSD-3-Clause, Xiph.Org).
   ncnn (BSD-3-Clause, Tencent) e glslang (BSD-3/Apache-2.0 e outras,
   Khronos), em engines\ai: motor de IA do FiIMG.
   Modelos Real-ESRGAN (BSD-3-Clause, Xintao Wang): RealESRGAN_x4plus,

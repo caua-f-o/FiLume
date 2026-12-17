@@ -36,6 +36,9 @@ const AppDef kApps[] = {
      true, "FiVID.exe"},
     // o editor não abre tipos de arquivo pela central (só os próprios projetos)
     {"filume.motion", "FiMotion", "Edite vídeos: cortes, textos, música e efeitos", "FiMotion.exe", 0, 0xE24678, true},
+    // o conversor também não é o "abridor" de nenhum tipo: recebe arquivos de qualquer app
+    {"filume.convert", "FiConverter", "Converta vídeos, músicas, imagens, PDFs e legendas", "FiConverter.exe", 0, 0x2FB9A8,
+     true},
     {"filume.audio", "FiLume Áudio", "Player de música e áudio · nome provisório", "FiLume_Audio.exe",
      bit(FL_KIND_AUDIO), 0x4CC38A, false},
     {"filume.docs", "FiLume Docs", "Documentos, planilhas e apresentações · nome provisório", "FiLume_Docs.exe",

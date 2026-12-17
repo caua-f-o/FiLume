@@ -891,6 +891,10 @@ impl PdfWriter {
             ffi::fl_pdf_writer_add_image(self.ptr.as_ptr(), img.ptr.as_ptr(), dpi, jpeg_quality, quarter_turns_cw)
         })
     }
+    /// Página com um JPEG embutido como está (sem perda nenhuma).
+    pub fn add_jpeg(&mut self, data: &[u8], width: u32, height: u32, dpi: f64) -> Result<()> {
+        check(unsafe { ffi::fl_pdf_writer_add_jpeg(self.ptr.as_ptr(), data.as_ptr(), data.len(), width as i32, height as i32, dpi) })
+    }
     pub fn page_count(&self) -> usize {
         unsafe { ffi::fl_pdf_writer_page_count(self.ptr.as_ptr()) }.max(0) as usize
     }

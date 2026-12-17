@@ -245,6 +245,7 @@ pub fn known(id: &str) -> (String, Kind) {
         "fivid" => ("FiPlay", Kind::App),
         "fimotion" => ("FiMotion", Kind::App),
         "fiimg" => ("FiIMG", Kind::App),
+        "ficonv" => ("FiConverter", Kind::App),
         "engine-naps2" => ("Motor de PDF e digitalização", Kind::Engine),
         "engine-heif" => ("Suporte a HEIC/HEIF", Kind::Engine),
         "engine-mpv" => ("Motor de vídeo", Kind::Engine),
@@ -266,6 +267,7 @@ pub fn module_for_app(app_id: &str) -> Option<&'static str> {
         "filume.video" => Some("fivid"),
         "filume.motion" => Some("fimotion"),
         "filume.image" => Some("fiimg"),
+        "filume.convert" => Some("ficonv"),
         _ => None,
     }
 }
@@ -356,6 +358,9 @@ pub fn installed() -> Installed {
     }
     if let Some(f) = found("FiIMG.exe") {
         add("fiimg", vec![f]);
+    }
+    if let Some(f) = found("FiConverter.exe") {
+        add("ficonv", vec![f]);
     }
     for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif"), ("engines/ffmpeg", "engine-ffmpeg"), ("engines/ai/upscale", "engine-upscale"), ("engines/ai/matte", "engine-matte"), ("engines/ai/faces", "engine-faces")] {
         add(id, files_under(&root, dir));

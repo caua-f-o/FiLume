@@ -635,6 +635,37 @@ int fl_pdf_writer_add_image(FlPdfWriter* w, const FlImage* img, double dpi, int3
   return ok ? 0 : -3;
 }
 
+int fl_pdf_writer_add_jpeg(FlPdfWriter* w, const uint8_t* data, size_t len, int32_t width, int32_t height, double dpi) {
+  if (!w || !data || len < 4 || width <= 0 || height <= 0) return -1;
+  std::lock_guard<std::recursive_mutex> lock(g_pdf);
+  if (dpi <= 0) dpi = 200;
+  double wpt = width / dpi * 72.0, hpt = height / dpi * 72.0;
+  int at = P.FPDF_GetPageCount(w->doc);
+  FPDF_PAGE page = P.FPDFPage_New(w->doc, at, wpt, hpt);
+  if (!page) {
+    fl::set_error("Falha ao criar página");
+    return -2;
+  }
+  FPDF_PAGEOBJECT obj = P.FPDFPageObj_NewImageObj(w->doc);
+  std::vector<uint8_t> jpg(data, data + len);
+  MemReader reader{&jpg};
+  FPDF_FILEACCESS fa{};
+  fa.m_FileLen = (unsigned long)jpg.size();
+  fa.m_GetBlock = &MemReader::get_block;
+  fa.m_Param = &reader;
+  bool ok = P.FPDFImageObj_LoadJpegFileInline(&page, 1, obj, &fa);
+  if (ok) {
+    P.FPDFImageObj_SetMatrix(obj, wpt, 0, 0, hpt, 0, 0);
+    P.FPDFPage_InsertObject(page, obj);
+    ok = P.FPDFPage_GenerateContent(page);
+  } else {
+    P.FPDFPageObj_Destroy(obj);
+    fl::set_error("Falha ao incorporar a foto no PDF");
+  }
+  P.FPDF_ClosePage(page);
+  return ok ? 0 : -3;
+}
+
 int fl_pdf_writer_save(FlPdfWriter* w, const char* path) {
   if (!w || !path) return -1;
   std::lock_guard<std::recursive_mutex> lock(g_pdf);
