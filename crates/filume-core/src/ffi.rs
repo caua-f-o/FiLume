@@ -1064,7 +1064,7 @@ extern "C" {
     pub fn fl_sandbox_job(pid: u32, memory_mb: i64, max_processes: i32) -> *mut c_void;
     pub fn fl_sandbox_job_close(job: *mut c_void);
     pub fn fl_sandbox_prepare_dir(dir: *const c_char) -> c_int;
-    pub fn fl_sandbox_enter(memory_mb: i64, cpu_seconds: i32) -> i32;
+    pub fn fl_sandbox_enter(memory_mb: i64, cpu_seconds: i32, allow_children: i32) -> i32;
 }
 
 // ------------------------------------------------------------ ampliar imagem (IA)

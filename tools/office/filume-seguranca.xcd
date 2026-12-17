@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FiConverter: travas de segurança do LibreOffice usado para converter
+  documentos. "finalized" impede que o perfil (ou o documento) mude o valor.
+  * sem macros de nenhuma linguagem e sem conteúdo ativo (OLE, DDE);
+  * sem buscar nada na rede: os provedores http, https, WebDAV e CMIS são
+    removidos e o proxy aponta para um endereço morto (defesa extra);
+  * links de documentos fora de locais confiáveis bloqueados;
+  * vínculos externos nunca atualizados ao abrir (Writer e Calc);
+  * sem OpenCL (o driver da placa de vídeo fica fora da conversão);
+  * versão já "vista", para não rodar os autotestes gráficos a cada perfil novo.
+-->
+<oor:data xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:oor="http://openoffice.org/2001/registry">
+<dependency file="main"/>
+<oor:component-data oor:package="org.openoffice.Office" oor:name="Common">
+ <node oor:name="Security"><node oor:name="Scripting">
+  <prop oor:name="DisableMacrosExecution" oor:finalized="true"><value>true</value></prop>
+  <prop oor:name="MacroSecurityLevel" oor:finalized="true"><value>3</value></prop>
+  <prop oor:name="DisableActiveContent" oor:finalized="true"><value>true</value></prop>
+  <prop oor:name="DisableOLEAutomation" oor:finalized="true"><value>true</value></prop>
+  <prop oor:name="BlockUntrustedRefererLinks" oor:finalized="true"><value>true</value></prop>
+ </node></node>
+ <node oor:name="Misc"><prop oor:name="UseOpenCL" oor:finalized="true"><value>false</value></prop></node>
+</oor:component-data>
+<oor:component-data oor:package="org.openoffice.Office" oor:name="Writer">
+ <node oor:name="Content"><node oor:name="Update"><prop oor:name="Link" oor:finalized="true"><value>2</value></prop></node></node>
+</oor:component-data>
+<oor:component-data oor:package="org.openoffice.Office" oor:name="Calc">
+ <node oor:name="Content"><node oor:name="Update"><prop oor:name="Link" oor:finalized="true"><value>1</value></prop></node></node>
+</oor:component-data>
+<oor:component-data oor:package="org.openoffice.ucb" oor:name="Configuration"><node oor:name="ContentProviders" oor:finalized="true"><node oor:name="Local"><node oor:name="SecondaryKeys"><node oor:name="Office"><node oor:name="ProviderData"><node oor:name="Provider3" oor:op="remove"/><node oor:name="Provider4" oor:op="remove"/><node oor:name="Provider4a" oor:op="remove"/><node oor:name="Provider12" oor:op="remove"/><node oor:name="Provider12a" oor:op="remove"/><node oor:name="Provider12b" oor:op="remove"/><node oor:name="Provider43" oor:op="remove"/></node></node></node></node></node></oor:component-data>
+<oor:component-data oor:package="org.openoffice" oor:name="Inet">
+ <node oor:name="Settings" oor:finalized="true">
+  <prop oor:name="ooInetProxyType"><value>2</value></prop>
+  <prop oor:name="ooInetHTTPProxyName"><value>127.0.0.1</value></prop>
+  <prop oor:name="ooInetHTTPProxyPort"><value>9</value></prop>
+  <prop oor:name="ooInetHTTPSProxyName"><value>127.0.0.1</value></prop>
+  <prop oor:name="ooInetHTTPSProxyPort"><value>9</value></prop>
+  <prop oor:name="ooInetNoProxy"><value></value></prop>
+ </node>
+</oor:component-data>
+<oor:component-data oor:package="org.openoffice" oor:name="Setup"><node oor:name="Product"><prop oor:name="ooSetupLastVersion"><value>@VERSAO@</value></prop></node></oor:component-data>
+</oor:data>

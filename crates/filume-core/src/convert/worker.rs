@@ -4,7 +4,8 @@
 //! [`WORKER_FLAG`], prende-o num Job (memória, um processo só, morre junto
 //! com o app) e manda a tarefa pela entrada padrão. O trabalhador, antes de
 //! ler a tarefa, baixa a própria integridade e proíbe criar processos
-//! (`fl_sandbox_enter`). As respostas voltam pela saída padrão, uma por linha:
+//! (`fl_sandbox_enter`). Só nas conversões pelo motor de Office o Job aceita
+//! os processos do LibreOffice, que herdam a integridade baixa e o Job. As respostas voltam pela saída padrão, uma por linha:
 //!
 //! ```text
 //! S <bits>      isolamento ativo (1 integridade baixa, 2 sem processos, 4 memória, 8 CPU)
@@ -48,11 +49,14 @@ pub struct Limits {
     pub cpu_seconds: i32,
     /// Sem nenhum sinal de progresso por este tempo, o trabalhador é encerrado.
     pub stall: Duration,
+    /// Processos no Job: 1 = só o trabalhador (não pode criar processos);
+    /// mais que 1 só para o motor de Office (LibreOffice).
+    pub processes: i32,
 }
 
 impl Limits {
     pub fn for_probe() -> Limits {
-        Limits { memory_mb: 2048, cpu_seconds: 60, stall: Duration::from_secs(45) }
+        Limits { memory_mb: 2048, cpu_seconds: 60, stall: Duration::from_secs(45), processes: 1 }
     }
     pub fn for_family(f: super::Family) -> Limits {
         use super::Family::*;
@@ -60,9 +64,18 @@ impl Limits {
             Video => 6144,
             Audio | Subtitle | Text | Archive => 2048,
             Image | Animation => 4096,
-            Pdf | Spreadsheet => 3072,
+            Pdf | Spreadsheet | Document | Presentation => 3072,
         };
-        Limits { memory_mb, cpu_seconds: 0, stall: Duration::from_secs(300) }
+        Limits { memory_mb, cpu_seconds: 0, stall: Duration::from_secs(300), processes: 1 }
+    }
+    /// Limites da conversão `family` → `target` (o motor de Office roda em
+    /// processos próprios, presos no mesmo Job).
+    pub fn for_task(f: super::Family, target: &str) -> Limits {
+        let mut l = Limits::for_family(f);
+        if f.needs_office() || (f == super::Family::Spreadsheet && target == "pdf" && super::office::available()) {
+            l.processes = super::office::PROCESSES;
+        }
+        l
     }
 }
 
@@ -87,7 +100,8 @@ pub fn worker_main() -> ! {
     let args: Vec<String> = std::env::args().collect();
     let mem = arg_after(&args, "--mem").unwrap_or(4096);
     let cpu = arg_after(&args, "--cpu").unwrap_or(0) as i32;
-    let got = unsafe { ffi::fl_sandbox_enter(mem, cpu) };
+    let procs = arg_after(&args, "--procs").unwrap_or(1) as i32;
+    let got = unsafe { ffi::fl_sandbox_enter(mem, cpu, (procs > 1) as i32) };
     emit(&format!("S {got}"));
     let mut line = String::new();
     if std::io::stdin().lock().read_line(&mut line).is_err() || line.trim().is_empty() {
@@ -169,7 +183,7 @@ impl Runner {
         }
         let mut cmd = Command::new(&self.exe);
         cmd.arg(WORKER_FLAG)
-            .args(["--mem", &limits.memory_mb.to_string(), "--cpu", &limits.cpu_seconds.to_string()])
+            .args(["--mem", &limits.memory_mb.to_string(), "--cpu", &limits.cpu_seconds.to_string(), "--procs", &limits.processes.to_string()])
             .env("TEMP", workdir)
             .env("TMP", workdir)
             .env("TMPDIR", workdir)
@@ -184,7 +198,7 @@ impl Runner {
         }
         let mut child = cmd.spawn().map_err(|e| format!("Não foi possível iniciar o conversor: {e}"))?;
         // o Job antes da tarefa: o trabalhador espera a tarefa na entrada padrão
-        let job = unsafe { ffi::fl_sandbox_job(child.id(), limits.memory_mb, 1) };
+        let job = unsafe { ffi::fl_sandbox_job(child.id(), limits.memory_mb, limits.processes.max(1)) };
         if job.is_null() {
             let _ = child.kill();
             let _ = child.wait();

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 const APP_TITLE: &str = "FiConverter";
 const PANEL_W: f32 = 372.0;
-const FAMILIES: [Family; 9] = Family::ALL;
+const FAMILIES: [Family; 11] = Family::ALL;
 
 fn file_name(p: &Path) -> String {
     p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
@@ -37,6 +37,8 @@ fn family_icon(f: Family) -> &'static str {
         Family::Text => icons::FILE_TEXT,
         Family::Spreadsheet => icons::TABLE,
         Family::Archive => icons::FILE_ZIP,
+        Family::Document => icons::FILE_DOC,
+        Family::Presentation => icons::FILE_PPT,
     }
 }
 
@@ -51,6 +53,8 @@ fn family_plural(f: Family) -> &'static str {
         Family::Text => "Textos",
         Family::Spreadsheet => "Planilhas",
         Family::Archive => "Compactados",
+        Family::Document => "Documentos",
+        Family::Presentation => "Apresentações",
     }
 }
 
@@ -65,6 +69,8 @@ fn family_key(f: Family) -> &'static str {
         Family::Text => "text",
         Family::Spreadsheet => "sheet",
         Family::Archive => "archive",
+        Family::Document => "document",
+        Family::Presentation => "slides",
     }
 }
 
@@ -80,6 +86,8 @@ fn default_target(f: Family) -> &'static str {
         Family::Text => "pdf",
         Family::Spreadsheet => "xlsx",
         Family::Archive => "zip",
+        Family::Document => "pdf",
+        Family::Presentation => "pdf",
     }
 }
 
@@ -193,6 +201,10 @@ struct ConvApp {
     cancel: Arc<AtomicBool>,
     toasts: Toasts,
     options_open: bool,
+    /// Download do motor de Office (módulo opcional).
+    installer: filume_ui::modules_ui::Installer,
+    /// O motor de Office está instalado? (relido depois de instalar)
+    office: bool,
 }
 
 impl ConvApp {
@@ -231,6 +243,8 @@ impl ConvApp {
             cancel: Arc::new(AtomicBool::new(false)),
             toasts: Toasts::default(),
             options_open: false,
+            installer: Default::default(),
+            office: convert::office::available(),
         };
         app.add(&cc.egui_ctx, args);
         app
@@ -338,8 +352,13 @@ impl ConvApp {
         let opts = self.options();
         let mut jobs: Vec<Job> = Vec::new();
         let mut merged: HashMap<PathBuf, usize> = HashMap::new();
+        let mut need_office = 0;
         for it in self.items.iter().filter(|i| i.pending()) {
             let f = it.info.family;
+            if f.needs_office() && !self.office {
+                need_office += 1;
+                continue;
+            }
             let target = self.targets[&f].clone();
             let Some(dest) = self.dest_for(&it.info.path) else { continue };
             let stem = it.info.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "convertido".into());
@@ -354,10 +373,16 @@ impl ConvApp {
             }
             jobs.push(Job { ids: vec![it.id], inputs: vec![it.info.path.clone()], family: f, target, options: opts.clone(), dest, stem });
         }
+        if need_office > 0 {
+            self.toasts.warning(format!(
+                "{need_office} documento(s) do Office esperam o componente \"Documentos do Office\". Baixe-o no painel à direita."
+            ));
+        }
         if jobs.is_empty() {
             return;
         }
-        for it in self.items.iter_mut().filter(|i| i.pending()) {
+        let office = self.office;
+        for it in self.items.iter_mut().filter(|i| i.pending() && (office || !i.info.family.needs_office())) {
             it.state = State::Waiting;
         }
         self.busy = true;
@@ -516,11 +541,13 @@ impl ConvApp {
                 (Family::Video, "MP4, MKV, MOV, AVI, GIF ou só o áudio"),
                 (Family::Audio, "MP3, M4A, Opus, OGG, FLAC, WAV, AIFF, WMA"),
                 (Family::Image, "PNG, JPG, WebP, PDF, TIFF, ICO e outros"),
-                (Family::Pdf, "Imagens por página ou texto"),
+                (Family::Pdf, "Word (DOCX), imagens por página ou texto"),
                 (Family::Subtitle, "SRT, WebVTT ou texto"),
                 (Family::Text, "Markdown, HTML e TXT para PDF, Word e outros"),
                 (Family::Spreadsheet, "Excel, ODS e CSV entre si, PDF ou HTML"),
                 (Family::Archive, "ZIP, 7z, TAR.GZ e TAR.XZ entre si"),
+                (Family::Document, "Word, ODT, RTF e WordPerfect para PDF, Word e outros"),
+                (Family::Presentation, "PowerPoint e ODP para PDF, imagens e entre si"),
             ] {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(family_icon(f)).font(font(18.0)).color(p.primary));
@@ -549,6 +576,9 @@ impl ConvApp {
             ui.add_space(4.0);
         }
         let fam = self.tab;
+        if fam.needs_office() && !self.office {
+            self.office_card(ui);
+        }
         // probe do primeiro arquivo da família (para dizer se é sem perda)
         let probe = self.items.iter().find(|i| i.info.family == fam).and_then(|i| i.probe.clone());
         let current = self.targets[&fam].clone();
@@ -583,6 +613,28 @@ impl ConvApp {
         }
         ui.add_space(12.0);
         self.option_controls(ui, fam);
+    }
+
+    fn office_card(&mut self, ui: &mut egui::Ui) {
+        let p = theme::palette(ui.ctx());
+        ui.add_space(4.0);
+        widgets::tonal_frame(&p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icons::DOWNLOAD_SIMPLE).font(font(20.0)).color(p.primary));
+                ui.label(RichText::new("Falta um componente").font(font_semibold(14.0)));
+            });
+            ui.add(
+                egui::Label::new(RichText::new("Documentos e apresentações do Office usam o LibreOffice (cerca de 190 MB, baixado uma vez).").font(font(12.5)))
+                    .wrap(),
+            );
+            ui.add_space(6.0);
+            let label = if self.installer.fetching() { "Buscando…" } else { "Baixar o componente" };
+            if widgets::button_sized(ui, BtnKind::Filled, Some(icons::DOWNLOAD_SIMPLE), label, 34.0, !self.installer.busy()).clicked() {
+                self.installer.request_module(ui.ctx(), convert::office::ENGINE_MODULE, "Documentos do Office");
+            }
+        });
+        ui.add_space(4.0);
     }
 
     fn option_controls(&mut self, ui: &mut egui::Ui, fam: Family) {
@@ -646,7 +698,15 @@ impl ConvApp {
             ));
             return;
         }
-        let pdf_pages = fam == Family::Pdf && matches!(target.as_str(), "png" | "jpg");
+        if fam.needs_office() && !matches!(target.as_str(), "png" | "jpg") {
+            if let Some(f) = fmt {
+                ui.label(widgets::muted(ui, f.desc));
+            }
+            ui.add_space(4.0);
+            ui.label(widgets::muted(ui, "Convertido pelo LibreOffice, sem macros e sem acesso à internet. Fontes que faltam no computador são trocadas por outras de mesma largura quando possível."));
+            return;
+        }
+        let pdf_pages = matches!(fam, Family::Pdf | Family::Presentation) && matches!(target.as_str(), "png" | "jpg");
         if !lossless_target || pdf_pages || matches!(fam, Family::Video) {
             ui.label(RichText::new(if pdf_pages { "Resolução das páginas" } else { "Qualidade" }).strong());
             let mut q = self.quality;
@@ -1007,6 +1067,17 @@ impl eframe::App for ConvApp {
             });
 
         self.options_dialog(ctx);
+        self.installer.show(ctx);
+        if let Some(f) = self.installer.poll() {
+            use filume_ui::modules_ui::Finished;
+            self.office = convert::office::available();
+            match f {
+                Finished::Done(_) if self.office => self.toasts.success("Componente instalado. Já dá para converter documentos do Office."),
+                Finished::Done(_) => {}
+                Finished::Cancelled => self.toasts.info("Download cancelado. Ele continua de onde parou na próxima vez."),
+                Finished::Failed(e) => self.toasts.error(e),
+            }
+        }
         filume_ui::drop_overlay_ex(ctx, "Solte para converter", "Os arquivos entram na fila");
         self.toasts.show(ctx);
     }

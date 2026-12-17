@@ -255,6 +255,7 @@ pub fn known(id: &str) -> (String, Kind) {
         "engine-upscale" => ("Ampliação com IA", Kind::Engine),
         "engine-matte" => ("Remoção de fundo com IA", Kind::Engine),
         "engine-faces" => ("Restauração de rostos com IA", Kind::Engine),
+        "engine-office" => ("Documentos do Office", Kind::Engine),
         _ => (id, if id.starts_with("engine-") { Kind::Engine } else { Kind::App }),
     };
     (n.to_string(), k)
@@ -362,7 +363,7 @@ pub fn installed() -> Installed {
     if let Some(f) = found("FiConverter.exe") {
         add("ficonv", vec![f]);
     }
-    for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif"), ("engines/ffmpeg", "engine-ffmpeg"), ("engines/ai/upscale", "engine-upscale"), ("engines/ai/matte", "engine-matte"), ("engines/ai/faces", "engine-faces")] {
+    for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif"), ("engines/ffmpeg", "engine-ffmpeg"), ("engines/ai/upscale", "engine-upscale"), ("engines/ai/matte", "engine-matte"), ("engines/ai/faces", "engine-faces"), ("engines/office", "engine-office")] {
         add(id, files_under(&root, dir));
     }
     // o Motor de IA é a pasta engines/ai sem as subpastas dos modelos

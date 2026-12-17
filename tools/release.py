@@ -33,7 +33,7 @@ REPO = "caua-f-o/FiLume"
 FIXED_DATE = (2020, 1, 1, 0, 0, 0)
 CHANNEL = "modulos"
 # fora do pacote completo (grandes e opcionais: instalados pela central)
-OFFLINE_SKIP = {"engine-faces"}
+OFFLINE_SKIP = {"engine-faces", "engine-office"}
 
 # id, nome, tipo, descrição, dependências, executável, arquivos obsoletos, regras
 # (regras: prefixos de caminho; "licenses/X" casa o arquivo exato)
@@ -48,7 +48,7 @@ MODULES = [
      ["FiPlay.exe"]),
     ("fiimg", "FiIMG", "app", "Veja fotos e imagens em qualquer formato: JPEG, PNG, HEIC, WebP, AVIF, GIF, SVG, RAW e outros.", ["engine-heif"], "FiIMG.exe", [],
      ["FiIMG.exe"]),
-    ("ficonv", "FiConverter", "app", "Converta vídeos, músicas, imagens, PDFs, legendas, textos, planilhas e compactados entre formatos, com segurança: cada arquivo é convertido isolado e o original não muda.", ["engine-ffmpeg", "engine-naps2", "engine-heif"], "FiConverter.exe", [],
+    ("ficonv", "FiConverter", "app", "Converta vídeos, músicas, imagens, PDFs, documentos do Office, apresentações, legendas, textos, planilhas e compactados entre formatos, com segurança: cada arquivo é convertido isolado e o original não muda.", ["engine-ffmpeg", "engine-naps2", "engine-heif"], "FiConverter.exe", [],
      ["FiConverter.exe", "licenses/LICENCA-libwebp"]),
     ("engine-naps2", "Motor de PDF e digitalização", "engine", "NAPS2 e PDFium: abrir e gerar PDFs, digitalizar, OCR (português incluído) e e-mail.", [], "", [],
      ["engines/naps2/", "licenses/NAPS2-LICENSE.txt", "licenses/PDFium-LICENSE.txt", "licenses/Tesseract-tessdata-LICENCA.txt"]),
@@ -68,6 +68,8 @@ MODULES = [
      ["engines/ai/matte/", "licenses/LICENCA-BiRefNet.txt"]),
     ("engine-faces", "Restauração de rostos com IA", "engine", "GFPGAN e RetinaFace: recupera rostos borrados ou pequenos ao melhorar fotos no FiIMG (opcional).", ["engine-ai"], "", [],
      ["engines/ai/faces/", "licenses/LICENCA-GFPGAN.txt", "licenses/LICENCA-facexlib.txt"]),
+    ("engine-office", "Documentos do Office", "engine", "LibreOffice (sem macros e sem internet): converte documentos do Word, apresentações do PowerPoint e planilhas no FiConverter (opcional).", [], "", [],
+     ["engines/office/", "licenses/LICENCA-LibreOffice"]),
 ]
 
 # app dividido: quem tem o módulo da direita numa compilação anterior à da

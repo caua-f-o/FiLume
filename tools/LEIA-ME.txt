@@ -41,8 +41,9 @@ Instalados pela central (Apps › Componentes):
                     AVIF, GIF/WebP/PNG animados, TIFF, BMP, ICO, SVG, PSD,
                     JPEG XL, RAW de câmera e outros. Veja "FIIMG" abaixo.
   FiConverter.exe   Conversor de arquivos: vídeo, áudio, imagem, PDF,
-                    legenda, texto, planilha e compactado para outros
-                    formatos, com segurança. Veja
+                    documento e apresentação do Office, legenda, texto,
+                    planilha e compactado para outros formatos, com
+                    segurança. Veja
                     "FICONVERTER" abaixo.
   engines\mpv\      Motor de vídeo do FiPlay (libmpv, GPLv2+).
   engines\whisper\  Reconhecimento de fala da legenda automática do FiPlay
@@ -68,6 +69,11 @@ Instalados pela central (Apps › Componentes):
     upscale\        "Melhorar resolução": modelos Real-ESRGAN (~50 MB; download ~55 MB com o motor).
     matte\          "Remover fundo": modelo BiRefNet lite (~105 MB; download ~90 MB com o motor).
     faces\          "Restaurar rostos" (opcional): GFPGAN v1.4 e RetinaFace (~220 MB).
+  engines\office\   LibreOffice enxuto (MPL-2.0) para documentos e
+                    apresentações do Office no FiConverter. Opcional (~190 MB
+                    de download, ~530 MB instalado): o FiConverter oferece
+                    baixar quando entra um documento do Word ou do
+                    PowerPoint na fila.
   fonts\           Fontes de métricas compatíveis do editor de texto do FiPDF.
   data\             Criada no primeiro uso: configurações, recentes e
                     downloads em andamento (modo portátil). Se a pasta não
@@ -589,8 +595,8 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
 -----------------------------------
   Solte arquivos na janela (ou clique na área central / Ctrl+O). Pastas
   soltas entram com os arquivos de dentro. À direita, escolha o formato de
-  destino de cada tipo (vídeos, áudios, imagens, animações, PDFs, legendas,
-  textos, planilhas, compactados);
+  destino de cada tipo (vídeos, áudios, imagens, animações, PDFs,
+  documentos, apresentações, legendas, textos, planilhas, compactados);
   o FiConverter só mostra destinos que fazem sentido para aquele tipo e
   marca cada um como:
     sem perda      nada se perde (troca de contêiner, formato sem perda);
@@ -612,6 +618,13 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
     PDF        Word (DOCX), imagens por página (PNG/JPG em 300, 200 ou
                120 ppp) ou texto (TXT, Markdown, HTML, RTF). Veja "PDF PARA
                WORD" abaixo.
+    Documento  DOCX, DOC, DOCM, DOTX, ODT, OTT, RTF, WPD e WPS (Word, Writer,
+               WordPerfect, Works) para PDF, Word (DOCX), ODT, RTF, HTML,
+               Markdown ou TXT. Precisa do componente "Documentos do
+               Office" (veja abaixo).
+    Apresentação  PPTX, PPT, PPTM, PPSX, PPS, POTX e ODP para PDF,
+               PowerPoint (PPTX), ODP ou imagens (PNG/JPG, uma por slide).
+               Também precisa do componente.
     Legenda    SRT, WebVTT ou texto (legendas antigas em Latin-1 são lidas
                e salvas em UTF-8).
     Texto      Markdown, HTML e TXT para PDF, Word (DOCX), HTML, Markdown,
@@ -630,7 +643,9 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
                como texto. A saída CSV usa ";" e vírgula decimal (abre
                direto no Excel brasileiro); uma planilha com várias folhas
                gera um CSV por folha. PDF deita a página quando há muitas
-               colunas.
+               colunas; com o componente "Documentos do Office" instalado,
+               o PDF da planilha sai pelo LibreOffice, com cores, bordas e
+               gráficos.
     Compactado ZIP, 7z, TAR, TAR.GZ, TAR.XZ, TAR.BZ2 e GZ/BZ2/XZ de um
                arquivo para ZIP, 7z, TAR.GZ ou TAR.XZ, sem extrair nada no
                disco. Pastas e datas são mantidas; atalhos simbólicos e
@@ -676,8 +691,31 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
     senha no FiPDF antes. O resultado é conferido (pacote e XML) antes de
     ser salvo.
 
-  Próximas etapas previstas: documentos do Office (com um módulo
-  opcional) e livros MOBI.
+  DOCUMENTOS DO OFFICE (componente opcional)
+    Documentos do Word e apresentações do PowerPoint são convertidos pelo
+    LibreOffice, que não vem no pacote (é grande). Quando um deles entra na
+    fila, o FiConverter mostra "Falta um componente" com o botão "Baixar o
+    componente" (~190 MB, uma vez só; vai para engines\office). Também dá
+    para instalar pela central (Apps › Componentes).
+    Segurança, além da do FiConverter:
+    * macros nunca rodam (desligadas na configuração do LibreOffice, que
+      não pode ser mudada pelo documento) e não vão para o resultado;
+      conteúdo ativo (OLE, Java, scripts) também é desligado;
+    * nada é buscado na internet: imagens e planilhas vinculadas por
+      endereço web não são baixadas, vínculos com outros arquivos não são
+      atualizados e o LibreOffice fica sem acesso à rede;
+    * o LibreOffice roda dentro do mesmo "Job" isolado (memória limitada,
+      integridade baixa, no máximo 3 processos), com um perfil novo e
+      vazio a cada conversão, que é apagado no fim; ele só vê uma cópia do
+      arquivo, com nome neutro;
+    * documento que trava é encerrado depois de um tempo limite (90 s mais
+      20 s por MB).
+    O resultado depende das fontes instaladas no Windows: se o documento
+    usa uma fonte que não está no computador, o LibreOffice usa uma
+    parecida (Carlito no lugar da Calibri, Caladea no lugar da Cambria,
+    Liberation no lugar de Arial/Times/Courier, que vêm junto).
+
+  Próxima etapa prevista: livros MOBI.
 
 FIPDF COMO APP PADRÃO PARA PDF (opcional)
 -----------------------------------------
@@ -1150,5 +1188,8 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   código CUDA da NVIDIA) e RetinaFace MobileNet0.25 (MIT, facexlib),
   convertidos para o ncnn pelo FiLume (tools/faces), em engines\ai\faces:
   restauração de rostos.
+  LibreOffice 26.8.3 (MPL-2.0, com partes LGPL-3.0+; The Document
+  Foundation), em engines\office: módulo opcional "Documentos do Office"
+  do FiConverter (LICENCA-LibreOffice.txt).
   Onde obter o código-fonte dos componentes GPL/LGPL:
   CODIGO-FONTE-GPL-LGPL.txt

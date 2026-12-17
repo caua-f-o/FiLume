@@ -4,6 +4,7 @@
 
 use super::formats::{self, Family};
 use super::media;
+use super::office;
 use crate::{clip, edit, extract, photo, PdfDoc, PdfWriter, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
@@ -98,7 +99,12 @@ pub fn run(task: &Task, progress: Progress) -> Result<Option<Outcome>> {
         return Err(format!("Não há como converter {} para {}.", task.family.label().to_lowercase(), fmt.name));
     }
     std::fs::create_dir_all(&task.out_dir).map_err(|e| format!("Não foi possível criar a pasta de trabalho: {e}"))?;
+    if task.family.needs_office() && !office::available() {
+        return Err(office::MISSING.into());
+    }
     let r = match (task.family, fmt.id) {
+        (Family::Document | Family::Presentation, _) => office_convert(task, fmt, progress),
+        (Family::Spreadsheet, "pdf") if office::available() => office_convert(task, fmt, progress),
         (Family::Video, "gif") => video_to_gif(task, progress),
         (Family::Video | Family::Audio, _) => media_convert(task, fmt, progress),
         (Family::Image | Family::Animation, "pdf") => images_to_pdf(task, progress),
@@ -616,8 +622,13 @@ fn open_pdf(path: &Path) -> Result<PdfDoc> {
 }
 
 fn pdf_to_images(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    pdf_file_to_images(&task.inputs[0], task, fmt, 0.0, progress)
+}
+
+/// Páginas de `pdf` em imagens; o progresso vai de `from` a 0,97.
+fn pdf_file_to_images(pdf: &Path, task: &Task, fmt: &formats::Format, from: f64, progress: Progress) -> Result<Outcome> {
     let o = &task.options;
-    let doc = open_pdf(&task.inputs[0])?;
+    let doc = open_pdf(pdf)?;
     let n = doc.page_count();
     if n == 0 {
         return Err("O PDF não tem páginas.".into());
@@ -633,13 +644,94 @@ fn pdf_to_images(task: &Task, fmt: &formats::Format, progress: Progress) -> Resu
         let path = out_path(task, fmt.ext, &suffix);
         write(&path, &data)?;
         out.files.push(path);
-        tick(progress, (i + 1) as f64 / n as f64 * 0.97)?;
+        tick(progress, from + (i + 1) as f64 / n as f64 * (0.97 - from))?;
     }
     // confere a primeira e a última
     verify_image(&out.files[0], None)?;
     verify_image(out.files.last().unwrap(), None)?;
     out.check = format!("Conferido: {} imagem(ns) a {} ppp", n, dpi as u32);
     Ok(out)
+}
+
+// ------------------------------------------------------------------ Office (LibreOffice)
+
+fn office_convert(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
+    let input = &task.inputs[0];
+    let filter = office::filter_for(task.family, fmt.id).ok_or_else(|| format!("Não há como converter para {}.", fmt.name))?;
+    let made = office::convert(input, filter, &task.out_dir, 0.85, progress)?;
+    let clean = || {
+        for d in ["lo-entrada", "lo-saida", "lo-perfil"] {
+            let _ = std::fs::remove_dir_all(task.out_dir.join(d));
+        }
+    };
+    let r = office_finish(task, fmt, &made, progress);
+    clean();
+    let mut out = r?;
+    let ext = input.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if matches!(ext.as_str(), "docm" | "dotm" | "xlsm" | "pptm" | "potm") {
+        out.notes.push("O documento tem macros: elas não foram executadas nem levadas para o resultado.".into());
+    }
+    if matches!(fmt.id, "rtf" | "html" | "md" | "txt") {
+        out.notes.push("Formato mais simples que o original: parte da formatação (colunas, caixas de texto, efeitos) pode ficar de fora.".into());
+    }
+    Ok(out)
+}
+
+fn office_finish(task: &Task, fmt: &formats::Format, made: &Path, progress: Progress) -> Result<Outcome> {
+    let pdf_pages = |p: &Path| -> Result<usize> {
+        let d = PdfDoc::open(p, None).map_err(|e| format!("A conversão terminou, mas o PDF gerado não abre: {}", e.message))?;
+        match d.page_count() {
+            0 => Err("O PDF gerado não tem páginas.".into()),
+            n => Ok(n),
+        }
+    };
+    match fmt.id {
+        "png" | "jpg" => {
+            pdf_pages(made)?;
+            pdf_file_to_images(made, task, fmt, 0.85, progress)
+        }
+        "md" => {
+            let html = std::fs::read(made).map_err(|e| e.to_string())?;
+            let title = task.stem.clone();
+            let d = doc::from_html(&decode_text(&html), &title);
+            if d.blocks.is_empty() {
+                return Err("O documento não tem texto para converter.".into());
+            }
+            let text = doc::to_markdown(&d);
+            let path = out_path(task, fmt.ext, "");
+            write(&path, text.as_bytes())?;
+            let mut out = Outcome { files: vec![path], ..Default::default() };
+            out.notes.push("Imagens não vão para o Markdown.".into());
+            out.check = format!("Conferido: {} caracteres", text.chars().count());
+            Ok(out)
+        }
+        id => {
+            let path = out_path(task, fmt.ext, "");
+            std::fs::rename(made, &path).or_else(|_| std::fs::copy(made, &path).map(|_| ())).map_err(|e| format!("Não foi possível gravar o resultado: {e}"))?;
+            let check = match id {
+                "pdf" => format!("Conferido: {} página(s)", pdf_pages(&path)?),
+                "docx" | "pptx" | "odt" | "odp" => {
+                    let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+                    let need: &[&str] = match id {
+                        "docx" => &["[Content_Types].xml", "word/document.xml"],
+                        "pptx" => &["[Content_Types].xml", "ppt/presentation.xml"],
+                        _ => &["content.xml", "META-INF/manifest.xml"],
+                    };
+                    doc::check_package(&data, need)?;
+                    "Conferido: pacote e XML íntegros".to_string()
+                }
+                _ => {
+                    let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+                    let n = decode_text(&data).chars().count();
+                    if n == 0 {
+                        return Err("O resultado ficou vazio.".into());
+                    }
+                    format!("Conferido: {n} caracteres")
+                }
+            };
+            Ok(Outcome { files: vec![path], notes: Vec::new(), check })
+        }
+    }
 }
 
 fn pdf_to_docx(task: &Task, progress: Progress) -> Result<Outcome> {

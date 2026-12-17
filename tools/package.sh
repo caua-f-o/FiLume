@@ -84,6 +84,11 @@ cp "$AI"/matte/recorte.param "$AI"/matte/recorte.bin "$STAGE/engines/ai/matte/"
 mkdir -p "$STAGE/engines/ai/faces"
 cp "$AI"/faces/*.param "$AI"/faces/*.bin "$STAGE/engines/ai/faces/"
 cp "$AI"/LICENCA-*.txt "$STAGE/licenses/"
+# documentos do Office (LibreOffice enxuto e endurecido; tools/build_office.sh): módulo opcional engine-office
+[ -s "$ROOT/dist-extra/office/office/program/soffice.exe" ] || bash "$ROOT/tools/build_office.sh"
+rm -rf "$STAGE/engines/office"
+cp -r "$ROOT/dist-extra/office/office" "$STAGE/engines/office"
+cp "$ROOT/dist-extra/office/LICENCA-LibreOffice.txt" "$STAGE/licenses/"
 cp -r "$NAPS2_DIR" "$STAGE/engines/naps2"
 # OCR em português já instalado (tools/fetch_ocr.sh): funciona sem internet
 OCR_ZIP="$ROOT/dist-extra/ocr/por.traineddata.zip"

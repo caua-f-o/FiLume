@@ -154,3 +154,66 @@ fn documents_sheets_and_archives() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Documentos e apresentações pelo motor de Office (LibreOffice). Precisa de
+/// FILUME_OFFICE apontando para o `soffice`; sem ele o teste é pulado.
+#[test]
+fn office_documents_and_slides() {
+    if !convert::office::available() {
+        eprintln!("motor de Office ausente (FILUME_OFFICE): teste pulado");
+        return;
+    }
+    let Some((runner, dir)) = setup("o") else { return };
+    let never = AtomicBool::new(false);
+    let out = dir.join("saida");
+    // um DOCX feito pelo próprio FiConverter (Markdown → Word)
+    let md = dir.join("relatorio.md");
+    std::fs::write(&md, "# Relatório de vendas\n\nTexto **forte** e *itálico* com acentuação: ação, coração.\n\n- item um\n- item dois\n\n| Mês | Valor |\n|---|---|\n| Jan | 10 |\n").unwrap();
+    let d = convert::convert(&runner, &[md], Family::Text, "docx", &Options::default(), &dir, "relatorio", &never, &mut |_| {}).unwrap().unwrap();
+    let docx = d.files[0].clone();
+    assert_eq!(convert::inspect(&docx).unwrap().family, Family::Document);
+    for t in ["pdf", "odt", "docx", "rtf", "html", "md", "txt"] {
+        let mut last = 0.0;
+        let r = convert::convert(&runner, &[docx.clone()], Family::Document, t, &Options::default(), &out, "relatorio", &never, &mut |f| last = f)
+            .unwrap_or_else(|e| panic!("docx→{t}: {e}"))
+            .unwrap();
+        assert!(r.check.starts_with("Conferido"), "{t}: {}", r.check);
+        assert!(last > 0.5, "{t}: progresso {last}");
+        let f = &r.files[0];
+        assert!(f.extension().unwrap() == t, "{t}: {}", f.display());
+        if matches!(t, "html" | "md" | "txt") {
+            let s = std::fs::read_to_string(f).unwrap();
+            assert!(s.contains("Relatório de vendas") && s.contains("coração"), "{t}: {s}");
+        }
+    }
+    // o PDF tem o texto
+    let pdf = out.join("relatorio.pdf");
+    let doc = filume_core::PdfDoc::open(&pdf, None).unwrap();
+    assert!(doc.page_count() >= 1);
+
+    // apresentação: ODP simples → PPTX pelo soffice, depois as rotas
+    let fodp = dir.join("slides.fodp");
+    std::fs::write(&fodp, r#"<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation"><office:body><office:presentation><draw:page draw:name="um"><draw:frame svg:x="2cm" svg:y="2cm" svg:width="20cm" svg:height="3cm"><draw:text-box><text:p>Primeiro slide</text:p></draw:text-box></draw:frame></draw:page><draw:page draw:name="dois"><draw:frame svg:x="2cm" svg:y="2cm" svg:width="20cm" svg:height="3cm"><draw:text-box><text:p>Segundo slide</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document>"#).unwrap();
+    let soffice = convert::office::soffice().unwrap();
+    let prof = format!("-env:UserInstallation=file://{}", dir.join("perfil-teste").display());
+    let ok = Command::new(&soffice).args(["--headless", "--norestore", &prof, "--convert-to", "pptx", "--outdir"]).arg(&dir).arg(&fodp).status().map(|s| s.success()).unwrap_or(false);
+    assert!(ok);
+    let pptx = dir.join("slides.pptx");
+    assert_eq!(convert::inspect(&pptx).unwrap().family, Family::Presentation);
+    for t in ["pdf", "odp", "pptx", "png", "jpg"] {
+        let r = convert::convert(&runner, &[pptx.clone()], Family::Presentation, t, &Options::default(), &out, "slides", &never, &mut |_| {})
+            .unwrap_or_else(|e| panic!("pptx→{t}: {e}"))
+            .unwrap();
+        assert!(r.check.starts_with("Conferido"), "{t}: {}", r.check);
+        if matches!(t, "png" | "jpg") {
+            assert_eq!(r.files.len(), 2, "{t}: uma imagem por slide");
+        }
+    }
+    // documento danificado: erro claro, nada entregue
+    let bad = dir.join("quebrado.docx");
+    std::fs::write(&bad, b"PK\x03\x04word/ lixo lixo lixo").unwrap();
+    let e = convert::convert(&runner, &[bad], Family::Document, "pdf", &Options::default(), &out, "quebrado", &never, &mut |_| {}).unwrap_err();
+    assert!(e.contains("LibreOffice") || e.contains("danificado"), "{e}");
+    assert!(!out.join("quebrado.pdf").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

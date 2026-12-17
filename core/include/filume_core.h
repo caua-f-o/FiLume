@@ -1083,8 +1083,10 @@ void fl_sandbox_job_close(void* job);
 /* Marca a pasta (e o que for criado dentro) como gravável pelo trabalhador. */
 int fl_sandbox_prepare_dir(const char* dir);
 /* Chamado pelo próprio trabalhador. Devolve uma máscara do que ficou ativo:
- * 1 integridade baixa · 2 sem processos filhos · 4 limite de memória · 8 limite de CPU. */
-int32_t fl_sandbox_enter(int64_t memory_mb, int32_t cpu_seconds);
+ * 1 integridade baixa · 2 sem processos filhos · 4 limite de memória · 8 limite de CPU.
+ * allow_children: o trabalhador pode iniciar o motor de Office (o número de
+ * processos fica limitado pelo Job). */
+int32_t fl_sandbox_enter(int64_t memory_mb, int32_t cpu_seconds, int32_t allow_children);
 
 /* ------------------------------------------------------------ ampliar imagem (IA)
  * Super-resolução local (Motor de IA em engines/ai, carregado só quando usado;

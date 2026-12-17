@@ -110,6 +110,12 @@ const TypeDef kTypes[] = {
     {"odt", FL_KIND_DOCUMENT, "ODT", "Documento OpenDocument", "application/vnd.oasis.opendocument.text"},
     {"rtf", FL_KIND_DOCUMENT, "RTF", "Documento RTF", "application/rtf"},
     {"pages", FL_KIND_DOCUMENT, "PAGES", "Documento do Pages", "application/x-iwork-pages-sffpages"},
+    {"docm", FL_KIND_DOCUMENT, "DOCX", "Documento do Word com macros", "application/vnd.ms-word.document.macroEnabled.12"},
+    {"dotx", FL_KIND_DOCUMENT, "DOCX", "Modelo do Word", "application/vnd.openxmlformats-officedocument.wordprocessingml.template"},
+    {"dot", FL_KIND_DOCUMENT, "DOC", "Modelo do Word 97-2003", "application/msword"},
+    {"ott", FL_KIND_DOCUMENT, "OTT", "Modelo OpenDocument", "application/vnd.oasis.opendocument.text-template"},
+    {"wps", FL_KIND_DOCUMENT, "DOC", "Documento do Works", "application/vnd.ms-works"},
+    {"wpd", FL_KIND_DOCUMENT, "WPD", "Documento do WordPerfect", "application/vnd.wordperfect"},
 
     {"xls", FL_KIND_SPREADSHEET, "XLS", "Planilha do Excel 97-2003", "application/vnd.ms-excel"},
     {"xlsx", FL_KIND_SPREADSHEET, "XLSX", "Planilha do Excel",
@@ -123,6 +129,13 @@ const TypeDef kTypes[] = {
      "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
     {"odp", FL_KIND_PRESENTATION, "ODP", "Apresentação OpenDocument",
      "application/vnd.oasis.opendocument.presentation"},
+    {"pptm", FL_KIND_PRESENTATION, "PPTX", "Apresentação do PowerPoint com macros",
+     "application/vnd.ms-powerpoint.presentation.macroEnabled.12"},
+    {"ppsx", FL_KIND_PRESENTATION, "PPTX", "Apresentação de slides do PowerPoint",
+     "application/vnd.openxmlformats-officedocument.presentationml.slideshow"},
+    {"potx", FL_KIND_PRESENTATION, "PPTX", "Modelo do PowerPoint",
+     "application/vnd.openxmlformats-officedocument.presentationml.template"},
+    {"pps", FL_KIND_PRESENTATION, "PPT", "Apresentação de slides do PowerPoint 97-2003", "application/vnd.ms-powerpoint"},
 
     {"txt", FL_KIND_TEXT, "TXT", "Texto simples", "text/plain"},
     {"md", FL_KIND_TEXT, "Markdown", "Texto Markdown", "text/markdown"},
@@ -283,7 +296,7 @@ const char* sniff(const std::vector<uint8_t>& b, const std::string& ext) {
   if (starts(b, 0, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8)) {
     // OLE2: o formato exato depende da extensão.
     if (ext == "xls") return "XLS";
-    if (ext == "ppt") return "PPT";
+    if (ext == "ppt" || ext == "pps" || ext == "pot") return "PPT";
     return "DOC";
   }
   if (looks_like_text(b)) {

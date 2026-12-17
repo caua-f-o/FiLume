@@ -127,14 +127,17 @@ int fl_sandbox_prepare_dir(const char* dir) {
 #endif
 }
 
-int32_t fl_sandbox_enter(int64_t memory_mb, int32_t cpu_seconds) {
+int32_t fl_sandbox_enter(int64_t memory_mb, int32_t cpu_seconds, int32_t allow_children) {
   int32_t got = 0;
 #ifdef _WIN32
   (void)memory_mb, (void)cpu_seconds;  // memória e processos: pelo Job do app
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
   if (lower_integrity()) got |= 1;
-  if (forbid_children()) got |= 2;
+  // o motor de Office precisa iniciar o LibreOffice: o limite de processos
+  // fica com o Job (fl_sandbox_job), que o LibreOffice herda
+  if (!allow_children && forbid_children()) got |= 2;
 #else
+  (void)allow_children;
   prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
   if (memory_mb > 0) {
     rlimit r{(rlim_t)memory_mb << 20, (rlim_t)memory_mb << 20};

@@ -56,6 +56,17 @@ tempo de execução, que pode ser substituída por outra versão compatível.
    compilação: tools/build_ffmpeg.sh no código-fonte do FiLume (sem modificações
    no código do FFmpeg, x264 ou x265)
 
+5) LibreOffice 26.8.3 — Mozilla Public License 2.0, com partes sob LGPL-3.0
+   ou posterior e outras licenças listadas em licenses/LICENCA-LibreOffice.txt
+   arquivos: engines/office/ (módulo opcional "Documentos do Office")
+   código-fonte: https://download.documentfoundation.org/libreoffice/src/26.8.3/
+   compilação: os binários oficiais da The Document Foundation, sem
+   recompilar (instalador LibreOffice_26.8.3_Win_x86-64.msi); o
+   tools/build_office.sh do FiLume só retira idiomas, ajuda, modelos,
+   extensões e linguagens de script, e acrescenta a configuração
+   share/registry/filume-seguranca.xcd (tools/office/), que desliga macros,
+   conteúdo ativo e acesso à internet.
+
 (Não é GPL/LGPL, listado aqui para referência) whisper.cpp 1.8.3 + ggml — MIT
    (licenses/LICENCA-whisper.cpp.txt); arquivos: engines/whisper/*.dll;
    código-fonte: https://github.com/ggml-org/whisper.cpp/tree/v1.8.3 (cópia

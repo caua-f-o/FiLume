@@ -15,6 +15,7 @@ pub mod pdfdocx;
 pub mod exec;
 pub mod formats;
 pub mod media;
+pub mod office;
 pub mod sheet;
 pub mod textpdf;
 pub mod worker;
@@ -99,6 +100,8 @@ pub fn inspect(path: &Path) -> Result<Inspect> {
             return Err(format!("{name}: RAR é um formato fechado e o FiConverter não consegue abrir. Abra no 7-Zip ou WinRAR e salve em ZIP ou 7z."))
         }
         Kind::Archive => Family::Archive,
+        Kind::Document => Family::Document,
+        Kind::Presentation => Family::Presentation,
         _ => {
             return Err(format!(
                 "{name}: {} ainda não pode ser convertido pelo FiConverter.",
@@ -106,6 +109,9 @@ pub fn inspect(path: &Path) -> Result<Inspect> {
             ))
         }
     };
+    if warning.is_none() && matches!(ext.as_str(), "docm" | "dotm" | "xlsm" | "pptm" | "potm") {
+        warning = Some("O arquivo tem macros. Elas nunca são executadas na conversão e não vão para o resultado.".into());
+    }
     Ok(Inspect { path: path.to_path_buf(), family, format: info.format, size: meta.len(), warning })
 }
 
@@ -197,7 +203,7 @@ pub fn convert(
         options: options.clone(),
     };
     let r = (|| -> Result<Option<Delivered>> {
-        let ans = runner.call(&Request::Convert(task), Limits::for_family(family), &workdir, cancel, progress)?;
+        let ans = runner.call(&Request::Convert(task), Limits::for_task(family, target), &workdir, cancel, progress)?;
         match ans.reply {
             Reply::Converted(o) => {
                 let files = deliver(&o.files, &workdir, dest)?;

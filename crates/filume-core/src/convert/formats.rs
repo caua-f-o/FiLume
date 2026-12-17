@@ -16,6 +16,10 @@ pub enum Family {
     Text,
     Spreadsheet,
     Archive,
+    /// Documentos de editor de texto (Word, OpenDocument, RTF...): pelo motor de Office.
+    Document,
+    /// Apresentações (PowerPoint, OpenDocument): pelo motor de Office.
+    Presentation,
 }
 
 impl Family {
@@ -30,9 +34,15 @@ impl Family {
             Family::Text => "Texto",
             Family::Spreadsheet => "Planilha",
             Family::Archive => "Compactado",
+            Family::Document => "Documento",
+            Family::Presentation => "Apresentação",
         }
     }
-    pub const ALL: [Family; 9] = [
+    /// Precisa do motor de Office (módulo opcional) para qualquer destino.
+    pub fn needs_office(self) -> bool {
+        matches!(self, Family::Document | Family::Presentation)
+    }
+    pub const ALL: [Family; 11] = [
         Family::Video,
         Family::Audio,
         Family::Image,
@@ -42,6 +52,8 @@ impl Family {
         Family::Text,
         Family::Spreadsheet,
         Family::Archive,
+        Family::Document,
+        Family::Presentation,
     ];
 }
 
@@ -53,6 +65,7 @@ pub enum Group {
     Image,
     Document,
     Sheet,
+    Slides,
     Subtitle,
     Archive,
 }
@@ -65,6 +78,7 @@ impl Group {
             Group::Image => "Imagem",
             Group::Document => "Documento",
             Group::Sheet => "Planilha",
+            Group::Slides => "Apresentação",
             Group::Subtitle => "Legenda",
             Group::Archive => "Compactado",
         }
@@ -135,6 +149,7 @@ pub const OUTPUTS: &[Format] = &[
     f!("qoi", "qoi", "QOI", "Sem perda, rápido de abrir", Image),
     f!("pdf", "pdf", "PDF", "Documento para enviar e imprimir", Document),
     f!("docx", "docx", "Word (DOCX)", "Abre no Word, LibreOffice e Google Docs", Document),
+    f!("odt", "odt", "ODT", "Documento livre do LibreOffice", Document),
     f!("txt", "txt", "Texto", "Só o texto, sem formatação", Document),
     f!("md", "md", "Markdown", "Texto com títulos e listas marcados", Document),
     f!("html", "html", "HTML", "Página da web, abre no navegador", Document),
@@ -142,6 +157,8 @@ pub const OUTPUTS: &[Format] = &[
     f!("xlsx", "xlsx", "Excel (XLSX)", "Abre no Excel, LibreOffice e Google Planilhas", Sheet),
     f!("ods", "ods", "ODS", "Planilha livre do LibreOffice", Sheet),
     f!("csv", "csv", "CSV", "Tabela simples separada por ponto e vírgula; abre no Excel", Sheet),
+    f!("pptx", "pptx", "PowerPoint (PPTX)", "Abre no PowerPoint, LibreOffice e Google Apresentações", Slides),
+    f!("odp", "odp", "ODP", "Apresentação livre do LibreOffice", Slides),
     f!("zip", "zip", "ZIP", "Abre em qualquer computador, sem programa extra", Archive),
     f!("7z", "7z", "7z", "Fica menor; abre no 7-Zip e no WinRAR", Archive),
     f!("tgz", "tar.gz", "TAR.GZ", "Padrão do Linux e de servidores", Archive),
@@ -219,6 +236,8 @@ pub fn targets(family: Family) -> Vec<(&'static Format, Fidelity)> {
         Family::Text => &[("pdf", Rebuild), ("docx", Rebuild), ("html", Rebuild), ("md", Rebuild), ("rtf", Rebuild), ("txt", Lossy)],
         Family::Spreadsheet => &[("xlsx", Rebuild), ("ods", Rebuild), ("csv", Rebuild), ("pdf", Rebuild), ("html", Rebuild), ("md", Rebuild)],
         Family::Archive => &[("zip", Lossless), ("7z", Lossless), ("tgz", Lossless), ("txz", Lossless)],
+        Family::Document => &[("pdf", Lossless), ("docx", Lossless), ("odt", Lossless), ("rtf", Rebuild), ("html", Rebuild), ("md", Rebuild), ("txt", Lossy)],
+        Family::Presentation => &[("pdf", Lossless), ("pptx", Lossless), ("odp", Lossless), ("png", Lossless), ("jpg", Lossy)],
     };
     ids.iter().filter_map(|(id, fi)| format(id).map(|f| (f, *fi))).collect()
 }
