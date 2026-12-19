@@ -220,3 +220,5 @@ ARROW_BACK_UP arrow-back-up
 MUSIC_PLUS music-plus
 COLUMN_INSERT_RIGHT column-insert-right
 KEYFRAME keyframe
+BRAND_WHATSAPP brand-whatsapp
+WORLD world

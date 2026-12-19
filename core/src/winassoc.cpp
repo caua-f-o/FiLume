@@ -164,6 +164,46 @@ int fl_assoc_thumbnails(const char* ext, const char* progid, int show_frame) {
   return changed ? 1 : 0;
 }
 
+// Verbo extra no menu de contexto do Explorador para várias extensões, em
+// SystemFileAssociations (vale qualquer que seja o app padrão do tipo).
+int fl_shell_verb_set(const char* exts, const char* verb, const char* label, const char* exe_path, int on) {
+  if (!exts || !verb || !*verb) return -1;
+  std::wstring v = fl::widen(verb), lab = fl::widen(label ? label : ""), exe = fl::widen(exe_path ? exe_path : "");
+  std::wstring cmd = L"\"" + exe + L"\" \"%1\"";
+  std::string all(exts);
+  bool ok = true;
+  size_t i = 0;
+  while (i <= all.size()) {
+    size_t j = all.find(';', i);
+    if (j == std::string::npos) j = all.size();
+    std::string e = all.substr(i, j - i);
+    i = j + 1;
+    if (e.empty()) continue;
+    std::wstring key = std::wstring(kClasses) + L"SystemFileAssociations\\" + fl::widen(e) + L"\\shell\\" + v;
+    if (on) {
+      ok &= set_str(HKEY_CURRENT_USER, key, nullptr, lab);
+      ok &= set_str(HKEY_CURRENT_USER, key, L"MUIVerb", lab);
+      ok &= set_str(HKEY_CURRENT_USER, key, L"Icon", L"\"" + exe + L"\",0");
+      ok &= set_str(HKEY_CURRENT_USER, key, L"MultiSelectModel", L"Player");
+      ok &= set_str(HKEY_CURRENT_USER, key + L"\\command", nullptr, cmd);
+    } else {
+      RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str());
+      RegDeleteKeyW(HKEY_CURRENT_USER, key.c_str());
+    }
+  }
+  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+  return ok ? 0 : -1;
+}
+
+int fl_shell_verb_state(const char* ext, const char* verb, const char* exe_path) {
+  if (!ext || !verb) return 0;
+  std::wstring key = std::wstring(kClasses) + L"SystemFileAssociations\\" + fl::widen(ext) + L"\\shell\\" + fl::widen(verb) + L"\\command";
+  std::wstring cmd = get_str(HKEY_CURRENT_USER, key, nullptr);
+  if (cmd.empty()) return 0;
+  std::wstring want = L"\"" + fl::widen(exe_path ? exe_path : "") + L"\" \"%1\"";
+  return _wcsicmp(cmd.c_str(), want.c_str()) == 0 ? 2 : 1;
+}
+
 int fl_assoc_open_settings(const char* app_name) {
   std::wstring uri = L"ms-settings:defaultapps";
   if (app_name && *app_name) uri += L"?registeredAppUser=" + fl::widen(app_name);
@@ -185,6 +225,11 @@ int fl_assoc_unregister(const char*, const char*, const char*, const char*) { re
 int fl_assoc_state(const char*, const char*, const char*, int) { return 0; }
 int fl_assoc_open_settings(const char*) { return -1; }
 int fl_assoc_thumbnails(const char*, const char*, int) { return 0; }
+int fl_shell_verb_set(const char*, const char*, const char*, const char*, int) {
+  fl::set_error("Menu de contexto só está disponível no Windows");
+  return -1;
+}
+int fl_shell_verb_state(const char*, const char*, const char*) { return 0; }
 }
 
 #endif

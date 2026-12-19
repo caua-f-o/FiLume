@@ -189,3 +189,51 @@ dentro do app:
 - [Magika 1.0 em Rust](https://opensource.googleblog.com/2025/11/announcing-magika-10-now-faster-smarter.html)
 - [libarchive: falhas de 2025](https://ubuntu.com/security/notices/USN-7601-1) e [zip slip com links simbólicos (CVE-2025-3445)](https://osv.dev/vulnerability/CVE-2025-3445)
 - [calamine](https://docs.rs/crate/calamine/latest) e [rust_xlsxwriter](https://docs.rs/crate/rust_xlsxwriter/latest)
+
+## Resultados da C7 (predefinições, menu de contexto, privacidade)
+
+Corpus sintético com dados pessoais marcados: foto JPG com EXIF (câmera,
+autor, GPS), PNG com texto de autor, MP3/MP4 com artista/comentário/local,
+DOCX com revisão apagada ("SIGILOSO"), comentário e autor, XLSX com
+comentário e autor, PDF com autor. Um verificador procura os marcadores em
+bytes brutos, UTF-16, hexadecimal, entradas de ZIP, fluxos de PDF e EXIF.
+
+| Ferramenta (padrão) | Vazou |
+|---|---|
+| ffmpeg MP4→MKV, MP3→M4A | artista, local GPS |
+| ImageMagick JPG→PDF/PNG/JPG | câmera, autor, GPS/EXIF |
+| LibreOffice direto DOCX→ODT/HTML | comentário, autor, texto apagado |
+| LibreOffice direto DOCX→TXT | texto apagado |
+| LibreOffice direto DOCX→PDF | autor |
+| Calibre DOCX→EPUB | autor |
+| pandoc DOCX→MD/HTML | nada (aceita revisões por padrão) |
+| **FiConverter padrão** | fotos sempre limpas; texto apagado nunca em TXT/MD/HTML/EPUB/MOBI |
+| **FiConverter "Remover dados pessoais"** | nada, em todas as 13 saídas testadas |
+
+Como funciona: o JPG que vai direto para o PDF perde APP1 (EXIF/XMP),
+APP3–APP13 (IPTC etc.), APP15 e COM, mantendo o perfil de cor (APP2) e o
+APP14 (Adobe, necessário para CMYK). Documentos OOXML/ODF são limpos numa
+cópia antes do LibreOffice (`convert/privacy.rs`): revisões aceitas
+(w:del/w:moveFrom removidos, w:ins/w:moveTo desembrulhados, *PrChange
+removidos; text:tracked-changes no ODF), comentários e pessoas esvaziados,
+autor e "modificado por" em branco.
+
+Predefinição "Para WhatsApp" (vídeo 1080p de 10 s, 28,7 MB → 720p):
+
+| | Tempo | Tamanho | SSIM |
+|---|---|---|---|
+| ffmpeg CLI (`scale=-2:720 -crf 23`) | 4,9 s | 4,2 MB | 0,989 |
+| FiConverter Equilibrada | 5,2 s | 4,9 MB | 0,990 |
+| FiConverter Menor arquivo ("Para web") | 4,5 s | 1,9 MB | 0,983 |
+
+PDF/A: LibreOffice com `SelectPdfVersion=2` (PDF/A-2b); o FiConverter
+confere a marca `pdfaid:part` no XMP e avisa se não estiver lá. Não houve
+validador (veraPDF) neste ambiente.
+
+Menu de contexto: verbo em `HKCU\Software\Classes\SystemFileAssociations\
+.<ext>\shell\FiLume.Converter` (vale qualquer que seja o app padrão).
+O Explorador abre um processo por arquivo; o primeiro ganha uma trava de
+arquivo do sistema e vira a janela, os outros entregam os caminhos por
+127.0.0.1 com um segredo aleatório e saem. Testado no Linux: 6 processos
+simultâneos → 1 janela com 7 arquivos; se a janela cair, o próximo assume.
+A gravação no registro do Windows não pôde ser testada aqui.

@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const APPS = { FiPlay: 'video', FiMotion: 'motion', FiIMG: 'image', FiConverter: 'convert' };
+const APPS = { FiPlay: 'video', FiMotion: 'motion', FiIMG: 'image', FiConverter: 'convert', FiPDF: 'pdf' };
 const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
 function ico(pngs) {

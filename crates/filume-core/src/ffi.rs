@@ -359,6 +359,8 @@ extern "C" {
     pub fn fl_assoc_state(ext: *const c_char, progid: *const c_char, exe_path: *const c_char, icon_id: i32) -> i32;
     pub fn fl_assoc_open_settings(app_name: *const c_char) -> i32;
     pub fn fl_assoc_thumbnails(ext: *const c_char, progid: *const c_char, show_frame: i32) -> i32;
+    pub fn fl_shell_verb_set(exts: *const c_char, verb: *const c_char, label: *const c_char, exe_path: *const c_char, on: i32) -> i32;
+    pub fn fl_shell_verb_state(ext: *const c_char, verb: *const c_char, exe_path: *const c_char) -> i32;
 
     pub fn fl_image_compose(w: i32, h: i32, n: i32, imgs: *const *const FlImage, rects: *const i32, gray: i32) -> *mut FlImage;
     pub fn fl_printers_list() -> *mut c_char;

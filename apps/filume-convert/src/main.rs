@@ -7,6 +7,8 @@
 //! O arquivo original nunca é alterado.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod instance;
+
 use egui::{Align, Align2, Color32, CornerRadius, Layout, RichText, Sense, Stroke, Vec2};
 use filume_core::convert::{self, formats, media, Delivered, Family, Fidelity, Group, Inspect, Options, Runner};
 use filume_core::{self as core};
@@ -78,6 +80,85 @@ fn family_key(f: Family) -> &'static str {
 }
 
 /// Destino sugerido na primeira vez (depois vale o último escolhido).
+/// Destino que sai como vídeo (o "tamanho máximo" vale para o lado menor).
+fn video_out(fam: Family, target: &str) -> bool {
+    target == "gif" || matches!(fam, Family::Video | Family::Animation) && matches!(formats::format(target).map(|f| f.group), Some(Group::Video))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Preset {
+    WhatsApp,
+    Print,
+    Web,
+    Archive,
+}
+
+impl Preset {
+    const ALL: [Preset; 4] = [Preset::WhatsApp, Preset::Print, Preset::Web, Preset::Archive];
+
+    fn label(self) -> &'static str {
+        match self {
+            Preset::WhatsApp => "Para WhatsApp",
+            Preset::Print => "Para imprimir",
+            Preset::Web => "Para web/e-mail",
+            Preset::Archive => "Arquivar",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Preset::WhatsApp => icons::BRAND_WHATSAPP,
+            Preset::Print => icons::PRINTER,
+            Preset::Web => icons::WORLD,
+            Preset::Archive => icons::ARCHIVE,
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Preset::WhatsApp => "Vídeos em MP4 até 720p, fotos em JPG até 1920 px, áudio em MP3 e documentos em PDF. Sem dados pessoais.",
+            Preset::Print => "Tudo em PDF na qualidade máxima; imagens juntas num PDF só e páginas a 300 ppp.",
+            Preset::Web => "Arquivos leves: fotos em WebP até 1920 px, vídeos em MP4 720p, áudio em MP3. Sem dados pessoais.",
+            Preset::Archive => "Formatos sem perda e duráveis: documentos em PDF/A, fotos em PNG, áudio em FLAC e vídeo em MKV.",
+        }
+    }
+
+    /// Destino por família (None = deixa como está).
+    fn target(self, f: Family) -> Option<&'static str> {
+        use Family::*;
+        Some(match (self, f) {
+            (Preset::WhatsApp, Video | Animation) => "mp4",
+            (Preset::WhatsApp, Image) => "jpg",
+            (Preset::WhatsApp | Preset::Web, Audio) => "mp3",
+            (Preset::WhatsApp | Preset::Print | Preset::Web | Preset::Archive, Document | Presentation | Spreadsheet) => "pdf",
+            (Preset::WhatsApp | Preset::Print | Preset::Web, Text | Ebook) => "pdf",
+            (Preset::Print, Image | Animation) => "pdf",
+            (Preset::Web, Image) => "webpq",
+            (Preset::Web, Video | Animation) => "mp4",
+            (Preset::Archive, Image) => "png",
+            (Preset::Archive, Audio) => "flac",
+            (Preset::Archive, Video) => "mkv",
+            (Preset::Archive, Ebook) => "epub",
+            _ => return None,
+        })
+    }
+}
+
+/// Extensões que ganham "Converter com FiConverter" no Explorador.
+const SHELL_EXTS: &[&str] = &[
+    ".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".flv", ".m4v", ".mpg", ".mpeg", ".ts", ".3gp",
+    ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".wav", ".aiff", ".aif", ".wma", ".alac",
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".jxl", ".ico", ".tga", ".qoi", ".psd", ".dng", ".cr2", ".nef", ".arw",
+    ".pdf", ".srt", ".vtt", ".md", ".markdown", ".html", ".htm", ".txt",
+    ".xlsx", ".xlsm", ".xls", ".ods", ".csv",
+    ".zip", ".7z", ".tar", ".gz", ".tgz", ".xz", ".txz",
+    ".docx", ".docm", ".doc", ".odt", ".rtf", ".wpd", ".fodt",
+    ".pptx", ".pptm", ".ppt", ".odp", ".ppsx",
+    ".epub", ".mobi",
+];
+const SHELL_VERB: &str = "FiLume.Converter";
+const SHELL_LABEL: &str = "Converter com FiConverter";
+
 fn default_target(f: Family) -> &'static str {
     match f {
         Family::Video => "mp4",
@@ -192,7 +273,12 @@ struct ConvApp {
     tab: Family,
     targets: HashMap<Family, String>,
     quality: Quality,
-    max_side: u32,
+    /// Vídeo: lado menor máximo. Imagem: lado maior máximo (0 = manter).
+    max_video: u32,
+    max_image: u32,
+    pdfa: bool,
+    /// Predefinição escolhida (destaca o botão até a pessoa mudar algo).
+    preset: Option<Preset>,
     strip_metadata: bool,
     merge_pdf: bool,
     docx_headers: bool,
@@ -209,6 +295,8 @@ struct ConvApp {
     installer: filume_ui::modules_ui::Installer,
     /// O motor de Office está instalado? (relido depois de instalar)
     office: bool,
+    /// "Converter com FiConverter" no menu de contexto do Explorador.
+    context_menu: bool,
 }
 
 impl ConvApp {
@@ -234,7 +322,10 @@ impl ConvApp {
                 2 => Quality::Small,
                 _ => Quality::Balanced,
             },
-            max_side: 0,
+            max_video: 0,
+            max_image: 0,
+            pdfa: core::settings::get_bool("convert.pdfa", false),
+            preset: None,
             strip_metadata: core::settings::get_bool("convert.strip", false),
             merge_pdf: core::settings::get_bool("convert.merge", true),
             docx_headers: core::settings::get_bool("convert.docx_headers", true),
@@ -248,8 +339,15 @@ impl ConvApp {
             toasts: Toasts::default(),
             options_open: false,
             installer: Default::default(),
+            context_menu: false,
             office: convert::office::available(),
         };
+        // a pasta do FiLume portátil pode ter mudado: atualiza o caminho
+        let st = core::assoc::shell_verb_state(".mp4", SHELL_VERB);
+        if st == 1 {
+            let _ = core::assoc::shell_verb(SHELL_EXTS, SHELL_VERB, SHELL_LABEL, true);
+        }
+        app.context_menu = st > 0;
         app.add(&cc.egui_ctx, args);
         app
     }
@@ -324,10 +422,11 @@ impl ConvApp {
         FAMILIES.into_iter().filter(|f| self.items.iter().any(|i| i.info.family == *f)).collect()
     }
 
-    fn options(&self) -> Options {
+    fn options(&self, fam: Family, target: &str) -> Options {
         Options {
             quality: self.quality as u8,
-            max_side: self.max_side,
+            max_side: if video_out(fam, target) { self.max_video } else { self.max_image },
+            pdfa: self.pdfa,
             strip_metadata: self.strip_metadata,
             merge_pdf: self.merge_pdf,
             docx_headers: self.docx_headers,
@@ -353,7 +452,6 @@ impl ConvApp {
             self.toasts.warning("Escolha a pasta onde salvar.");
             return;
         }
-        let opts = self.options();
         let mut jobs: Vec<Job> = Vec::new();
         let mut merged: HashMap<PathBuf, usize> = HashMap::new();
         let mut need_office = 0;
@@ -375,7 +473,7 @@ impl ConvApp {
                 }
                 merged.insert(dest.clone(), jobs.len());
             }
-            jobs.push(Job { ids: vec![it.id], inputs: vec![it.info.path.clone()], family: f, target, options: opts.clone(), dest, stem });
+            jobs.push(Job { ids: vec![it.id], inputs: vec![it.info.path.clone()], family: f, options: self.options(f, &target), target, dest, stem });
         }
         if need_office > 0 {
             self.toasts.warning(format!(
@@ -466,6 +564,59 @@ impl ConvApp {
         }
     }
 
+    fn apply_preset(&mut self, pr: Preset) {
+        for f in FAMILIES {
+            if let Some(t) = pr.target(f) {
+                if formats::targets(f).iter().any(|(x, _)| x.id == t) {
+                    self.set_target(f, t);
+                }
+            }
+        }
+        let (q, video, image) = match pr {
+            Preset::WhatsApp => (Quality::Balanced, 720, 1920),
+            Preset::Print => (Quality::Max, 0, 0),
+            Preset::Web => (Quality::Small, 720, 1920),
+            Preset::Archive => (Quality::Max, 0, 0),
+        };
+        self.quality = q;
+        let _ = core::settings::set("convert.quality", &(q as u8).to_string());
+        self.max_video = video;
+        self.max_image = image;
+        self.pdfa = pr == Preset::Archive;
+        let _ = core::settings::set_bool("convert.pdfa", self.pdfa);
+        if pr == Preset::Print {
+            self.merge_pdf = true;
+            let _ = core::settings::set_bool("convert.merge", true);
+        }
+        if matches!(pr, Preset::WhatsApp | Preset::Web) {
+            self.strip_metadata = true;
+            let _ = core::settings::set_bool("convert.strip", true);
+        }
+        self.preset = Some(pr);
+    }
+
+    fn presets(&mut self, ui: &mut egui::Ui) {
+        let mut clicked = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for pr in Preset::ALL {
+                let kind = if self.preset == Some(pr) { BtnKind::Filled } else { BtnKind::Outlined };
+                let r = widgets::button_small(ui, kind, Some(pr.icon()), pr.label()).on_hover_text(pr.hint());
+                if r.clicked() {
+                    clicked = Some(pr);
+                }
+            }
+        });
+        if let Some(pr) = clicked {
+            self.apply_preset(pr);
+        }
+        if let Some(pr) = self.preset {
+            ui.add_space(2.0);
+            ui.label(widgets::muted(ui, pr.hint()));
+        }
+        ui.add_space(6.0);
+    }
+
     fn set_target(&mut self, f: Family, t: &str) {
         self.targets.insert(f, t.to_string());
         let _ = core::settings::set(&format!("convert.target.{}", family_key(f)), t);
@@ -512,7 +663,7 @@ impl ConvApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for it in &self.items {
                 let target = &self.targets[&it.info.family];
-                match item_card(ui, it, target, self.busy) {
+                match item_card(ui, it, target, self.busy, self.max_video) {
                     Some(CardAct::Remove) => remove = Some(it.id),
                     Some(CardAct::Retry) => retry = Some(it.id),
                     Some(CardAct::Select) => self.tab = it.info.family,
@@ -571,6 +722,7 @@ impl ConvApp {
         }
         ui.label(widgets::title("Converter para", 19.0));
         ui.add_space(6.0);
+        self.presets(ui);
         if fams.len() > 1 {
             let mut tab = self.tab;
             let opts: Vec<(Family, Option<&str>, &str, &str)> = fams.iter().map(|f| (*f, Some(family_icon(*f)), "", family_plural(*f))).collect();
@@ -605,7 +757,7 @@ impl ConvApp {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let w = (ui.available_width() - 6.0) / 2.0;
                     for (f, _) in pair {
-                        let fid = convert::fidelity_for(fam, f.id, probe.as_ref());
+                        let fid = fidelity(fam, f.id, probe.as_ref(), self.max_video);
                         if target_cell(ui, f, fid, current == f.id, w).clicked() {
                             chosen = Some(f.id);
                         }
@@ -615,6 +767,7 @@ impl ConvApp {
         }
         if let Some(t) = chosen {
             self.set_target(fam, t);
+            self.preset = None;
         }
         ui.add_space(12.0);
         self.option_controls(ui, fam);
@@ -662,6 +815,10 @@ impl ConvApp {
                         "Valores, datas e todas as folhas são mantidos. Macros nunca são executadas nem copiadas."
                     },
                 ));
+                if fam == Family::Spreadsheet {
+                    ui.add_space(8.0);
+                    self.privacy_switch(ui, fam);
+                }
                 return;
             }
             Family::Ebook => {
@@ -730,6 +887,17 @@ impl ConvApp {
             }
             ui.add_space(4.0);
             ui.label(widgets::muted(ui, "Convertido pelo LibreOffice, sem macros e sem acesso à internet. Fontes que faltam no computador são trocadas por outras de mesma largura quando possível."));
+            ui.add_space(8.0);
+            if target == "pdf" {
+                ui.horizontal(|ui| {
+                    if widgets::switch(ui, &mut self.pdfa).changed() {
+                        let _ = core::settings::set_bool("convert.pdfa", self.pdfa);
+                        self.preset = None;
+                    }
+                    ui.label("PDF/A para arquivamento");
+                });
+            }
+            self.privacy_switch(ui, fam);
             return;
         }
         let pdf_pages = matches!(fam, Family::Pdf | Family::Presentation) && matches!(target.as_str(), "png" | "jpg");
@@ -747,7 +915,7 @@ impl ConvApp {
             }
             ui.add_space(8.0);
         }
-        let video_out = matches!(fam, Family::Video | Family::Animation) && matches!(fmt.map(|f| f.group), Some(Group::Video)) || target == "gif";
+        let video_out = video_out(fam, &target);
         if video_out || (matches!(fam, Family::Image | Family::Animation) && target != "ico") {
             ui.label(RichText::new("Tamanho máximo").strong());
             let opts: Vec<(u32, &str)> = if video_out {
@@ -755,19 +923,24 @@ impl ConvApp {
             } else {
                 vec![(0, "Original"), (3840, "3840 px"), (1920, "1920 px"), (1080, "1080 px")]
             };
-            let mut s = if opts.iter().any(|o| o.0 == self.max_side) { self.max_side } else { 0 };
+            let cur = if video_out { self.max_video } else { self.max_image };
+            let mut s = if opts.iter().any(|o| o.0 == cur) { cur } else { 0 };
             if widgets::segmented(ui, &mut s, &opts) {
-                self.max_side = s;
+                if video_out {
+                    self.max_video = s;
+                } else {
+                    self.max_image = s;
+                }
+                self.preset = None;
             }
             ui.add_space(8.0);
         }
         if matches!(fam, Family::Video | Family::Audio) && target != "gif" {
-            ui.horizontal(|ui| {
-                if widgets::switch(ui, &mut self.strip_metadata).changed() {
-                    let _ = core::settings::set_bool("convert.strip", self.strip_metadata);
-                }
-                ui.label("Remover metadados (título, autor, local)");
-            });
+            self.privacy_switch(ui, fam);
+        }
+        if matches!(fam, Family::Image | Family::Animation) {
+            ui.label(widgets::muted(ui, "Dados da câmera e localização (GPS) das fotos nunca vão para o arquivo convertido."));
+            ui.add_space(4.0);
         }
         if matches!(fam, Family::Image | Family::Animation) && target == "pdf" {
             ui.horizontal(|ui| {
@@ -781,6 +954,22 @@ impl ConvApp {
             ui.add_space(6.0);
             ui.label(widgets::muted(ui, f.desc));
         }
+    }
+
+    fn privacy_switch(&mut self, ui: &mut egui::Ui, fam: Family) {
+        ui.horizontal(|ui| {
+            if widgets::switch(ui, &mut self.strip_metadata).changed() {
+                let _ = core::settings::set_bool("convert.strip", self.strip_metadata);
+            }
+            ui.label("Remover dados pessoais");
+        });
+        let hint = match fam {
+            Family::Video | Family::Audio => "Título, artista, comentários, data e local da gravação.",
+            Family::Spreadsheet => "Autor e comentários das células.",
+            _ => "Autor, comentários e histórico de revisões (as alterações pendentes são aceitas).",
+        };
+        ui.label(widgets::muted(ui, hint));
+        ui.add_space(4.0);
     }
 
     fn footer(&mut self, ui: &mut egui::Ui) {
@@ -842,8 +1031,29 @@ impl ConvApp {
 
     fn options_dialog(&mut self, ctx: &egui::Context) {
         let mut open = self.options_open;
+        let mut menu = self.context_menu;
+        let mut menu_changed = false;
         filume_ui::options::show(ctx, &mut open, APP_TITLE, |ui| {
             let p = theme::palette(ui.ctx());
+            ui.label(RichText::new("Explorador de Arquivos").font(font(13.0)).strong().color(p.primary));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(cfg!(windows), |ui| {
+                    if widgets::switch(ui, &mut menu).changed() {
+                        menu_changed = true;
+                    }
+                });
+                ui.label(SHELL_LABEL);
+            });
+            ui.label(widgets::muted(
+                ui,
+                if cfg!(windows) {
+                    "Botão direito em vídeos, músicas, imagens, PDFs e documentos. No Windows 11 fica em \"Mostrar mais opções\". Vários arquivos selecionados entram juntos na mesma janela. Só para o seu usuário, sem administrador."
+                } else {
+                    "Disponível no Windows."
+                },
+            ));
+            ui.add_space(10.0);
             ui.label(RichText::new("Segurança").font(font(13.0)).strong().color(p.primary));
             ui.add_space(4.0);
             for t in [
@@ -877,6 +1087,16 @@ impl ConvApp {
             }
         });
         self.options_open = open;
+        if menu_changed {
+            match core::assoc::shell_verb(SHELL_EXTS, SHELL_VERB, SHELL_LABEL, menu) {
+                Ok(()) => {
+                    self.context_menu = menu;
+                    let _ = core::settings::set_bool("convert.context_menu", menu);
+                    self.toasts.success(if menu { "Pronto: clique com o botão direito num arquivo." } else { "Removido do menu de contexto." });
+                }
+                Err(e) => self.toasts.error(format!("Não foi possível mudar o menu de contexto: {e}")),
+            }
+        }
     }
 }
 
@@ -906,11 +1126,20 @@ fn target_cell(ui: &mut egui::Ui, f: &formats::Format, fid: Fidelity, selected: 
     resp.on_hover_text(f.desc).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn item_card(ui: &mut egui::Ui, it: &Item, target: &str, busy: bool) -> Option<CardAct> {
+/// Como a conversão fica, contando a redução de resolução escolhida.
+fn fidelity(fam: Family, target: &str, probe: Option<&convert::media::Probe>, max_video: u32) -> Fidelity {
+    let f = convert::fidelity_for(fam, target, probe);
+    match probe {
+        Some(p) if f == Fidelity::Lossless && video_out(fam, target) && max_video > 0 && p.width.min(p.height) > max_video => Fidelity::Lossy,
+        _ => f,
+    }
+}
+
+fn item_card(ui: &mut egui::Ui, it: &Item, target: &str, busy: bool, max_video: u32) -> Option<CardAct> {
     let p = theme::palette(ui.ctx());
     let mut act = None;
     let fmt = formats::format(target);
-    let fid = convert::fidelity_for(it.info.family, target, it.probe.as_ref());
+    let fid = fidelity(it.info.family, target, it.probe.as_ref(), max_video);
     let accent = match &it.state {
         State::Done(_) => p.success,
         State::Failed(_) => p.danger,
@@ -1025,6 +1254,10 @@ impl eframe::App for ConvApp {
         chrome::frame(ctx);
         chrome::paint_background(ctx);
         self.poll();
+        let forwarded = instance::take();
+        if !forwarded.is_empty() {
+            self.add(ctx, forwarded);
+        }
         let p = theme::palette(ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         if !dropped.is_empty() {
@@ -1115,8 +1348,14 @@ fn main() -> eframe::Result<()> {
         convert::worker::worker_main();
     }
     filume_ui::install_crash_handler("FiConverter");
-    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    filume_ui::run(
+    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|a| !a.as_os_str().to_string_lossy().starts_with("--")).collect();
+    // menu de contexto: um processo por arquivo; só o primeiro abre a janela
+    let role = instance::elect(&args);
+    if matches!(role, instance::Role::Forwarded) {
+        return Ok(());
+    }
+    let primary = matches!(role, instance::Role::Primary(_));
+    let r = filume_ui::run(
         filume_ui::WindowSpec {
             app_id: "ficonverter",
             title: APP_TITLE,
@@ -1124,6 +1363,14 @@ fn main() -> eframe::Result<()> {
             size: [1120.0, 740.0],
             min_size: [820.0, 540.0],
         },
-        move |cc| ConvApp::new(cc, args),
-    )
+        move |cc| {
+            instance::attach(&cc.egui_ctx);
+            ConvApp::new(cc, args)
+        },
+    );
+    if primary {
+        instance::release();
+    }
+    drop(role);
+    r
 }

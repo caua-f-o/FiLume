@@ -445,3 +445,7 @@ pub const MUSIC_PLUS: &str = "\u{fbe2}";
 pub const COLUMN_INSERT_RIGHT: &str = "\u{ee45}";
 /// ti-keyframe
 pub const KEYFRAME: &str = "\u{f576}";
+/// ti-brand-whatsapp
+pub const BRAND_WHATSAPP: &str = "\u{ec74}";
+/// ti-world
+pub const WORLD: &str = "\u{eb54}";

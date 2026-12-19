@@ -680,6 +680,11 @@ int fl_assoc_state(const char* ext, const char* progid, const char* exe_path, in
 int fl_assoc_thumbnails(const char* ext, const char* progid, int show_frame);
 /* Abre Configurações > Aplicativos padrão (na página do app, se suportado). */
 int fl_assoc_open_settings(const char* app_name);
+/* Item no menu de contexto do Explorador (HKCU, sem administrador) para as
+ * extensões em `exts` (".mp4;.jpg;..."). on = 0 remove. */
+int fl_shell_verb_set(const char* exts, const char* verb, const char* label, const char* exe_path, int on);
+/* 0 ausente · 1 aponta para outro executável · 2 aponta para exe_path */
+int fl_shell_verb_state(const char* ext, const char* verb, const char* exe_path);
 
 /* ------------------------------------------------------------ editor de texto
  * Sessão de edição (qpdf). Textos em TSV, um registro por linha; campos de

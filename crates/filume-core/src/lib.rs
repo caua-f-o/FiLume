@@ -1092,6 +1092,25 @@ pub mod assoc {
         unsafe { ffi::fl_assoc_thumbnails(e.as_ptr(), id.as_ptr(), show_frame as i32) == 1 }
     }
 
+    /// Item no menu de contexto do Explorador para as extensões (".mp4" etc.),
+    /// só para o usuário atual. `on` = falso remove.
+    pub fn shell_verb(exts: &[&str], verb: &str, label: &str, on: bool) -> Result<()> {
+        let exe = to_c(&exe()?);
+        let (e, v, l) = (to_c(&exts.join(";")), to_c(verb), to_c(label));
+        if unsafe { ffi::fl_shell_verb_set(e.as_ptr(), v.as_ptr(), l.as_ptr(), exe.as_ptr(), on as i32) } == 0 {
+            Ok(())
+        } else {
+            Err(last_error())
+        }
+    }
+
+    /// 0 ausente · 1 de outro executável (pasta mudou) · 2 deste executável.
+    pub fn shell_verb_state(ext: &str, verb: &str) -> i32 {
+        let Ok(exe) = exe() else { return 0 };
+        let (e, v, x) = (to_c(ext), to_c(verb), to_c(&exe));
+        unsafe { ffi::fl_shell_verb_state(e.as_ptr(), v.as_ptr(), x.as_ptr()) }
+    }
+
     /// Abre a página de aplicativos padrão do Windows (onde o usuário escolhe).
     pub fn open_settings(app_name: &str) -> Result<()> {
         let a = to_c(app_name);

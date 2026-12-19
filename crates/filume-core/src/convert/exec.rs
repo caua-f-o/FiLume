@@ -39,6 +39,8 @@ pub struct Options {
     pub docx_headers: bool,
     /// PDF → Word: levar imagens e desenhos.
     pub docx_images: bool,
+    /// Documento → PDF pelo LibreOffice: gerar PDF/A-2b (arquivamento).
+    pub pdfa: bool,
 }
 
 impl Default for Options {
@@ -57,6 +59,7 @@ impl Default for Options {
             background: [255, 255, 255],
             docx_headers: true,
             docx_images: true,
+            pdfa: false,
         }
     }
 }
@@ -459,6 +462,10 @@ fn jpeg_as_is(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
         return None;
     }
     let (mut i, mut size) = (2usize, None);
+    // o JPEG vai para o PDF sem EXIF/XMP (câmera, autor, GPS), IPTC nem comentários
+    let mut clean: Vec<u8> = Vec::with_capacity(d.len());
+    clean.extend_from_slice(&d[..2]);
+    let mut sos = false;
     while i + 4 <= d.len() {
         if d[i] != 0xFF {
             return None;
@@ -469,10 +476,14 @@ fn jpeg_as_is(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
             continue;
         }
         if m == 0xD9 || m == 0xDA {
+            sos = m == 0xDA;
             break;
         }
         let len = u16::from_be_bytes([d[i + 2], d[i + 3]]) as usize;
         let seg = d.get(i + 4..i + 2 + len)?;
+        if !matches!(m, 0xE1 | 0xE3..=0xED | 0xEF | 0xFE) {
+            clean.extend_from_slice(&d[i..i + 2 + len]);
+        }
         match m {
             // SOF0/1/2 (baseline, estendido, progressivo); os demais (sem perda, aritmético) ficam fora
             0xC0 | 0xC1 | 0xC2 => {
@@ -495,7 +506,11 @@ fn jpeg_as_is(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
         i += 2 + len;
     }
     let (w, h) = size?;
-    Some((d, w, h))
+    if !sos {
+        return None;
+    }
+    clean.extend_from_slice(&d[i..]);
+    Some((clean, w, h))
 }
 
 fn exif_orientation(t: &[u8]) -> Option<u16> {
@@ -660,8 +675,40 @@ fn pdf_file_to_images(pdf: &Path, task: &Task, fmt: &formats::Format, from: f64,
 fn office_convert(task: &Task, fmt: &formats::Format, progress: Progress) -> Result<Outcome> {
     let input = &task.inputs[0];
     let filter = office::filter_for(task.family, fmt.id).ok_or_else(|| format!("Não há como converter para {}.", fmt.name))?;
-    let made = office::convert(input, filter, &task.out_dir, 0.85, progress)?;
+    // Privacidade: texto apagado em revisões nunca deve aparecer em formatos
+    // derivados; com "Remover dados pessoais", também some autor e comentários.
+    let strip = task.options.strip_metadata;
+    let accept = strip || matches!(fmt.id, "txt" | "md" | "html" | "epub" | "mobi");
+    let limpo = task.out_dir.join("limpo");
+    let cleaned = if accept {
+        match super::privacy::clean_copy(input, &limpo, accept, strip) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&limpo);
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
+    let src = cleaned.as_ref().map(|(p, _)| p.as_path()).unwrap_or(input);
+    let pdfa = fmt.id == "pdf" && task.options.pdfa;
+    let filter = if pdfa {
+        // PDF/A-2b: fontes embutidas, perfil de cor, sem conteúdo externo
+        format!("{filter}:{{\"SelectPdfVersion\":{{\"type\":\"long\",\"value\":\"2\"}}}}")
+    } else {
+        filter.to_string()
+    };
+    let made = office::convert(src, &filter, &task.out_dir, 0.85, progress);
+    let made = match made {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&limpo);
+            return Err(e);
+        }
+    };
     let clean = || {
+        let _ = std::fs::remove_dir_all(&limpo);
         for d in ["lo-entrada", "lo-saida", "lo-perfil"] {
             let _ = std::fs::remove_dir_all(task.out_dir.join(d));
         }
@@ -669,9 +716,34 @@ fn office_convert(task: &Task, fmt: &formats::Format, progress: Progress) -> Res
     let r = office_finish(task, fmt, &made, progress);
     clean();
     let mut out = r?;
+    if pdfa {
+        let ok = out.files.first().and_then(|f| std::fs::read(f).ok()).is_some_and(|d| d.windows(13).any(|w| w == b"pdfaid:part>2"));
+        out.notes.push(if ok { "PDF/A-2b, próprio para arquivamento: fontes embutidas e sem dependências externas.".into() } else { "Não foi possível confirmar o PDF/A; o arquivo foi salvo como PDF comum.".into() });
+    }
     let ext = input.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if matches!(ext.as_str(), "docm" | "dotm" | "xlsm" | "pptm" | "potm") {
         out.notes.push("O documento tem macros: elas não foram executadas nem levadas para o resultado.".into());
+    }
+    match &cleaned {
+        Some((_, rep)) => {
+            let mut parts = Vec::new();
+            if rep.revisions > 0 {
+                parts.push(format!("{} — o texto apagado não foi levado", if rep.revisions == 1 { "1 revisão aceita".to_string() } else { format!("{} revisões aceitas", rep.revisions) }));
+            }
+            if rep.comments > 0 {
+                parts.push(if rep.comments == 1 { "1 comentário removido".to_string() } else { format!("{} comentários removidos", rep.comments) });
+            }
+            if strip && rep.people {
+                parts.push("nomes de autores removidos".into());
+            }
+            if !parts.is_empty() {
+                out.notes.push(format!("Privacidade: {}.", parts.join("; ")));
+            }
+        }
+        None if strip => {
+            out.notes.push("Este formato antigo não permite limpar autor, comentários e revisões antes de converter; confira o resultado.".into());
+        }
+        None => {}
     }
     if matches!(fmt.id, "rtf" | "html" | "md" | "txt") {
         out.notes.push("Formato mais simples que o original: parte da formatação (colunas, caixas de texto, efeitos) pode ficar de fora.".into());

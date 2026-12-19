@@ -42,6 +42,7 @@ fn main() {
     }
     o.merge_pdf = take("--merge").is_some();
     o.strip_metadata = take("--strip").is_some();
+    o.pdfa = take("--pdfa").is_some();
     let (target, out) = (args[0].clone(), PathBuf::from(&args[1]));
     let inputs: Vec<PathBuf> = args[2..].iter().map(PathBuf::from).collect();
     let info = match convert::inspect(&inputs[0]) {

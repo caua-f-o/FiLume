@@ -659,8 +659,36 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
                de forma absurda) são interrompidas. RAR não é aceito (o
                formato é fechado). Arquivos protegidos por senha também não.
   Opções: qualidade (Máxima, Equilibrada, Menor arquivo), tamanho máximo,
-  remover metadados (vídeo/áudio), juntar imagens num PDF e onde salvar
+  remover dados pessoais, PDF/A, juntar imagens num PDF e onde salvar
   (pasta do original ou outra pasta).
+  Predefinições (botões no alto de "Converter para"; ajustam todos os tipos
+  da fila de uma vez, e dá para mudar qualquer detalhe depois):
+    Para WhatsApp    vídeo MP4 até 720p, foto JPG até 1920 px, áudio MP3,
+                     documentos em PDF, sem dados pessoais.
+    Para imprimir    tudo em PDF na qualidade máxima, imagens juntas num PDF
+                     só, páginas a 300 ppp.
+    Para web/e-mail  arquivos leves: foto WebP até 1920 px, vídeo MP4 720p,
+                     áudio MP3, sem dados pessoais.
+    Arquivar         formatos duráveis e sem perda: documentos em PDF/A-2b
+                     (fontes embutidas), fotos em PNG, áudio em FLAC, vídeo
+                     em MKV.
+  Privacidade:
+    * Fotos convertidas nunca levam dados da câmera nem localização (GPS),
+      inclusive JPG colocado dentro de PDF.
+    * Texto apagado com "controlar alterações" nunca aparece em TXT,
+      Markdown, HTML, EPUB ou MOBI.
+    * "Remover dados pessoais": em documentos, planilhas e apresentações,
+      aceita as revisões pendentes e tira autor, comentários e nomes de
+      quem editou; em vídeo e áudio, tira título, artista, comentários,
+      data e local da gravação. Formatos antigos (DOC, XLS, PPT, RTF) não
+      dão para limpar antes; o FiConverter avisa.
+  Menu de contexto (opcional): FiConverter > Opções > "Converter com
+    FiConverter". Clique com o botão direito em vídeos, músicas, imagens,
+    PDFs e documentos; vários arquivos selecionados entram juntos na mesma
+    janela (e numa janela já aberta, se houver). No Windows 11 o item fica
+    em "Mostrar mais opções". Só para o seu usuário, sem administrador;
+    desligar a opção remove tudo. Se a pasta do FiLume mudar de lugar, o
+    caminho é corrigido ao abrir o FiConverter.
   Segurança:
     * Programas, scripts e atalhos são recusados, mesmo com a extensão
       trocada; uma extensão que não bate com o conteúdo gera um aviso.
