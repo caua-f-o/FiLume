@@ -4,6 +4,10 @@
 
 #ifdef _WIN32
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <knownfolders.h>
+#include <objbase.h>
 #else
 #include <spawn.h>
 #include <sys/wait.h>
@@ -281,6 +285,93 @@ int fl_shell_reveal(const char* path) {
   std::string p(path);
   size_t pos = p.find_last_of('/');
   return fl::spawn_detached("/usr/bin/xdg-open", {pos == std::string::npos ? "." : p.substr(0, pos)}) ? 0 : -2;
+#endif
+}
+
+}  // extern "C"
+
+// ------------------------------------------------------- atalhos no menu Iniciar
+// Pasta "FiLume" em Programas do menu Iniciar do usuário (sem administrador),
+// com um atalho para a central e um para cada app instalado.
+
+#ifdef _WIN32
+namespace {
+std::wstring start_menu_dir() {
+  PWSTR raw = nullptr;
+  std::wstring out;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &raw)) && raw) out = std::wstring(raw) + L"\\FiLume";
+  if (raw) CoTaskMemFree(raw);
+  return out;
+}
+
+bool make_link(const std::wstring& lnk, const std::string& exe, const char* desc) {
+  IShellLinkW* sl = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (void**)&sl))) return false;
+  std::wstring w = fl::widen(exe);
+  sl->SetPath(w.c_str());
+  sl->SetWorkingDirectory(fl::widen(fl::exe_dir()).c_str());
+  sl->SetIconLocation(w.c_str(), 0);
+  if (desc) sl->SetDescription(fl::widen(desc).c_str());
+  IPersistFile* pf = nullptr;
+  bool ok = SUCCEEDED(sl->QueryInterface(IID_IPersistFile, (void**)&pf)) && SUCCEEDED(pf->Save(lnk.c_str(), TRUE));
+  if (pf) pf->Release();
+  sl->Release();
+  return ok;
+}
+}  // namespace
+#endif
+
+extern "C" {
+
+int fl_start_menu(int on) {
+#ifdef _WIN32
+  std::wstring dir = start_menu_dir();
+  if (dir.empty()) {
+    fl::set_error("Não foi possível localizar o menu Iniciar");
+    return -1;
+  }
+  HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  struct Names { std::wstring file; std::string exe; const char* desc; };
+  std::vector<Names> all;
+  all.push_back({L"FiLume.lnk", exe_path_named("FiLume.exe"), "Central do FiLume"});
+  for (const AppDef& a : kApps)
+    if (a.shipped) all.push_back({fl::widen(a.name) + L".lnk", exe_path_for(a), a.tagline});
+  int n = 0;
+  if (on) {
+    CreateDirectoryW(dir.c_str(), nullptr);
+    for (auto& x : all) {
+      std::wstring lnk = dir + L"\\" + x.file;
+      if (fl::file_exists(x.exe)) {
+        if (make_link(lnk, x.exe, x.desc)) n++;
+      } else {
+        DeleteFileW(lnk.c_str());  // app removido
+      }
+    }
+  } else {
+    for (auto& x : all) DeleteFileW((dir + L"\\" + x.file).c_str());
+    RemoveDirectoryW(dir.c_str());  // só some se ficou vazia
+  }
+  if (SUCCEEDED(co)) CoUninitialize();
+  SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, dir.c_str(), nullptr);
+  if (on && n == 0) {
+    fl::set_error("Nenhum atalho pôde ser criado");
+    return -1;
+  }
+  return n;
+#else
+  (void)on;
+  fl::set_error("Atalhos no menu Iniciar só existem no Windows");
+  return -1;
+#endif
+}
+
+int fl_start_menu_state(void) {
+#ifdef _WIN32
+  std::wstring dir = start_menu_dir();
+  if (dir.empty()) return 0;
+  return GetFileAttributesW((dir + L"\\FiLume.lnk").c_str()) != INVALID_FILE_ATTRIBUTES ? 1 : 0;
+#else
+  return 0;
 #endif
 }
 

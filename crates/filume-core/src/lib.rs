@@ -331,6 +331,22 @@ pub fn route(info: &FileInfo) -> Route {
     }
 }
 
+/// Atalhos na pasta "FiLume" do menu Iniciar (central + apps instalados).
+/// Devolve quantos foram criados; `on` = falso remove.
+pub fn start_menu(on: bool) -> Result<usize> {
+    let n = unsafe { ffi::fl_start_menu(on as i32) };
+    if n < 0 {
+        Err(last_error())
+    } else {
+        Ok(n as usize)
+    }
+}
+
+/// Os atalhos do menu Iniciar existem?
+pub fn start_menu_state() -> bool {
+    unsafe { ffi::fl_start_menu_state() == 1 }
+}
+
 pub fn launch_app(id: &str, paths: &[PathBuf]) -> Result<()> {
     let id_c = to_c(id);
     let owned: Vec<CString> = paths.iter().map(|p| path_c(p)).collect::<Result<_>>()?;

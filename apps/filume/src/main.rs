@@ -11,6 +11,182 @@ use std::path::PathBuf;
 
 const SYSTEM: &str = "__system__";
 const SKIP: &str = "__skip__";
+/// Altura da faixa dos botões da janela (o painel de conteúdo começa abaixo).
+const CAPTION_H: f32 = 44.0;
+
+/// Frase de boas-vindas, sorteada a cada abertura.
+fn greeting() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let list = [
+        "O que vamos abrir hoje?".to_string(),
+        "Por onde começamos?".to_string(),
+        "Que bom ter você de volta.".to_string(),
+        "Solte um arquivo e deixe o resto com o FiLume.".to_string(),
+        "Vamos dar um jeito nesses arquivos?".to_string(),
+        "Pronto quando você estiver.".to_string(),
+        "Tem algum arquivo esperando por você?".to_string(),
+        "Um lugar para todos os seus arquivos.".to_string(),
+    ];
+    let i = (now.subsec_nanos() as usize ^ now.as_secs() as usize) % list.len();
+    list[i].clone()
+}
+
+/// Botão redondo só com ícone, preenchido (tonal), do tamanho dos botões ao lado.
+fn circle_button(ui: &mut egui::Ui, icon: &str, tip: &str) -> egui::Response {
+    let p = theme::palette(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let enabled = ui.is_enabled();
+    ui.painter().circle_filled(rect.center(), 20.0, theme::mix(p.secondary_container, p.on_secondary_container, hover * 0.12));
+    let fg = if enabled { p.on_secondary_container } else { theme::state_layer(p.text, 0.38) };
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon, font(19.0), fg);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+}
+
+/// Pinta o vaga-lume na cor do tema: troca o matiz, mantém luz e transparência.
+fn recolor(px: &[u8], seed: [u8; 3]) -> Vec<u8> {
+    fn hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let d = max - min;
+        let h = if d == 0.0 {
+            0.0
+        } else if max == r {
+            60.0 * ((g - b) / d).rem_euclid(6.0)
+        } else if max == g {
+            60.0 * ((b - r) / d + 2.0)
+        } else {
+            60.0 * ((r - g) / d + 4.0)
+        };
+        (h, if max == 0.0 { 0.0 } else { d / max }, max)
+    }
+    fn rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
+        let c = v * s;
+        let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+        let m = v - c;
+        let (r, g, b) = match (h.rem_euclid(360.0) / 60.0) as u32 {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        (r + m, g + m, b + m)
+    }
+    let (th, ts, _) = hsv(seed[0] as f32 / 255.0, seed[1] as f32 / 255.0, seed[2] as f32 / 255.0);
+    // o vaga-lume é dourado (~45°)
+    let shift = th - 45.0;
+    let sat = if ts < 0.15 { 0.15 } else { 1.0 };
+    let mut out = px.to_vec();
+    for c in out.chunks_exact_mut(4) {
+        let (h, s, v) = hsv(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0);
+        let (r, g, b) = rgb(h + shift, s * sat, v);
+        c[0] = (r * 255.0).round() as u8;
+        c[1] = (g * 255.0).round() as u8;
+        c[2] = (b * 255.0).round() as u8;
+    }
+    out
+}
+
+/// Banner ilustrado de cada app (acima do divisor do card).
+fn paint_banner(painter: &egui::Painter, r: egui::Rect, id: &str, accent: Color32, p: &theme::Palette, dim: bool, hover: f32) {
+    use egui::{pos2, vec2, Rect, Shape};
+    let k = if dim { 0.45 } else { 1.0 };
+    let bg = theme::mix(theme::mix(p.bg, p.surface_high, 0.55), accent, 0.16 * k + hover * 0.04);
+    painter.rect_filled(r, CornerRadius { nw: 19, ne: 19, sw: 0, se: 0 }, bg);
+    let ink = theme::mix(p.surface_high, accent, 0.75 * k);
+    let soft = theme::mix(p.surface_high, accent, 0.35 * k);
+    let paper = theme::mix(p.surface_highest, Color32::WHITE, if p.dark { 0.12 } else { 0.6 });
+    let paper = theme::mix(p.surface_high, paper, k);
+    let c = r.center() + vec2(0.0, hover * -2.0);
+    let line = |y: f32, x0: f32, x1: f32, col: Color32| painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(3.0_f32, col));
+    match id {
+        "filume.pdf" => {
+            // folhas em leque
+            for (i, (dx, dy)) in [(-46.0, 8.0), (-23.0, 3.0), (0.0, -2.0)].iter().enumerate() {
+                let pg = Rect::from_center_size(c + vec2(*dx + 23.0, *dy + 6.0), vec2(56.0, 74.0));
+                let col = if i == 2 { paper } else { theme::mix(paper, bg, 0.35 + 0.2 * (1 - i.min(1)) as f32) };
+                painter.rect(pg, CornerRadius::same(6), col, Stroke::new(1.0_f32, theme::mix(col, ink, 0.25)), StrokeKind::Inside);
+                if i == 2 {
+                    painter.rect_filled(Rect::from_min_size(pg.min + vec2(8.0, 9.0), vec2(22.0, 6.0)), CornerRadius::same(3), ink);
+                    for j in 0..4 {
+                        let y = pg.top() + 26.0 + j as f32 * 10.0;
+                        line(y, pg.left() + 8.0, pg.right() - if j == 3 { 22.0 } else { 8.0 }, soft);
+                    }
+                }
+            }
+        }
+        "filume.image" => {
+            let back = Rect::from_center_size(c + vec2(-26.0, -4.0), vec2(72.0, 56.0));
+            painter.rect_filled(back, CornerRadius::same(8), theme::mix(paper, bg, 0.4));
+            let f = Rect::from_center_size(c + vec2(14.0, 6.0), vec2(86.0, 64.0));
+            painter.rect_filled(f, CornerRadius::same(8), paper);
+            let inner = f.shrink(6.0);
+            painter.rect_filled(inner, CornerRadius::same(5), soft);
+            painter.circle_filled(inner.right_top() + vec2(-14.0, 13.0), 6.0, paper);
+            painter.add(Shape::convex_polygon(vec![inner.left_bottom(), inner.left_bottom() + vec2(26.0, -30.0), inner.left_bottom() + vec2(50.0, 0.0)], ink, Stroke::NONE));
+            painter.add(Shape::convex_polygon(vec![inner.left_bottom() + vec2(34.0, 0.0), inner.left_bottom() + vec2(54.0, -20.0), inner.right_bottom()], theme::mix(ink, paper, 0.25), Stroke::NONE));
+        }
+        "filume.video" => {
+            let f = Rect::from_center_size(c + vec2(0.0, -6.0), vec2(124.0, 66.0));
+            painter.rect_filled(f, CornerRadius::same(10), theme::mix(ink, Color32::BLACK, 0.35));
+            painter.circle_filled(f.center(), 15.0, paper);
+            let t = f.center();
+            painter.add(Shape::convex_polygon(vec![t + vec2(-4.0, -7.0), t + vec2(7.0, 0.0), t + vec2(-4.0, 7.0)], ink, Stroke::NONE));
+            let bar_y = f.bottom() + 12.0;
+            painter.line_segment([pos2(f.left(), bar_y), pos2(f.right(), bar_y)], Stroke::new(4.0_f32, soft));
+            painter.line_segment([pos2(f.left(), bar_y), pos2(f.left() + f.width() * 0.4, bar_y)], Stroke::new(4.0_f32, ink));
+            painter.circle_filled(pos2(f.left() + f.width() * 0.4, bar_y), 5.0, paper);
+        }
+        "filume.motion" => {
+            let w = 150.0;
+            let x0 = c.x - w / 2.0;
+            let rows = [[(0.0, 0.42), (0.46, 0.9)], [(0.12, 0.55), (0.6, 1.0)], [(0.0, 0.3), (0.34, 0.7)]];
+            for (i, row) in rows.iter().enumerate() {
+                let y = c.y - 26.0 + i as f32 * 22.0;
+                for (a, b) in row {
+                    let clip = Rect::from_min_max(pos2(x0 + a * w, y), pos2(x0 + b * w, y + 16.0));
+                    let col = match i {
+                        0 => ink,
+                        1 => soft,
+                        _ => theme::mix(paper, bg, 0.3),
+                    };
+                    painter.rect_filled(clip, CornerRadius::same(5), col);
+                }
+            }
+            let px = x0 + w * 0.52;
+            painter.line_segment([pos2(px, c.y - 36.0), pos2(px, c.y + 38.0)], Stroke::new(2.0_f32, paper));
+            painter.circle_filled(pos2(px, c.y - 36.0), 4.0, paper);
+        }
+        "filume.convert" => {
+            let a = Rect::from_center_size(c + vec2(-48.0, 0.0), vec2(46.0, 60.0));
+            let b = Rect::from_center_size(c + vec2(48.0, 0.0), vec2(46.0, 60.0));
+            painter.rect_filled(a, CornerRadius::same(6), paper);
+            painter.rect_filled(b, CornerRadius::same(6), ink);
+            for j in 0..3 {
+                let y = a.top() + 14.0 + j as f32 * 11.0;
+                line(y, a.left() + 8.0, a.right() - 8.0, soft);
+            }
+            painter.circle_filled(b.center() + vec2(0.0, -6.0), 9.0, paper);
+            painter.rect_filled(Rect::from_center_size(b.center() + vec2(0.0, 15.0), vec2(26.0, 5.0)), CornerRadius::same(2), paper);
+            for (dy, dir) in [(-8.0, 1.0), (8.0, -1.0)] {
+                let y = c.y + dy;
+                let (x0, x1) = (c.x - 14.0, c.x + 14.0);
+                painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(3.0_f32, ink));
+                let tip = if dir > 0.0 { x1 } else { x0 };
+                painter.line_segment([pos2(tip, y), pos2(tip - 6.0 * dir, y - 5.0)], Stroke::new(3.0_f32, ink));
+                painter.line_segment([pos2(tip, y), pos2(tip - 6.0 * dir, y + 5.0)], Stroke::new(3.0_f32, ink));
+            }
+        }
+        _ => {
+            // apps a caminho: o ícone grande, apagado, sobre formas suaves
+            painter.circle_filled(c + vec2(-40.0, 10.0), 26.0, theme::mix(bg, soft, 0.5));
+            painter.circle_filled(c + vec2(42.0, -12.0), 18.0, theme::mix(bg, soft, 0.4));
+            painter.text(c, Align2::CENTER_CENTER, app_icon(id), font(40.0), soft);
+        }
+    }
+}
 
 fn kind_icon(k: Kind) -> &'static str {
     match k {
@@ -96,6 +272,12 @@ struct Hub {
     restart: bool,
     /// Instalação pedida antes de a lista de versões chegar.
     want_install: Option<String>,
+    /// Frase de boas-vindas (sorteada a cada abertura).
+    greeting: String,
+    /// Logo recolorido para a cor do tema (semente, textura).
+    logo_tinted: Option<([u8; 3], egui::TextureHandle)>,
+    /// Atalhos na pasta FiLume do menu Iniciar.
+    start_menu: bool,
 }
 
 struct Engines {
@@ -125,7 +307,14 @@ impl Hub {
             installer: Installer::default(),
             restart: false,
             want_install: None,
+            greeting: greeting(),
+            logo_tinted: None,
+            start_menu: core::start_menu_state(),
         };
+        // a pasta do FiLume portátil pode ter mudado: refaz os atalhos
+        if hub.start_menu {
+            let _ = core::start_menu(true);
+        }
         hub.catalog.auto_check(ctx);
         if !args.is_empty() {
             hub.import(args);
@@ -180,6 +369,9 @@ impl Hub {
         }
         self.catalog.reload_installed();
         self.refresh();
+        if self.start_menu {
+            let _ = core::start_menu(true);
+        }
     }
 
     /// Acompanha a verificação e as instalações em segundo plano.
@@ -214,6 +406,9 @@ impl Hub {
             }
             self.catalog.reload_installed();
             self.refresh();
+            if self.start_menu {
+                let _ = core::start_menu(true);
+            }
             // os arquivos aguardando podem ter ganhado um app
             for q in &mut self.pending {
                 if q.choice == SYSTEM || q.choice == SKIP {
@@ -246,7 +441,10 @@ impl Hub {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(if self.restart { icons::ARROWS_CLOCKWISE } else { icons::SPARKLE }).font(font(22.0)).color(p.primary));
+                    // o texto não pode passar por baixo do botão
+                    let text_w = (ui.available_width() - 190.0).max(120.0);
                     ui.vertical(|ui| {
+                        ui.set_max_width(text_w);
                         ui.spacing_mut().item_spacing.y = 2.0;
                         if self.restart {
                             ui.label(RichText::new("A central do FiLume foi atualizada").strong());
@@ -256,7 +454,7 @@ impl Hub {
                             let size: u64 = ups.iter().map(|m| m.size).sum();
                             ui.label(RichText::new(format!("FiLume {} disponível", modules::version_label(&v))).strong());
                             let names: Vec<&str> = ups.iter().map(|m| m.name.as_str()).collect();
-                            ui.label(widgets::muted(ui, &format!("{} · {}", names.join(", "), modules::human_size(size))));
+                            ui.add(egui::Label::new(widgets::muted(ui, &format!("{} · {}", names.join(", "), modules::human_size(size)))).truncate());
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -282,22 +480,21 @@ impl Hub {
     fn modules_section(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         ui.horizontal(|ui| {
-            ui.label(widgets::title("Componentes", 19.0));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(widgets::title("Complementos e componentes", 20.0));
+                let status = self.catalog.status_text();
+                ui.label(RichText::new(status).size(13.0).color(if self.catalog.error.is_some() { p.warning } else { p.text_muted }));
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let busy = self.catalog.checking();
-                if widgets::button_enabled(ui, BtnKind::Outlined, Some(icons::ARROWS_CLOCKWISE), if busy { "Verificando…" } else { "Procurar atualizações" }, !busy).clicked() {
-                    self.catalog.check(ui.ctx());
-                }
+                self.check_button(ui);
             });
         });
-        ui.label(widgets::muted(
-            ui,
-            "Apps e motores são baixados do GitHub do FiLume só quando você precisa — o pacote fica leve. Cada arquivo é conferido antes de ser instalado.",
-        ));
-        ui.add_space(2.0);
-        let status = self.catalog.status_text();
-        ui.label(RichText::new(status).size(12.5).color(if self.catalog.error.is_some() { p.warning } else { p.text_muted }));
-        ui.add_space(10.0);
+        ui.add_space(4.0);
+        ui.label(RichText::new(
+            "Motores usados pelos apps (vídeo, documentos, inteligência artificial…). São baixados do GitHub do FiLume só quando você precisa, e cada arquivo é conferido antes de ser instalado.",
+        ).size(13.0).color(p.text_muted));
+        ui.add_space(12.0);
 
         // linhas: tudo o que está publicado; sem lista, o que está instalado
         let mut rows: Vec<(String, String, String, modules::Kind)> = match &self.catalog.manifest {
@@ -313,6 +510,8 @@ impl Hub {
                 })
                 .collect(),
         };
+        // os apps se instalam pelos próprios cards
+        rows.retain(|r| r.3 != modules::Kind::App);
         rows.sort_by_key(|r| match r.3 {
             modules::Kind::Base => 0,
             modules::Kind::App => 1,
@@ -323,9 +522,9 @@ impl Hub {
             let inst = self.catalog.installed.get(&id).cloned();
             let publ = self.catalog.module(&id).cloned();
             egui::Frame::new()
-                .fill(theme::mix(p.bg, p.surface_high, 0.5))
+                .fill(theme::mix(p.bg, p.surface_high, 0.55))
                 .corner_radius(CornerRadius::same(16))
-                .inner_margin(egui::Margin::symmetric(16, 10))
+                .inner_margin(egui::Margin::symmetric(16, 12))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
@@ -464,21 +663,18 @@ impl Hub {
     fn rail(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         ui.vertical_centered(|ui| {
-            ui.add_space(16.0);
-            if let Some(tex) = &self.logo {
-                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::click());
+            // o logo começa na mesma altura do painel de conteúdo (abaixo da faixa da janela)
+            ui.add_space(CAPTION_H);
+            let logo = self.tinted_logo(ui.ctx());
+            if let Some(tex) = logo {
+                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::click());
                 widgets::paint_glow(ui.painter(), rect.center() + Vec2::new(-6.0, 9.0), 42.0, p.glow, 0.45);
-                ui.painter().image(
-                    tex.id(),
-                    rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                ui.painter().image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                 if resp.on_hover_text("FiLume").clicked() {
                     self.page = Page::Home;
                 }
             }
-            ui.add_space(14.0);
+            ui.add_space(16.0);
             // FAB (M3): importar
             let (rect, resp) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::click());
             let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
@@ -502,12 +698,7 @@ impl Hub {
                     ui.painter().circle_filled(c, 5.0, p.danger);
                 }
                 if r.clicked() {
-                    self.page = pg;
-                    self.refresh();
-                    if pg == Page::Apps && self.catalog.manifest.is_none() && !self.catalog.checking() {
-                        self.catalog.check(ui.ctx());
-                        self.catalog.auto = true; // sem aviso de "atualizado"
-                    }
+                    self.go(ui.ctx(), pg);
                 }
                 ui.add_space(4.0);
             }
@@ -516,147 +707,303 @@ impl Hub {
                 if widgets::nav_item(ui, icons::GEAR_SIX, "Opções", self.options_open).clicked() {
                     self.options_open = true;
                 }
+                // divisor discreto acima das opções (nos outros apps, acima de "Abrir o FiLume")
+                ui.add_space(8.0);
+                let (r, _) = ui.allocate_exact_size(Vec2::new(36.0, 1.0), Sense::hover());
+                ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, p.outline_soft));
+                ui.add_space(8.0);
             });
         });
+    }
+
+    fn go(&mut self, ctx: &egui::Context, pg: Page) {
+        self.page = pg;
+        self.refresh();
+        if pg == Page::Apps && self.catalog.manifest.is_none() && !self.catalog.checking() {
+            self.catalog.check(ctx);
+            self.catalog.auto = true; // sem aviso de "atualizado"
+        }
+    }
+
+    /// Logo do FiLume na cor do tema (o original quando a cor é a do vaga-lume).
+    fn tinted_logo(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        let prefs = theme::prefs();
+        if prefs.accent == "firefly" {
+            return self.logo.clone();
+        }
+        let seed = prefs.seed();
+        if let Some((s, t)) = &self.logo_tinted {
+            if *s == seed {
+                return Some(t.clone());
+            }
+        }
+        let img = core::Image::load_memory(filume_ui::LOGO_PNG).ok()?;
+        let px = recolor(img.pixels(), seed);
+        let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &px);
+        let tex = ctx.load_texture("logo-tinted", ci, egui::TextureOptions::LINEAR);
+        self.logo_tinted = Some((seed, tex.clone()));
+        Some(tex)
     }
 
     // ------------------------------------------------------------------ início
 
     fn home(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
-        ui.add_space(8.0);
+        ui.add_space(4.0);
+        ui.label(widgets::title(&self.greeting, 26.0));
+        ui.add_space(16.0);
         self.update_banner(ui);
-        ui.label(widgets::title("Olá! O que vamos abrir hoje?", 30.0));
-        ui.label(
-            RichText::new("Importe qualquer arquivo — o FiLume reconhece o tipo e indica o app certo do ecossistema.")
-                .color(p.text_muted)
-                .size(15.0),
-        );
-        ui.add_space(18.0);
 
-        // Zona de importação (anéis + forma orgânica, estilo M3 Expressive)
-        let p2 = p.clone();
-        let frame = egui::Frame::new()
-            .fill(theme::mix(p2.surface, p2.primary_container, 0.08))
-            .stroke(Stroke::new(1.0_f32, p2.outline_soft))
-            .corner_radius(CornerRadius::same(28));
-        let clicked = frame
-            .show(ui, |ui| {
-                widgets::drop_zone(
-                    ui,
-                    380.0,
-                    "Solte arquivos aqui",
-                    "É aqui que a mágica acontece: o FiLume seleciona a ferramenta certa com base no arquivo escolhido.",
-                )
-                .clicked()
-            })
-            .inner;
+        // importar (2/3) + recentes (1/3); em janelas estreitas, um abaixo do outro
+        let gap = 16.0;
+        let h = 300.0;
+        let w = ui.available_width();
+        let wide = w >= 760.0;
+        let drop_w = if wide { ((w - gap) * 0.64).floor() } else { w };
+        let mut clicked = false;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.vertical(|ui| {
+                ui.set_width(drop_w);
+                let frame = egui::Frame::new()
+                    .fill(theme::mix(p.surface, p.primary_container, 0.08))
+                    .stroke(Stroke::new(1.0_f32, p.outline_soft))
+                    .corner_radius(CornerRadius::same(24));
+                clicked = frame.show(ui, |ui| widgets::drop_zone(ui, h - 2.0, "Clique ou arraste arquivos aqui.", "").clicked()).inner;
+                ui.add_space(8.0);
+                ui.label(RichText::new("O FiLume direciona cada arquivo selecionado para o app certo.").size(13.0).color(p.text_muted));
+            });
+            if wide {
+                ui.vertical(|ui| {
+                    ui.set_width(w - drop_w - gap);
+                    self.recents_card(ui, h);
+                });
+            }
+        });
         if clicked {
             self.pick_files();
         }
+        if !wide {
+            ui.add_space(16.0);
+            // empilhado: só a altura do conteúdo (cabeçalho + até 4 linhas)
+            let rows = self.recents.len().clamp(2, 4) as f32;
+            self.recents_card(ui, 30.0 + 44.0 + rows * 50.0);
+        }
 
-        ui.add_space(26.0);
-        ui.label(widgets::title("Seu ecossistema", 19.0));
-        ui.add_space(6.0);
-        self.app_cards(ui, false);
+        ui.add_space(28.0);
+        self.ecosystem_header(ui, 20.0, None);
+        ui.add_space(12.0);
+        self.app_cards(ui);
+    }
 
-        ui.add_space(22.0);
+    /// Cartão "Recentes" do início (altura fixa, cabe o que der).
+    fn recents_card(&mut self, ui: &mut egui::Ui, h: f32) {
+        let p = theme::palette(ui.ctx());
+        let mut reopen = None;
+        let mut all = false;
+        egui::Frame::new()
+            .fill(theme::mix(p.bg, p.surface_high, 0.5))
+            .stroke(Stroke::new(1.0_f32, p.outline_soft))
+            .corner_radius(CornerRadius::same(24))
+            .inner_margin(egui::Margin::symmetric(16, 14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_height(h - 30.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Recentes").font(font_semibold(16.0)));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if !self.recents.is_empty() && widgets::button_small(ui, BtnKind::Text, None, "Ver todos").clicked() {
+                            all = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                if self.recents.is_empty() {
+                    ui.add_space(24.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new(icons::CLOCK_COUNTER_CLOCKWISE).font(font(30.0)).color(p.text_muted));
+                        ui.add_space(6.0);
+                        ui.label(widgets::muted(ui, "Os arquivos que você abrir pelo FiLume aparecem aqui."));
+                    });
+                    return;
+                }
+                // só as linhas que cabem: o cartão tem a altura da área de upload
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let fit = (((ui.available_height() + 4.0) / 50.0).floor() as usize).max(1);
+                for r in self.recents.iter().take(fit) {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click());
+                    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(rect, CornerRadius::same(12), theme::state_layer(p.text, hover * 0.08));
+                    let exists = r.path.exists();
+                    let accent = core::app(&r.app_id).map(|a| theme::rgb(a.accent)).unwrap_or(p.text_muted);
+                    let icon_r = egui::Rect::from_center_size(rect.left_center() + Vec2::new(22.0, 0.0), Vec2::splat(32.0));
+                    painter.rect_filled(icon_r, CornerRadius::same(10), theme::mix(p.surface, accent, 0.2));
+                    painter.text(icon_r.center(), Align2::CENTER_CENTER, kind_icon(r.kind), font(17.0), accent);
+                    let name = r.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let tw = rect.width() - 56.0;
+                    let g = painter.layout_no_wrap(name, font_semibold(13.5), if exists { p.text } else { p.text_muted });
+                    painter.with_clip_rect(egui::Rect::from_min_size(rect.min + Vec2::new(46.0, 0.0), Vec2::new(tw, rect.height())))
+                        .galley(rect.left_center() + Vec2::new(46.0, -9.0 - g.size().y / 2.0), g, p.text);
+                    let app_name = if r.app_id == SYSTEM { "App do sistema".to_string() } else { core::app(&r.app_id).map(|a| a.name).unwrap_or_default() };
+                    let sub = if exists { app_name } else { "Arquivo não encontrado".into() };
+                    painter.text(rect.left_center() + Vec2::new(46.0, 10.0), Align2::LEFT_CENTER, sub, font(12.0), p.text_muted);
+                    let resp = resp.on_hover_text(r.path.display().to_string());
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && exists {
+                        reopen = Some(r.path.clone());
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+        if all {
+            self.page = Page::Recents;
+        }
+        if let Some(path) = reopen {
+            self.import(vec![path]);
+        }
+    }
+
+    /// "Seu ecossistema" + atalhos no menu Iniciar + procurar atualizações.
+    fn ecosystem_header(&mut self, ui: &mut egui::Ui, size: f32, subtitle: Option<&str>) {
+        let p = theme::palette(ui.ctx());
+        let mut toggle_menu = false;
         ui.horizontal(|ui| {
-            ui.label(widgets::title("Recentes", 19.0));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(widgets::title("Seu ecossistema", size));
+                if let Some(s) = subtitle {
+                    ui.label(RichText::new(s).size(14.0).color(p.text_muted));
+                }
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !self.recents.is_empty() && widgets::button_small(ui, BtnKind::Text, None, "Ver todos").clicked() {
-                    self.page = Page::Recents;
+                ui.spacing_mut().item_spacing.x = 8.0;
+                self.check_button(ui);
+                let (icon, tip) = if self.start_menu {
+                    (icons::PINNED_OFF, "Tirar os apps do menu Iniciar")
+                } else {
+                    (icons::PINNED, "Adicionar os apps ao menu Iniciar (pasta FiLume)")
+                };
+                let r = ui.add_enabled_ui(cfg!(windows), |ui| circle_button(ui, icon, tip)).inner;
+                if r.clicked() {
+                    toggle_menu = true;
                 }
             });
         });
-        ui.add_space(4.0);
-        self.recent_list(ui, 5);
+        if toggle_menu {
+            let on = !self.start_menu;
+            match core::start_menu(on) {
+                Ok(n) => {
+                    self.start_menu = on;
+                    if on {
+                        self.toasts.success(format!("{n} atalho(s) na pasta FiLume do menu Iniciar"));
+                    } else {
+                        self.toasts.info("Atalhos removidos do menu Iniciar");
+                    }
+                }
+                Err(e) => self.toasts.error(e),
+            }
+        }
     }
 
-    fn app_cards(&mut self, ui: &mut egui::Ui, detailed: bool) {
+    fn check_button(&mut self, ui: &mut egui::Ui) {
+        let busy = self.catalog.checking();
+        if widgets::button_enabled(ui, BtnKind::Outlined, Some(icons::ARROWS_CLOCKWISE), if busy { "Verificando…" } else { "Procurar atualizações" }, !busy).clicked() {
+            self.catalog.auto = false;
+            self.catalog.check(ui.ctx());
+        }
+    }
+
+    fn app_logo(&self, id: &str) -> Option<&egui::TextureHandle> {
+        match id {
+            "filume.pdf" => self.logo_pdf.as_ref(),
+            "filume.video" => self.logo_video.as_ref(),
+            "filume.motion" => self.logo_motion.as_ref(),
+            "filume.image" => self.logo_image.as_ref(),
+            "filume.convert" => self.logo_convert.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn app_cards(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette(ui.ctx());
         let apps = self.apps.clone();
         let updates: Vec<String> = self.catalog.updates().into_iter().map(|m| m.id).collect();
         let mut want: Option<&'static str> = None;
-        let card_w = if detailed { 300.0 } else { 236.0 };
-        let card_h = if detailed { 170.0 } else { 128.0 };
-        let cols = ((ui.available_width() + 14.0) / (card_w + 14.0)).floor().max(1.0) as usize;
-        let card_w = (ui.available_width() - 14.0 * (cols as f32 - 1.0)) / cols as f32;
+        let mut remove: Option<&'static str> = None;
+        let gap = 16.0;
+        let min_w = 250.0;
+        let banner_h = 112.0;
+        // banner + ícone/nome + até duas linhas de descrição, sem sobra embaixo
+        let card_h = banner_h + 14.0 + 42.0 + 10.0 + 34.0 + 14.0;
+        let cols = ((ui.available_width() + gap) / (min_w + gap)).floor().clamp(1.0, 4.0) as usize;
+        let card_w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
         for row in apps.chunks(cols) {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.spacing_mut().item_spacing.x = gap;
                 for app in row {
                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
-                    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() && app.available, 0.15);
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
+                    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
                     let accent = theme::rgb(app.accent);
+                    let module = modules::module_for_app(&app.id);
+                    let installable = !app.available && module.is_some();
+                    let dim = !app.available && !installable;
                     let painter = ui.painter_at(rect.expand(2.0));
+                    // superfície + estado de foco (M3)
                     painter.rect(
                         rect,
                         CornerRadius::same(20),
-                        if app.available { theme::mix(p.surface, accent, 0.06 + hover * 0.06) } else { p.surface_low },
-                        Stroke::new(1.0_f32, if app.available { theme::mix(p.outline_soft, accent, 0.3 + hover * 0.4) } else { p.outline_soft }),
+                        theme::mix(p.bg, p.surface_high, 0.55 + hover * 0.25),
+                        Stroke::new(1.0_f32, theme::mix(p.outline_soft, accent, hover * 0.5)),
                         StrokeKind::Inside,
                     );
-                    let icon_rect = egui::Rect::from_min_size(rect.min + Vec2::new(16.0, 16.0), Vec2::splat(44.0));
-                    let logo = match app.id.as_str() {
-                        "filume.pdf" => self.logo_pdf.as_ref(),
-                        "filume.video" => self.logo_video.as_ref(),
-                        "filume.motion" => self.logo_motion.as_ref(),
-                        "filume.image" => self.logo_image.as_ref(),
-                        "filume.convert" => self.logo_convert.as_ref(),
-                        _ => None,
-                    };
-                    if logo.is_some() {
-                        if let Some(t) = logo {
-                            painter.image(t.id(), icon_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                    let banner = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), banner_h)).shrink(1.0);
+                    paint_banner(&painter, banner, &app.id, accent, &p, dim, hover);
+                    // divisor discreto
+                    painter.hline(rect.x_range().shrink(1.0), rect.top() + banner_h, Stroke::new(1.0_f32, p.outline_soft));
+
+                    let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + 16.0, rect.top() + banner_h + 14.0), Vec2::splat(42.0));
+                    match self.app_logo(&app.id) {
+                        Some(t) => {
+                            painter.image(
+                                t.id(),
+                                icon_rect,
+                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                if dim { Color32::from_white_alpha(140) } else { Color32::WHITE },
+                            );
                         }
-                    } else {
-                        let a = if app.available { 1.0 } else { 0.55 };
-                        painter.rect_filled(icon_rect, CornerRadius::same(14), theme::mix(p.surface_high, accent, 0.22 * a));
-                        painter.text(icon_rect.center(), Align2::CENTER_CENTER, app_icon(&app.id), font(24.0), theme::mix(p.text_muted, accent, a));
+                        None => {
+                            let a = if dim { 0.5 } else { 1.0 };
+                            painter.rect_filled(icon_rect, CornerRadius::same(13), theme::mix(p.surface_high, accent, 0.22 * a));
+                            painter.text(icon_rect.center(), Align2::CENTER_CENTER, app_icon(&app.id), font(22.0), theme::mix(p.text_muted, accent, a));
+                        }
                     }
-                    painter.text(
-                        egui::pos2(icon_rect.right() + 12.0, icon_rect.top() + 12.0),
-                        Align2::LEFT_CENTER,
-                        &app.name,
-                        font_semibold(15.5),
-                        if app.available { p.text } else { p.text_muted },
-                    );
-                    let module = modules::module_for_app(&app.id);
-                    let installable = !app.available && module.is_some();
-                    let (chip_txt, chip_bg, chip_fg) = if app.available && module.map_or(false, |m| updates.iter().any(|u| u == m)) {
-                        ("Atualização", theme::mix(p.surface, p.primary, 0.2), p.primary)
+                    let tx = icon_rect.right() + 12.0;
+                    painter.text(egui::pos2(tx, icon_rect.top() + 11.0), Align2::LEFT_CENTER, &app.name, font_semibold(16.0), if dim { p.text_muted } else { p.text });
+                    let has_update = app.available && module.is_some_and(|m| updates.iter().any(|u| u == m));
+                    let (status, col) = if has_update {
+                        ("Atualização disponível".to_string(), p.primary)
                     } else if app.available {
-                        ("Disponível", theme::mix(p.surface, p.success, 0.2), p.success)
+                        ("Instalado".to_string(), p.success)
                     } else if installable {
-                        ("Baixar", theme::mix(p.surface, accent, 0.22), theme::mix(p.text, accent, 0.7))
+                        let size = module.and_then(|m| self.catalog.module(m)).map(|m| format!(" · {}", modules::human_size(m.size))).unwrap_or_default();
+                        (format!("Disponível para baixar{size}"), theme::mix(p.text, accent, 0.6))
                     } else {
-                        ("Em breve", p.surface_high, p.text_muted)
+                        ("Em breve".to_string(), p.text_muted)
                     };
-                    let g = painter.layout_no_wrap(chip_txt.into(), font_semibold(11.0), chip_fg);
-                    let chip = egui::Rect::from_min_size(
-                        egui::pos2(icon_rect.right() + 12.0, icon_rect.top() + 26.0),
-                        g.size() + Vec2::new(14.0, 4.0),
-                    );
-                    painter.rect_filled(chip, CornerRadius::same(10), chip_bg);
-                    painter.galley(chip.min + Vec2::new(7.0, 2.0), g, chip_fg);
-                    let text_rect = egui::Rect::from_min_max(
+                    painter.text(egui::pos2(tx, icon_rect.top() + 31.0), Align2::LEFT_CENTER, status, font(12.5), col);
+                    let desc_rect = egui::Rect::from_min_max(
                         egui::pos2(rect.left() + 16.0, icon_rect.bottom() + 10.0),
                         egui::pos2(rect.right() - 16.0, rect.bottom() - 10.0),
                     );
-                    let tag = painter.layout(app.tagline.clone(), font(12.5), p.text_muted, text_rect.width());
-                    painter.galley(text_rect.min, tag, p.text_muted);
-                    if detailed {
-                        let kinds: Vec<String> = app.kinds_list().iter().map(|k| k.name()).collect();
-                        let opens = if kinds.is_empty() { "Abre: projetos do próprio app".to_string() } else { format!("Abre: {}", kinds.join(", ")) };
-                        painter.text(
-                            egui::pos2(text_rect.left(), rect.bottom() - 22.0),
-                            Align2::LEFT_CENTER,
-                            opens,
-                            font(12.0),
-                            theme::mix(p.text_muted, accent, 0.4),
-                        );
-                    }
+                    let job = egui::text::LayoutJob {
+                        wrap: egui::text::TextWrapping { max_width: desc_rect.width(), max_rows: 2, break_anywhere: false, overflow_character: Some('…') },
+                        ..egui::text::LayoutJob::simple(app.tagline.clone(), font(13.0), p.text_muted, desc_rect.width())
+                    };
+                    painter.galley(desc_rect.min, painter.layout_job(job), p.text_muted);
+
                     let resp = if app.available {
                         resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Abrir o {}", app.name))
                     } else if installable {
@@ -664,6 +1011,18 @@ impl Hub {
                     } else {
                         resp.on_hover_text("Este app do ecossistema ainda está a caminho")
                     };
+                    if app.available && module.is_some() {
+                        resp.context_menu(|ui| {
+                            if has_update && widgets::menu_item(ui, icons::DOWNLOAD_SIMPLE, "Atualizar").clicked() {
+                                want = module;
+                                ui.close();
+                            }
+                            if widgets::menu_item(ui, icons::TRASH, "Remover").clicked() {
+                                remove = module;
+                                ui.close();
+                            }
+                        });
+                    }
                     if resp.clicked() {
                         if app.available {
                             match core::launch_app(&app.id, &[]) {
@@ -678,10 +1037,14 @@ impl Hub {
                     }
                 }
             });
-            ui.add_space(14.0);
+            // mesmo respiro entre linhas e entre colunas
+            ui.add_space((gap - ui.spacing().item_spacing.y).max(0.0));
         }
         if let Some(m) = want {
             self.install(&ui.ctx().clone(), m);
+        }
+        if let Some(m) = remove {
+            self.uninstall(m);
         }
     }
 
@@ -739,15 +1102,12 @@ impl Hub {
     }
 
     fn apps_page(&mut self, ui: &mut egui::Ui) {
-        ui.label(widgets::title("Aplicativos do ecossistema", 26.0));
-        ui.label(widgets::muted(
-            ui,
-            "Cada tipo de arquivo tem seu app dedicado. Os nomes dos próximos apps ainda são provisórios.",
-        ));
-        ui.add_space(16.0);
+        ui.add_space(4.0);
+        self.ecosystem_header(ui, 26.0, Some("Instale, atualize e gerencie seus apps."));
+        ui.add_space(18.0);
         self.update_banner(ui);
-        self.app_cards(ui, true);
-        ui.add_space(12.0);
+        self.app_cards(ui);
+        ui.add_space(14.0);
         self.modules_section(ui);
     }
 
@@ -1064,7 +1424,7 @@ impl eframe::App for Hub {
             });
 
         egui::TopBottomPanel::top("caption")
-            .exact_height(44.0)
+            .exact_height(CAPTION_H)
             .show_separator_line(false)
             .frame(clear)
             .show(ctx, |ui| {
@@ -1086,7 +1446,7 @@ impl eframe::App for Hub {
                     .inner_margin(egui::Margin::symmetric(32, 22))
                     .show(ui, |ui| {
                         ui.set_min_size(ui.available_size());
-                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt(("page", self.page as u8)).auto_shrink([false, false]).show(ui, |ui| {
                             ui.set_max_width((ui.available_width() - 14.0).min(1100.0));
                             match self.page {
                                 Page::Home => self.home(ui),

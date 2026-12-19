@@ -222,3 +222,5 @@ COLUMN_INSERT_RIGHT column-insert-right
 KEYFRAME keyframe
 BRAND_WHATSAPP brand-whatsapp
 WORLD world
+PINNED pinned
+PINNED_OFF pinned-off

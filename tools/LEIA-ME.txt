@@ -16,11 +16,12 @@ O QUE TEM AQUI
                     Ctrl+O ou arrastar e soltar): o FiLume detecta o tipo pelo
                     conteúdo e mostra um aviso com o app que vai abri-lo, para
                     você confirmar ou trocar. Também instala e atualiza os
-                    apps e componentes.
+                    apps e componentes. A tela Início junta a área de
+                    importar, os arquivos recentes e os cartões dos apps.
   modules.json      Lista do que está instalado (usada pelas atualizações).
                     Não edite.
 
-Instalados pela central (Apps › Componentes):
+Instalados pela central (cartões em Apps):
   FiPDF.exe         App de PDF no estilo do NAPS2: digitalizar, importar PDFs e
                     imagens, organizar (girar, mover, reordenar, excluir),
                     editar imagem (brilho/contraste, recorte, P&B, nitidez...),
@@ -82,8 +83,8 @@ Instalados pela central (Apps › Componentes):
 
 APPS, COMPONENTES E ATUALIZAÇÕES
 --------------------------------
-  * Instalar um app: na central, clique no cartão do app ("Baixar") ou em
-    Apps › Componentes › Instalar. A central mostra o que será baixado
+  * Instalar um app: na central, clique no cartão do app ("Disponível para
+    baixar"), em Início ou em Apps. A central mostra o que será baixado
     (o app e os motores de que ele precisa), o tamanho e o espaço em disco.
     Ao importar um arquivo de um app que ainda não está instalado, o aviso
     de abertura oferece "Instalar o FiPDF/FiPlay/FiIMG". O FiMotion não abre
@@ -92,9 +93,17 @@ APPS, COMPONENTES E ATUALIZAÇÕES
   * Atualizar: a central procura versões novas ao abrir (uma vez por dia;
     desligue em Opções › Atualizações) e mostra um selo em Apps e uma faixa
     "Versão X disponível". Só o que mudou é baixado. Se a própria central
-    for atualizada, aparece "Reiniciar o FiLume".
-  * Remover: Apps › Componentes › Remover (um motor usado por um app
-    instalado só pode ser removido depois do app).
+    for atualizada, aparece "Reiniciar o FiLume". O botão "Procurar
+    atualizações" confere na hora.
+  * Motores e extras ficam em Apps › Complementos e componentes.
+  * Remover: clique com o botão direito no cartão do app › Remover; motores
+    em Apps › Complementos e componentes › Remover (um motor usado por um
+    app instalado só pode ser removido depois do app).
+  * Menu Iniciar: o botão redondo com o alfinete, ao lado de "Procurar
+    atualizações", cria a pasta "FiLume" no menu Iniciar com a central e os
+    apps instalados (clique de novo para tirar). Como o FiLume é portátil,
+    os atalhos são refeitos sozinhos se a pasta do FiLume mudar de lugar,
+    e acompanham os apps que você instala ou remove.
   * Segurança: os downloads só vêm das versões publicadas no GitHub do
     FiLume, por HTTPS. Cada pacote tem tamanho e soma SHA-256 conferidos
     antes de instalar, e cada arquivo é conferido ao descompactar; um
@@ -729,7 +738,7 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
     LibreOffice, que não vem no pacote (é grande). Quando um deles entra na
     fila, o FiConverter mostra "Falta um componente" com o botão "Baixar o
     componente" (~190 MB, uma vez só; vai para engines\office). Também dá
-    para instalar pela central (Apps › Componentes).
+    para instalar pela central (Apps › Complementos e componentes).
     Segurança, além da do FiConverter:
     * macros nunca rodam (desligadas na configuração do LibreOffice, que
       não pode ser mudada pelo documento) e não vão para o resultado;

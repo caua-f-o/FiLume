@@ -449,3 +449,7 @@ pub const KEYFRAME: &str = "\u{f576}";
 pub const BRAND_WHATSAPP: &str = "\u{ec74}";
 /// ti-world
 pub const WORLD: &str = "\u{eb54}";
+/// ti-pinned
+pub const PINNED: &str = "\u{ed60}";
+/// ti-pinned-off
+pub const PINNED_OFF: &str = "\u{ed5f}";

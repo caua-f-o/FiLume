@@ -82,6 +82,11 @@ typedef struct FlAppInfo {
 
 int fl_app_count(void);
 int fl_app_get(int index, FlAppInfo* out);
+/* Atalhos na pasta "FiLume" do menu Iniciar (usuário atual): on = 1 cria ou
+ * atualiza (central + apps instalados) e devolve quantos; on = 0 remove. */
+int fl_start_menu(int on);
+/* 1 se os atalhos existem. */
+int fl_start_menu_state(void);
 int fl_app_find(const char* id, FlAppInfo* out);
 
 /* Rota: escolhe o app principal para o tipo e, se houver, uma alternativa
