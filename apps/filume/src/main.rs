@@ -9,6 +9,8 @@ use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{chrome, icons, theme, theme::font, theme::font_semibold, Toasts};
 use std::path::PathBuf;
 
+mod banner;
+
 const SYSTEM: &str = "__system__";
 const SKIP: &str = "__skip__";
 /// Altura da faixa dos botões da janela (o painel de conteúdo começa abaixo).
@@ -87,105 +89,6 @@ fn recolor(px: &[u8], seed: [u8; 3]) -> Vec<u8> {
         c[2] = (b * 255.0).round() as u8;
     }
     out
-}
-
-/// Banner ilustrado de cada app (acima do divisor do card).
-fn paint_banner(painter: &egui::Painter, r: egui::Rect, id: &str, accent: Color32, p: &theme::Palette, dim: bool, hover: f32) {
-    use egui::{pos2, vec2, Rect, Shape};
-    let k = if dim { 0.45 } else { 1.0 };
-    let bg = theme::mix(theme::mix(p.bg, p.surface_high, 0.55), accent, 0.16 * k + hover * 0.04);
-    painter.rect_filled(r, CornerRadius { nw: 19, ne: 19, sw: 0, se: 0 }, bg);
-    let ink = theme::mix(p.surface_high, accent, 0.75 * k);
-    let soft = theme::mix(p.surface_high, accent, 0.35 * k);
-    let paper = theme::mix(p.surface_highest, Color32::WHITE, if p.dark { 0.12 } else { 0.6 });
-    let paper = theme::mix(p.surface_high, paper, k);
-    let c = r.center() + vec2(0.0, hover * -2.0);
-    let line = |y: f32, x0: f32, x1: f32, col: Color32| painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(3.0_f32, col));
-    match id {
-        "filume.pdf" => {
-            // folhas em leque
-            for (i, (dx, dy)) in [(-46.0, 8.0), (-23.0, 3.0), (0.0, -2.0)].iter().enumerate() {
-                let pg = Rect::from_center_size(c + vec2(*dx + 23.0, *dy + 6.0), vec2(56.0, 74.0));
-                let col = if i == 2 { paper } else { theme::mix(paper, bg, 0.35 + 0.2 * (1 - i.min(1)) as f32) };
-                painter.rect(pg, CornerRadius::same(6), col, Stroke::new(1.0_f32, theme::mix(col, ink, 0.25)), StrokeKind::Inside);
-                if i == 2 {
-                    painter.rect_filled(Rect::from_min_size(pg.min + vec2(8.0, 9.0), vec2(22.0, 6.0)), CornerRadius::same(3), ink);
-                    for j in 0..4 {
-                        let y = pg.top() + 26.0 + j as f32 * 10.0;
-                        line(y, pg.left() + 8.0, pg.right() - if j == 3 { 22.0 } else { 8.0 }, soft);
-                    }
-                }
-            }
-        }
-        "filume.image" => {
-            let back = Rect::from_center_size(c + vec2(-26.0, -4.0), vec2(72.0, 56.0));
-            painter.rect_filled(back, CornerRadius::same(8), theme::mix(paper, bg, 0.4));
-            let f = Rect::from_center_size(c + vec2(14.0, 6.0), vec2(86.0, 64.0));
-            painter.rect_filled(f, CornerRadius::same(8), paper);
-            let inner = f.shrink(6.0);
-            painter.rect_filled(inner, CornerRadius::same(5), soft);
-            painter.circle_filled(inner.right_top() + vec2(-14.0, 13.0), 6.0, paper);
-            painter.add(Shape::convex_polygon(vec![inner.left_bottom(), inner.left_bottom() + vec2(26.0, -30.0), inner.left_bottom() + vec2(50.0, 0.0)], ink, Stroke::NONE));
-            painter.add(Shape::convex_polygon(vec![inner.left_bottom() + vec2(34.0, 0.0), inner.left_bottom() + vec2(54.0, -20.0), inner.right_bottom()], theme::mix(ink, paper, 0.25), Stroke::NONE));
-        }
-        "filume.video" => {
-            let f = Rect::from_center_size(c + vec2(0.0, -6.0), vec2(124.0, 66.0));
-            painter.rect_filled(f, CornerRadius::same(10), theme::mix(ink, Color32::BLACK, 0.35));
-            painter.circle_filled(f.center(), 15.0, paper);
-            let t = f.center();
-            painter.add(Shape::convex_polygon(vec![t + vec2(-4.0, -7.0), t + vec2(7.0, 0.0), t + vec2(-4.0, 7.0)], ink, Stroke::NONE));
-            let bar_y = f.bottom() + 12.0;
-            painter.line_segment([pos2(f.left(), bar_y), pos2(f.right(), bar_y)], Stroke::new(4.0_f32, soft));
-            painter.line_segment([pos2(f.left(), bar_y), pos2(f.left() + f.width() * 0.4, bar_y)], Stroke::new(4.0_f32, ink));
-            painter.circle_filled(pos2(f.left() + f.width() * 0.4, bar_y), 5.0, paper);
-        }
-        "filume.motion" => {
-            let w = 150.0;
-            let x0 = c.x - w / 2.0;
-            let rows = [[(0.0, 0.42), (0.46, 0.9)], [(0.12, 0.55), (0.6, 1.0)], [(0.0, 0.3), (0.34, 0.7)]];
-            for (i, row) in rows.iter().enumerate() {
-                let y = c.y - 26.0 + i as f32 * 22.0;
-                for (a, b) in row {
-                    let clip = Rect::from_min_max(pos2(x0 + a * w, y), pos2(x0 + b * w, y + 16.0));
-                    let col = match i {
-                        0 => ink,
-                        1 => soft,
-                        _ => theme::mix(paper, bg, 0.3),
-                    };
-                    painter.rect_filled(clip, CornerRadius::same(5), col);
-                }
-            }
-            let px = x0 + w * 0.52;
-            painter.line_segment([pos2(px, c.y - 36.0), pos2(px, c.y + 38.0)], Stroke::new(2.0_f32, paper));
-            painter.circle_filled(pos2(px, c.y - 36.0), 4.0, paper);
-        }
-        "filume.convert" => {
-            let a = Rect::from_center_size(c + vec2(-48.0, 0.0), vec2(46.0, 60.0));
-            let b = Rect::from_center_size(c + vec2(48.0, 0.0), vec2(46.0, 60.0));
-            painter.rect_filled(a, CornerRadius::same(6), paper);
-            painter.rect_filled(b, CornerRadius::same(6), ink);
-            for j in 0..3 {
-                let y = a.top() + 14.0 + j as f32 * 11.0;
-                line(y, a.left() + 8.0, a.right() - 8.0, soft);
-            }
-            painter.circle_filled(b.center() + vec2(0.0, -6.0), 9.0, paper);
-            painter.rect_filled(Rect::from_center_size(b.center() + vec2(0.0, 15.0), vec2(26.0, 5.0)), CornerRadius::same(2), paper);
-            for (dy, dir) in [(-8.0, 1.0), (8.0, -1.0)] {
-                let y = c.y + dy;
-                let (x0, x1) = (c.x - 14.0, c.x + 14.0);
-                painter.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(3.0_f32, ink));
-                let tip = if dir > 0.0 { x1 } else { x0 };
-                painter.line_segment([pos2(tip, y), pos2(tip - 6.0 * dir, y - 5.0)], Stroke::new(3.0_f32, ink));
-                painter.line_segment([pos2(tip, y), pos2(tip - 6.0 * dir, y + 5.0)], Stroke::new(3.0_f32, ink));
-            }
-        }
-        _ => {
-            // apps a caminho: o ícone grande, apagado, sobre formas suaves
-            painter.circle_filled(c + vec2(-40.0, 10.0), 26.0, theme::mix(bg, soft, 0.5));
-            painter.circle_filled(c + vec2(42.0, -12.0), 18.0, theme::mix(bg, soft, 0.4));
-            painter.text(c, Align2::CENTER_CENTER, app_icon(id), font(40.0), soft);
-        }
-    }
 }
 
 fn kind_icon(k: Kind) -> &'static str {
@@ -932,7 +835,7 @@ impl Hub {
         let mut remove: Option<&'static str> = None;
         let gap = 16.0;
         let min_w = 250.0;
-        let banner_h = 112.0;
+        let banner_h = 124.0;
         // banner + ícone/nome + até duas linhas de descrição, sem sobra embaixo
         let card_h = banner_h + 14.0 + 42.0 + 10.0 + 34.0 + 14.0;
         let cols = ((ui.available_width() + gap) / (min_w + gap)).floor().clamp(1.0, 4.0) as usize;
@@ -960,7 +863,8 @@ impl Hub {
                         StrokeKind::Inside,
                     );
                     let banner = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), banner_h)).shrink(1.0);
-                    paint_banner(&painter, banner, &app.id, accent, &p, dim, hover);
+                    let anim = banner::Anim::read(ui.ctx(), resp.id, resp.hovered());
+                    banner::paint(&painter, banner, &app.id, app_icon(&app.id), accent, &p, dim, anim);
                     // divisor discreto
                     painter.hline(rect.x_range().shrink(1.0), rect.top() + banner_h, Stroke::new(1.0_f32, p.outline_soft));
 
