@@ -12,11 +12,11 @@ BEGIN
     BLOCK "041604B0"
     BEGIN
       VALUE "CompanyName", "FiLume"
-      VALUE "FileDescription", "FiConverter"
+      VALUE "FileDescription", "FiTo"
       VALUE "FileVersion", "1.0.0"
-      VALUE "InternalName", "FiConverter"
-      VALUE "OriginalFilename", "FiConverter.exe"
-      VALUE "ProductName", "FiConverter"
+      VALUE "InternalName", "FiTo"
+      VALUE "OriginalFilename", "FiTo.exe"
+      VALUE "ProductName", "FiTo"
       VALUE "ProductVersion", "1.0.0"
       VALUE "LegalCopyright", "Copyright (C) 2026 FiLume"
     END

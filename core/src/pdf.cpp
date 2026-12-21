@@ -155,7 +155,8 @@ thread_local int32_t g_last_code = 0;
   X(FPDFDOC_ExitFormFillEnvironment) \
   X(FORM_OnAfterLoadPage)            \
   X(FORM_OnBeforeClosePage)          \
-  X(FPDF_FFLDraw)
+  X(FPDF_FFLDraw)                   \
+  X(FPDF_GetFormType)
 
 struct Api {
 #define X(name) decltype(&::name) name = nullptr;
@@ -325,10 +326,16 @@ struct FlPdf {
   FPDF_FORMHANDLE form = nullptr;  // campos de formulário (só desenho)
   FPDF_FORMFILLINFO form_info{};
   std::vector<uint8_t> data;  // precisa viver enquanto o documento estiver aberto
+  std::string password;
+  // cópia com os campos do formulário preparados para a cópia de páginas
+  mutable FPDF_DOCUMENT tagged = nullptr;
+  mutable std::vector<uint8_t> tagged_data;
+  mutable bool tag_tried = false;
 };
 
 struct FlPdfWriter {
   FPDF_DOCUMENT doc = nullptr;
+  bool forms = false;  // copiou páginas com campos: refazer o formulário ao salvar
 };
 
 extern "C" {
@@ -360,6 +367,7 @@ FlPdf* fl_pdf_open(const char* path, const char* password) {
     delete d;
     return nullptr;
   }
+  if (password) d->password = password;
   d->doc = P.FPDF_LoadMemDocument64(d->data.data(), d->data.size(), password && *password ? password : nullptr);
   if (!d->doc) {
     g_last_code = (int32_t)P.FPDF_GetLastError();
@@ -381,6 +389,7 @@ FlPdf* fl_pdf_open_memory(const uint8_t* data, size_t len, const char* password)
   if (!load_library() || !data) return nullptr;
   auto* d = new FlPdf;
   d->data.assign(data, data + len);
+  if (password) d->password = password;
   d->doc = P.FPDF_LoadMemDocument64(d->data.data(), d->data.size(), password && *password ? password : nullptr);
   if (!d->doc) {
     g_last_code = (int32_t)P.FPDF_GetLastError();
@@ -400,6 +409,7 @@ void fl_pdf_close(FlPdf* d) {
   std::lock_guard<std::recursive_mutex> lock(g_pdf);
   if (d->form) P.FPDFDOC_ExitFormFillEnvironment(d->form);
   if (d->doc) P.FPDF_CloseDocument(d->doc);
+  if (d->tagged) P.FPDF_CloseDocument(d->tagged);
   delete d;
 }
 
@@ -407,6 +417,12 @@ int32_t fl_pdf_page_count(const FlPdf* d) {
   if (!d) return 0;
   std::lock_guard<std::recursive_mutex> lock(g_pdf);
   return P.FPDF_GetPageCount(d->doc);
+}
+
+int32_t fl_pdf_form_type(const FlPdf* d) {
+  if (!d || !g_form) return 0;
+  std::lock_guard<std::recursive_mutex> lock(g_pdf);
+  return P.FPDF_GetFormType(d->doc);
 }
 
 int fl_pdf_page_size(const FlPdf* d, int32_t index, double* w, double* h) {
@@ -517,6 +533,23 @@ int32_t fl_pdf_writer_page_count(const FlPdfWriter* w) {
   return P.FPDF_GetPageCount(w->doc);
 }
 
+// De onde copiar as páginas: a PDFium não leva o /Parent dos campos.
+static FPDF_DOCUMENT import_source(FlPdfWriter* w, const FlPdf* src) {
+  if (!g_form || P.FPDF_GetFormType(src->doc) == 0) return src->doc;
+  if (!src->tag_tried) {
+    src->tag_tried = true;
+    if (fl::pdf_tag_fields(src->data, src->password, src->tagged_data)) {
+      src->tagged = P.FPDF_LoadMemDocument64(src->tagged_data.data(), src->tagged_data.size(), nullptr);
+      if (src->tagged && P.FPDF_GetPageCount(src->tagged) != P.FPDF_GetPageCount(src->doc)) {
+        P.FPDF_CloseDocument(src->tagged);
+        src->tagged = nullptr;
+      }
+    }
+  }
+  w->forms = true;
+  return src->tagged ? src->tagged : src->doc;
+}
+
 static void rotate_last(FlPdfWriter* w, int idx, int32_t q) {
   q = ((q % 4) + 4) % 4;
   if (q == 0) return;
@@ -528,8 +561,9 @@ int fl_pdf_writer_add_page(FlPdfWriter* w, const FlPdf* src, int32_t index, int3
   if (!w || !src) return -1;
   std::lock_guard<std::recursive_mutex> lock(g_pdf);
   int at = P.FPDF_GetPageCount(w->doc);
+  FPDF_DOCUMENT from = import_source(w, src);
   int idx = index;
-  if (!P.FPDF_ImportPagesByIndex(w->doc, src->doc, &idx, 1, at)) {
+  if (!P.FPDF_ImportPagesByIndex(w->doc, from, &idx, 1, at)) {
     fl::set_error("Falha ao copiar página do PDF de origem");
     return -2;
   }
@@ -544,14 +578,15 @@ int fl_pdf_writer_add_pages(FlPdfWriter* w, const FlPdf* src, const int32_t* ind
   if (!w || !src || !index || n <= 0) return -1;
   std::lock_guard<std::recursive_mutex> lock(g_pdf);
   int at = P.FPDF_GetPageCount(w->doc);
+  FPDF_DOCUMENT from = import_source(w, src);
   std::vector<int> idx(index, index + n);
-  if (!P.FPDF_ImportPagesByIndex(w->doc, src->doc, idx.data(), (unsigned long)n, at)) {
+  if (!P.FPDF_ImportPagesByIndex(w->doc, from, idx.data(), (unsigned long)n, at)) {
     // Uma página danificada derruba o lote inteiro: desfaz o que entrou e copia
     // uma a uma, para dizer qual página falhou.
     for (int k = P.FPDF_GetPageCount(w->doc) - 1; k >= at; --k) P.FPDFPage_Delete(w->doc, k);
     for (int k = 0; k < n; ++k) {
       int one = idx[k];
-      if (!P.FPDF_ImportPagesByIndex(w->doc, src->doc, &one, 1, at + k)) {
+      if (!P.FPDF_ImportPagesByIndex(w->doc, from, &one, 1, at + k)) {
         for (int j = P.FPDF_GetPageCount(w->doc) - 1; j >= at; --j) P.FPDFPage_Delete(w->doc, j);
         fl::set_error("A página " + std::to_string(idx[k] + 1) +
                       " do PDF de origem está danificada e não pôde ser copiada. Exclua-a da bandeja e salve de novo.");
@@ -674,7 +709,9 @@ int fl_pdf_writer_save(FlPdfWriter* w, const char* path) {
     fl::set_error("A pdfium falhou ao gerar o arquivo");
     return -2;
   }
-  return fl::write_file(path, mw.out.data(), mw.out.size()) ? 0 : -3;
+  if (!fl::write_file(path, mw.out.data(), mw.out.size())) return -3;
+  if (w->forms) fl_pdf_fix_forms(path);
+  return 0;
 }
 
 FlTextChar* fl_pdf_page_text(const FlPdf* d, int32_t index, int32_t* count) {

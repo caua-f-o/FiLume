@@ -1,4 +1,4 @@
-//! FiConverter de ponta a ponta, pelo trabalhador isolado (o exemplo
+//! FiTo de ponta a ponta, pelo trabalhador isolado (o exemplo
 //! convert_cli faz o papel do app). Precisa do ffmpeg na linha de comando,
 //! do motor (FILUME_FFMPEG) e de `cargo build --example convert_cli`;
 //! sem eles o teste é pulado.
@@ -166,7 +166,7 @@ fn office_documents_and_slides() {
     let Some((runner, dir)) = setup("o") else { return };
     let never = AtomicBool::new(false);
     let out = dir.join("saida");
-    // um DOCX feito pelo próprio FiConverter (Markdown → Word)
+    // um DOCX feito pelo próprio FiTo (Markdown → Word)
     let md = dir.join("relatorio.md");
     std::fs::write(&md, "# Relatório de vendas\n\nTexto **forte** e *itálico* com acentuação: ação, coração.\n\n- item um\n- item dois\n\n| Mês | Valor |\n|---|---|\n| Jan | 10 |\n").unwrap();
     let d = convert::convert(&runner, &[md], Family::Text, "docx", &Options::default(), &dir, "relatorio", &never, &mut |_| {}).unwrap().unwrap();

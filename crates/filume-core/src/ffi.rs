@@ -18,6 +18,10 @@ pub struct FlEdit {
     _p: [u8; 0],
 }
 #[repr(C)]
+pub struct FlAnnot {
+    _p: [u8; 0],
+}
+#[repr(C)]
 pub struct FlPdfWriter {
     _private: [u8; 0],
 }
@@ -252,6 +256,16 @@ extern "C" {
     pub fn fl_edit_page_pdf(e: *mut FlEdit, page: i32, len: *mut usize) -> *mut u8;
     pub fn fl_edit_save(e: *mut FlEdit, path: *const c_char) -> i32;
     pub fn fl_edit_font_families() -> *mut c_char;
+    pub fn fl_annot_open(path: *const c_char, password: *const c_char) -> *mut FlAnnot;
+    pub fn fl_annot_close(a: *mut FlAnnot);
+    pub fn fl_annot_info(a: *mut FlAnnot) -> *mut c_char;
+    pub fn fl_annot_set_field(a: *mut FlAnnot, id: i32, value: *const c_char) -> *mut c_char;
+    pub fn fl_annot_hide(a: *mut FlAnnot, id: i32, hidden: i32) -> i32;
+    pub fn fl_annot_page_pdf(a: *mut FlAnnot, page: i32, marks: *const c_char, len: *mut usize) -> *mut u8;
+    pub fn fl_annot_save(a: *mut FlAnnot, path: *const c_char, marks: *const c_char, flatten: i32, warn: *mut *mut c_char) -> i32;
+    pub fn fl_annot_font(font: *const c_char) -> *mut c_char;
+    pub fn fl_pdf_fix_forms(path: *const c_char) -> i32;
+    pub fn fl_pdf_form_type(doc: *const FlPdf) -> i32;
     pub fn fl_edit_objects(e: *mut FlEdit, page: i32) -> *mut c_char;
     pub fn fl_edit_object(e: *mut FlEdit, page: i32, id: i32, spec: *const c_char) -> i32;
     pub fn fl_edit_take_dirty(e: *mut FlEdit, page: i32) -> *mut c_char;

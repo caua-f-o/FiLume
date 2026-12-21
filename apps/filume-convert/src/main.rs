@@ -1,7 +1,7 @@
-//! FiConverter — conversor de arquivos do ecossistema FiLume.
+//! FiTo — conversor de arquivos do ecossistema FiLume.
 //!
 //! Fila de arquivos à esquerda, destino e opções à direita. Cada conversão
-//! roda num processo trabalhador isolado (o próprio FiConverter.exe com
+//! roda num processo trabalhador isolado (o próprio FiTo.exe com
 //! `--filume-worker`), que só grava numa pasta temporária e confere o que
 //! gerou; o app então move o resultado para o destino sem sobrescrever nada.
 //! O arquivo original nunca é alterado.
@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
-const APP_TITLE: &str = "FiConverter";
+const APP_TITLE: &str = "FiTo";
 const PANEL_W: f32 = 372.0;
 const FAMILIES: [Family; 12] = Family::ALL;
 
@@ -144,7 +144,7 @@ impl Preset {
     }
 }
 
-/// Extensões que ganham "Converter com FiConverter" no Explorador.
+/// Extensões que ganham "Converter com FiTo" no Explorador.
 const SHELL_EXTS: &[&str] = &[
     ".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".flv", ".m4v", ".mpg", ".mpeg", ".ts", ".3gp",
     ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".wav", ".aiff", ".aif", ".wma", ".alac",
@@ -157,7 +157,7 @@ const SHELL_EXTS: &[&str] = &[
     ".epub", ".mobi",
 ];
 const SHELL_VERB: &str = "FiLume.Converter";
-const SHELL_LABEL: &str = "Converter com FiConverter";
+const SHELL_LABEL: &str = "Converter com FiTo";
 
 fn default_target(f: Family) -> &'static str {
     match f {
@@ -295,7 +295,7 @@ struct ConvApp {
     installer: filume_ui::modules_ui::Installer,
     /// O motor de Office está instalado? (relido depois de instalar)
     office: bool,
-    /// "Converter com FiConverter" no menu de contexto do Explorador.
+    /// "Converter com FiTo" no menu de contexto do Explorador.
     context_menu: bool,
 }
 
@@ -690,7 +690,7 @@ impl ConvApp {
             ui.add_space(6.0);
             ui.label(widgets::title("Converter para", 19.0));
             ui.add_space(6.0);
-            ui.label(widgets::muted(ui, "Adicione arquivos para ver os formatos disponíveis. O FiConverter mostra só os destinos que fazem sentido para cada tipo e avisa quando a conversão perde qualidade."));
+            ui.label(widgets::muted(ui, "Adicione arquivos para ver os formatos disponíveis. O FiTo mostra só os destinos que fazem sentido para cada tipo e avisa quando a conversão perde qualidade."));
             ui.add_space(14.0);
             for (f, ex) in [
                 (Family::Video, "MP4, MKV, MOV, AVI, GIF ou só o áudio"),
@@ -1347,7 +1347,7 @@ fn main() -> eframe::Result<()> {
     if convert::worker::is_worker() {
         convert::worker::worker_main();
     }
-    filume_ui::install_crash_handler("FiConverter");
+    filume_ui::install_crash_handler("FiTo");
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|a| !a.as_os_str().to_string_lossy().starts_with("--")).collect();
     // menu de contexto: um processo por arquivo; só o primeiro abre a janela
     let role = instance::elect(&args);
@@ -1357,7 +1357,7 @@ fn main() -> eframe::Result<()> {
     let primary = matches!(role, instance::Role::Primary(_));
     let r = filume_ui::run(
         filume_ui::WindowSpec {
-            app_id: "ficonverter",
+            app_id: "fito",
             title: APP_TITLE,
             icon_png: filume_ui::LOGO_CONVERT_PNG,
             size: [1120.0, 740.0],

@@ -38,7 +38,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed={}", root.join("include/filume_core.h").display());
     println!("cargo:rerun-if-changed={}", root.join("src/common.hpp").display());
-    for h in ["image_internal.hpp", "edit_internal.hpp", "agl.hpp", "base14.hpp", "edit_obj.inl", "edit_flow.inl", "codec.hpp"] {
+    for h in ["image_internal.hpp", "edit_internal.hpp", "agl.hpp", "base14.hpp", "edit_obj.inl", "edit_flow.inl", "edit_annot.inl", "codec.hpp"] {
         println!("cargo:rerun-if-changed={}", root.join("src").join(h).display());
     }
 

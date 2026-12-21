@@ -97,6 +97,6 @@ for p in crates:
     if p["name"] == "libwebp-sys":
         v = Path(p["manifest_path"]).parent / "vendor"
         (out / "LICENCA-libwebp.txt").write_text(
-            "libwebp (embutido no FiConverter via libwebp-sys) — BSD-3-Clause\n\n"
+            "libwebp (embutido no FiTo via libwebp-sys) — BSD-3-Clause\n\n"
             + (v / "COPYING").read_text() + "\n\n" + (v / "PATENTS").read_text())
 print(len(crates), "crates,", len(order), "textos de licença distintos")

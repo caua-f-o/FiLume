@@ -47,8 +47,8 @@ pub enum Role {
 /// Decide quem é a janela. Com `files` vazio, uma segunda abertura só traz a
 /// janela existente para a frente.
 pub fn elect(files: &[PathBuf]) -> Role {
-    let lock_path = dir().join("ficonverter.trava");
-    let info_path = dir().join("ficonverter.instancia");
+    let lock_path = dir().join("fito.trava");
+    let info_path = dir().join("fito.instancia");
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let Ok(lock) = OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path) else { return Role::Alone };
@@ -136,5 +136,5 @@ pub fn take() -> Vec<PathBuf> {
 
 /// Remove o arquivo de contato ao fechar (a trava o sistema solta sozinho).
 pub fn release() {
-    let _ = std::fs::remove_file(dir().join("ficonverter.instancia"));
+    let _ = std::fs::remove_file(dir().join("fito.instancia"));
 }

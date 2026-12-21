@@ -15,9 +15,11 @@
 // subconjunto (mantém os GIDs), /W e /ToUnicode.
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <sstream>
 #include <functional>
+#include <filesystem>
 #include <chrono>
 #include <random>
 #include <cmath>
@@ -5520,3 +5522,4 @@ char* fl_edit_font_families(void) {
 
 #include "edit_obj.inl"
 #include "edit_flow.inl"
+#include "edit_annot.inl"

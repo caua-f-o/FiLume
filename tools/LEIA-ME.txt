@@ -4,10 +4,9 @@ FiLume V1.1 (Windows 10/11, 64 bits)
 Versão portátil: não há instalador. Extraia a pasta FiLume inteira para onde
 quiser (Documentos, pen drive...) e execute FiLume.exe.
 
-O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiPlay, FiMotion, FiIMG,
-FiConverter)
-e os motores que eles usam são baixados pela própria central, do GitHub do FiLume
-(github.com/caua-f-o/FiLume), quando você quiser — veja "APPS, COMPONENTES E
+O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiPlay, FiMotion,
+FiIMG, FiTo) e os motores que eles usam são baixados pela própria central, do
+GitHub do FiLume (github.com/caua-f-o/FiLume), quando você quiser — veja "APPS, COMPONENTES E
 ATUALIZAÇÕES" abaixo.
 
 O QUE TEM AQUI
@@ -26,7 +25,9 @@ Instalados pela central (cartões em Apps):
                     imagens, organizar (girar, mover, reordenar, excluir),
                     editar imagem (brilho/contraste, recorte, P&B, nitidez...),
                     endireitar (como no NAPS2), salvar PDF, salvar imagens,
-                    e-mail, imprimir e OCR. Visualização em grade (páginas)
+                    e-mail, imprimir e OCR. Preenche formulários e faz
+                    anotações (marca-texto, textos, setas...): veja
+                    "PREENCHER E DESTACAR" abaixo. Visualização em grade (páginas)
                     ou lista, com zoom no topo; o último modo usado é
                     lembrado. Também pode ser aberto diretamente.
   FiPlay.exe         Player de vídeo do ecossistema: MP4, MKV, WebM, AVI, MOV,
@@ -41,21 +42,20 @@ Instalados pela central (cartões em Apps):
   FiIMG.exe         Visualizador de fotos e imagens: JPEG, PNG, HEIC, WebP,
                     AVIF, GIF/WebP/PNG animados, TIFF, BMP, ICO, SVG, PSD,
                     JPEG XL, RAW de câmera e outros. Veja "FIIMG" abaixo.
-  FiConverter.exe   Conversor de arquivos: vídeo, áudio, imagem, PDF,
+  FiTo.exe          Conversor de arquivos: vídeo, áudio, imagem, PDF,
                     documento e apresentação do Office, livro (EPUB e
-                    MOBI), legenda, texto,
-                    planilha e compactado para outros formatos, com
-                    segurança. Veja
-                    "FICONVERTER" abaixo.
+                    MOBI), legenda, texto, planilha e compactado para outros
+                    formatos, com segurança. Veja "FITO" abaixo. (Antes se
+                    chamava FiConverter.)
   engines\mpv\      Motor de vídeo do FiPlay (libmpv, GPLv2+).
   engines\whisper\  Reconhecimento de fala da legenda automática do FiPlay
                     (whisper.cpp, MIT). Opcional: o FiPlay oferece baixar
                     quando você pede a primeira legenda automática. Os
                     modelos ficam em data\models\whisper.
   engines\ffmpeg\   Motor de edição de vídeo do "Dividir" e do "Comprimir"
-                    do FiPlay, do editor FiMotion e do FiConverter (FFmpeg
+                    do FiPlay, do editor FiMotion e do FiTo (FFmpeg
                     com x264/x265, AAC, MP3/LAME, Opus e Vorbis, GPLv2+).
-                    Vem junto com o FiMotion e o FiConverter; no FiPlay é
+                    Vem junto com o FiMotion e o FiTo; no FiPlay é
                     opcional: ele oferece baixar quando você abre uma
                     dessas ferramentas pela 1ª vez. O Comprimir precisa da
                     versão nova do motor (com o codificador AAC); se a sua
@@ -72,8 +72,8 @@ Instalados pela central (cartões em Apps):
     matte\          "Remover fundo": modelo BiRefNet lite (~105 MB; download ~90 MB com o motor).
     faces\          "Restaurar rostos" (opcional): GFPGAN v1.4 e RetinaFace (~220 MB).
   engines\office\   LibreOffice enxuto (MPL-2.0) para documentos e
-                    apresentações do Office no FiConverter. Opcional (~190 MB
-                    de download, ~530 MB instalado): o FiConverter oferece
+                    apresentações do Office no FiTo. Opcional (~190 MB
+                    de download, ~530 MB instalado): o FiTo oferece
                     baixar quando entra um documento do Word ou do
                     PowerPoint na fila.
   fonts\           Fontes de métricas compatíveis do editor de texto do FiPDF.
@@ -123,6 +123,9 @@ APPS, COMPONENTES E ATUALIZAÇÕES
   * Quem tem o FiVID (V1.1) recebe o FiPlay na atualização: o FiVID.exe
     sai, o FiPlay.exe entra e, na primeira vez que o FiPlay abre, a
     associação de vídeos passa para ele (o app padrão escolhido continua).
+  * Quem tem o FiConverter recebe o FiTo na atualização: é o mesmo app com o
+    nome definitivo. O FiConverter.exe sai e o FiTo.exe entra, com a mesma
+    configuração.
   * Quem tinha o FiMotion de quando ele era o player recebe, na mesma
     atualização, o FiMotion novo (editor) e o FiPlay (player). A associação
     de vídeos passa sozinha para o FiPlay na primeira vez que ele abre
@@ -602,13 +605,13 @@ REMOVER FUNDO (FiIMG)
   * Placa de vídeo: com Vulkan, o recorte leva 1 a 2 segundos; só com o
     processador, cerca de 8 a 20 segundos por foto.
 
-FICONVERTER (CONVERSOR DE ARQUIVOS)
------------------------------------
+FITO (CONVERSOR DE ARQUIVOS)
+----------------------------
   Solte arquivos na janela (ou clique na área central / Ctrl+O). Pastas
   soltas entram com os arquivos de dentro. À direita, escolha o formato de
   destino de cada tipo (vídeos, áudios, imagens, animações, PDFs,
   documentos, apresentações, legendas, textos, planilhas, compactados);
-  o FiConverter só mostra destinos que fazem sentido para aquele tipo e
+  o FiTo só mostra destinos que fazem sentido para aquele tipo e
   marca cada um como:
     sem perda      nada se perde (troca de contêiner, formato sem perda);
     com perda      recodifica com a qualidade escolhida;
@@ -691,18 +694,18 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
       aceita as revisões pendentes e tira autor, comentários e nomes de
       quem editou; em vídeo e áudio, tira título, artista, comentários,
       data e local da gravação. Formatos antigos (DOC, XLS, PPT, RTF) não
-      dão para limpar antes; o FiConverter avisa.
-  Menu de contexto (opcional): FiConverter > Opções > "Converter com
-    FiConverter". Clique com o botão direito em vídeos, músicas, imagens,
+      dão para limpar antes; o FiTo avisa.
+  Menu de contexto (opcional): FiTo > Opções > "Converter com
+    FiTo". Clique com o botão direito em vídeos, músicas, imagens,
     PDFs e documentos; vários arquivos selecionados entram juntos na mesma
     janela (e numa janela já aberta, se houver). No Windows 11 o item fica
     em "Mostrar mais opções". Só para o seu usuário, sem administrador;
     desligar a opção remove tudo. Se a pasta do FiLume mudar de lugar, o
-    caminho é corrigido ao abrir o FiConverter.
+    caminho é corrigido ao abrir o FiTo.
   Segurança:
     * Programas, scripts e atalhos são recusados, mesmo com a extensão
       trocada; uma extensão que não bate com o conteúdo gera um aviso.
-    * Cada conversão roda num processo separado (o próprio FiConverter.exe),
+    * Cada conversão roda num processo separado (o próprio FiTo.exe),
       num "Job" do Windows com memória limitada, em integridade baixa (não
       consegue gravar fora da pasta temporária dele) e proibido de abrir
       outros programas. Se travar ou estourar a memória, só aquele arquivo
@@ -737,10 +740,10 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
   DOCUMENTOS DO OFFICE (componente opcional)
     Documentos do Word e apresentações do PowerPoint são convertidos pelo
     LibreOffice, que não vem no pacote (é grande). Quando um deles entra na
-    fila, o FiConverter mostra "Falta um componente" com o botão "Baixar o
+    fila, o FiTo mostra "Falta um componente" com o botão "Baixar o
     componente" (~190 MB, uma vez só; vai para engines\office). Também dá
     para instalar pela central (Apps › Complementos e componentes).
-    Segurança, além da do FiConverter:
+    Segurança, além da do FiTo:
     * macros nunca rodam (desligadas na configuração do LibreOffice, que
       não pode ser mudada pelo documento) e não vão para o resultado;
       conteúdo ativo (OLE, Java, scripts) também é desligado;
@@ -759,7 +762,7 @@ FICONVERTER (CONVERSOR DE ARQUIVOS)
     Liberation no lugar de Arial/Times/Courier, que vêm junto).
 
   LIVROS DIGITAIS (EPUB e MOBI)
-    Lidos e gravados pelo próprio FiConverter, sem programa extra.
+    Lidos e gravados pelo próprio FiTo, sem programa extra.
     * Mantém capítulos, sumário (inclusive subtítulos), capa, imagens,
       links internos e para sites, negrito/itálico, listas, citações,
       tabelas e alinhamento. Título, autor, idioma, editora e descrição vão
@@ -902,6 +905,36 @@ PROTEGER PDF (FiPDF)
   * O resultado fica numa pasta temporária: "Salvar..." grava onde você
     escolher e "Conferir" abre numa nova janela. As senhas não são
     guardadas em lugar nenhum — se perdê-las, não há como recuperar.
+
+PREENCHER E DESTACAR (FiPDF)
+----------------------------
+  Na barra lateral, "Preencher e destacar"; ou, no visualizador, o botão
+  "Preencher formulário" (quando o PDF tem campos) ou "Destacar".
+  * Formulários: clique num campo e escreva; Tab passa ao próximo. Caixas de
+    seleção, opções, listas, senhas e campos com casas (CPF, CEP) funcionam,
+    respeitando o limite de letras. O painel conta os campos preenchidos e
+    avisa dos obrigatórios em branco.
+  * PDF sem campos (ou digitalizado): use Texto para escrever em qualquer
+    lugar e Certo, Xis e Ponto para marcar quadradinhos.
+  * Destacar texto: Realçar, Sublinhar e Tachar seguem as linhas do texto,
+    inclusive em páginas deitadas. Fora do texto (ou numa digitalização), o
+    marca-texto pinta à mão livre.
+  * Desenhar: Caneta, Seta, Linha, Retângulo e Elipse, com cor, espessura,
+    opacidade e preenchimento. Shift prende linhas a 45° e faz quadrado e
+    círculo exatos.
+  * Selecionar move, muda o tamanho e exclui (Del) o que foi feito; Borracha
+    apaga; Ctrl+Z e Ctrl+Y desfazem e refazem. Anotações feitas em outros
+    programas aparecem e podem ser excluídas, mas não alteradas.
+  * Salvar PDF grava uma cópia, confere o resultado e não toca no original. O
+    que foi feito continua editável no FiPDF e aparece em outros leitores de
+    PDF. "Achatar ao salvar" transforma campos e marcas em parte da página:
+    ninguém mais edita. Para esconder informação, use Tarjar — um retângulo
+    por cima não apaga o que está embaixo.
+  * Trocar de ferramenta, imprimir ou girar leva junto o que foi feito.
+  * Limites: contas automáticas do formulário (JavaScript) não são feitas —
+    confira os totais; formulários só XFA (LiveCycle) não podem ser
+    preenchidos; numa lista de várias escolhas, só uma pode ser marcada; e
+    mudar um PDF assinado digitalmente invalida a assinatura (o FiPDF avisa).
 
 TARJAR (FiPDF)
 --------------
@@ -1231,9 +1264,9 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   Hack, Noto Emoji OFL) · stb_image (domínio público/MIT)
   egui/eframe e demais crates Rust (MIT/Apache-2.0 e outras permissivas;
   lista completa em Rust-crates-LICENCAS.txt), entre eles os do
-  FiConverter: calamine, rust_xlsxwriter, quick-xml, pulldown-cmark,
+  FiTo: calamine, rust_xlsxwriter, quick-xml, pulldown-cmark,
   zip, sevenz-rust2, lzma-rust2, tar, flate2, bzip2/libbz2-rs-sys
-  · libwebp (BSD-3-Clause, embutido no FiConverter;
+  · libwebp (BSD-3-Clause, embutido no FiTo;
   LICENCA-libwebp.txt)
   Motor de PDF: qpdf (Apache-2.0) · libjpeg-turbo (IJG/BSD-3-Clause)
   · zlib (zlib) · HarfBuzz (MIT), embutidos no FiPDF.
@@ -1244,7 +1277,7 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   HEIC/HEIF; a DLL pode ser trocada por outra compilação compatível.
   FFmpeg 7.1.1 (LGPL/GPL, compilado com --enable-gpl), x264 e x265 (GPL v2
   ou posterior), em engines\ffmpeg: motor do Dividir e do Comprimir do
-  FiPlay, do editor FiMotion e do FiConverter (inclui o codificador AAC e a
+  FiPlay, do editor FiMotion e do FiTo (inclui o codificador AAC e a
   libswresample do FFmpeg). Junto, estáticos: LAME 3.100 (LGPL-2.0+, MP3),
   Opus 1.5.2, libogg 1.3.5 e libvorbis 1.3.7 (BSD-3-Clause, Xiph.Org).
   ncnn (BSD-3-Clause, Tencent) e glslang (BSD-3/Apache-2.0 e outras,
@@ -1260,6 +1293,6 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   restauração de rostos.
   LibreOffice 26.8.3 (MPL-2.0, com partes LGPL-3.0+; The Document
   Foundation), em engines\office: módulo opcional "Documentos do Office"
-  do FiConverter (LICENCA-LibreOffice.txt).
+  do FiTo (LICENCA-LibreOffice.txt).
   Onde obter o código-fonte dos componentes GPL/LGPL:
   CODIGO-FONTE-GPL-LGPL.txt

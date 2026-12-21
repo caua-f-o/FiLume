@@ -48,8 +48,8 @@ MODULES = [
      ["FiPlay.exe"]),
     ("fiimg", "FiIMG", "app", "Veja fotos e imagens em qualquer formato: JPEG, PNG, HEIC, WebP, AVIF, GIF, SVG, RAW e outros.", ["engine-heif"], "FiIMG.exe", [],
      ["FiIMG.exe"]),
-    ("ficonv", "FiConverter", "app", "Converta vídeos, músicas, imagens, PDFs, documentos do Office, apresentações, livros (EPUB e MOBI), legendas, textos, planilhas e compactados entre formatos, com segurança: cada arquivo é convertido isolado e o original não muda.", ["engine-ffmpeg", "engine-naps2", "engine-heif"], "FiConverter.exe", [],
-     ["FiConverter.exe", "licenses/LICENCA-libwebp"]),
+    ("ficonv", "FiTo", "app", "Converta vídeos, músicas, imagens, PDFs, documentos do Office, apresentações, livros (EPUB e MOBI), legendas, textos, planilhas e compactados entre formatos, com segurança: cada arquivo é convertido isolado e o original não muda.", ["engine-ffmpeg", "engine-naps2", "engine-heif"], "FiTo.exe", ["FiConverter.exe"],
+     ["FiTo.exe", "licenses/LICENCA-libwebp"]),
     ("engine-naps2", "Motor de PDF e digitalização", "engine", "NAPS2 e PDFium: abrir e gerar PDFs, digitalizar, OCR (português incluído) e e-mail.", [], "", [],
      ["engines/naps2/", "licenses/NAPS2-LICENSE.txt", "licenses/PDFium-LICENSE.txt", "licenses/Tesseract-tessdata-LICENCA.txt"]),
     ("engine-heif", "Suporte a HEIC/HEIF", "engine", "Abre fotos HEIC/HEIF (iPhone e outros).", [], "", [],
@@ -58,7 +58,7 @@ MODULES = [
      ["engines/mpv/", "licenses/mpv-LICENCA.txt", "licenses/LICENCA-Vulkan-Loader.txt"]),
     ("engine-whisper", "Reconhecimento de fala", "engine", "whisper.cpp: legenda automática no FiPlay, feita no próprio computador.", [], "", [],
      ["engines/whisper/", "licenses/LICENCA-whisper.cpp.txt", "licenses/LICENCA-winpthreads.txt", "licenses/LICENCA-Silero-VAD.txt"]),
-    ("engine-ffmpeg", "Motor de edição de vídeo", "engine", "FFmpeg com x264/x265, MP3, Opus e Vorbis: dividir e comprimir vídeos no FiPlay, editar no FiMotion e converter no FiConverter.", [], "", [],
+    ("engine-ffmpeg", "Motor de edição de vídeo", "engine", "FFmpeg com x264/x265, MP3, Opus e Vorbis: dividir e comprimir vídeos no FiPlay, editar no FiMotion e converter no FiTo.", [], "", [],
      ["engines/ffmpeg/", "licenses/LICENCA-FFmpeg", "licenses/LICENCA-x264", "licenses/LICENCA-x265", "licenses/LICENCA-LAME", "licenses/LICENCA-Opus", "licenses/LICENCA-Ogg", "licenses/LICENCA-Vorbis"]),
     ("engine-ai", "Motor de IA", "engine", "ncnn: roda as ferramentas de IA do FiIMG no próprio computador, pela placa de vídeo (Vulkan) ou pela CPU.", [], "", [],
      ["engines/ai/", "licenses/LICENCA-ncnn.txt", "licenses/LICENCA-glslang.txt"]),
@@ -68,7 +68,7 @@ MODULES = [
      ["engines/ai/matte/", "licenses/LICENCA-BiRefNet.txt"]),
     ("engine-faces", "Restauração de rostos com IA", "engine", "GFPGAN e RetinaFace: recupera rostos borrados ou pequenos ao melhorar fotos no FiIMG (opcional).", ["engine-ai"], "", [],
      ["engines/ai/faces/", "licenses/LICENCA-GFPGAN.txt", "licenses/LICENCA-facexlib.txt"]),
-    ("engine-office", "Documentos do Office", "engine", "LibreOffice (sem macros e sem internet): converte documentos do Word, apresentações do PowerPoint e planilhas no FiConverter (opcional).", [], "", [],
+    ("engine-office", "Documentos do Office", "engine", "LibreOffice (sem macros e sem internet): converte documentos do Word, apresentações do PowerPoint e planilhas no FiTo (opcional).", [], "", [],
      ["engines/office/", "licenses/LICENCA-LibreOffice"]),
 ]
 

@@ -24,7 +24,7 @@ const KEEP: usize = 4;
 
 enum DocState {
     Loading,
-    Ready { sizes: Vec<(f32, f32)> },
+    Ready { sizes: Vec<(f32, f32)>, form: bool },
     Locked,
     Failed(String),
 }
@@ -51,6 +51,8 @@ pub struct PdfViewer {
     jump: Option<usize>,
     /// Pedido para trocar para o FiPDF completo.
     pub open_full: bool,
+    /// …já na ferramenta Preencher e destacar.
+    pub open_annot: bool,
     /// Último movimento do ponteiro (a barra flutuante some depois de um tempo).
     last_activity: f64,
     last_pointer: Option<Pos2>,
@@ -93,6 +95,7 @@ impl PdfViewer {
             current: 0,
             jump: None,
             open_full: false,
+            open_annot: false,
             last_activity: 0.0,
             last_pointer: None,
         }
@@ -142,7 +145,7 @@ impl PdfViewer {
                         continue;
                     }
                     self.start_renderer(doc.clone(), ctx);
-                    self.state = DocState::Ready { sizes };
+                    self.state = DocState::Ready { sizes, form: doc.has_form() };
                 }
                 Msg::Opened(Err((true, _))) => self.state = DocState::Locked,
                 Msg::Opened(Err((false, e))) => self.state = DocState::Failed(e),
@@ -258,6 +261,16 @@ impl PdfViewer {
                 .clicked()
             {
                 self.open_full = true;
+            }
+            let form = matches!(&self.state, DocState::Ready { form: true, .. });
+            let label = if form { "Preencher formulário" } else { "Destacar" };
+            if matches!(self.state, DocState::Ready { .. })
+                && widgets::button_small(ui, BtnKind::Tonal, Some(icons::HIGHLIGHT), label)
+                    .on_hover_text("Preencher campos, escrever, usar marca-texto, setas e desenhos")
+                    .clicked()
+            {
+                self.open_full = true;
+                self.open_annot = true;
             }
         });
         let left = Rect::from_min_max(full.min + Vec2::new(16.0, 0.0), Pos2::new(full.center().x, full.bottom()));

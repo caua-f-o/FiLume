@@ -523,7 +523,7 @@ pub fn read(data: &[u8], work: &Path, progress: &mut dyn FnMut(f64) -> bool) -> 
         }
         let kf8_boundary = exth.iter().any(|(t, _)| *t == 121);
         if version >= 8 && !kf8_boundary {
-            return Err("Este arquivo está no formato novo do Kindle (KF8/AZW3), que o FiConverter não lê. Só o MOBI clássico é aceito.".into());
+            return Err("Este arquivo está no formato novo do Kindle (KF8/AZW3), que o FiTo não lê. Só o MOBI clássico é aceito.".into());
         }
         if compression == 17480 {
             let ho = be32(r0, 16 + 0x60).unwrap_or(0) as usize;

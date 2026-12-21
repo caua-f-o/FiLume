@@ -1,4 +1,4 @@
-// Isolamento do trabalhador do FiConverter.
+// Isolamento do trabalhador do FiTo.
 //
 // O app inicia o trabalhador (o próprio executável com --worker), prende-o
 // num Job Object (limite de memória, um só processo, sem área de

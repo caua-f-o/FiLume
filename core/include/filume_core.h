@@ -761,6 +761,33 @@ int32_t fl_edit_insert(FlEdit* e, int32_t page, const char* spec);
 /* Copia o objeto para dest_page, deslocado (dx, dy) pontos da tela. Devolve o id da cópia. */
 int32_t fl_edit_object_copy(FlEdit* e, int32_t page, int32_t id, int32_t dest_page, double dx, double dy);
 
+/* ------------------------------------------------- preencher e destacar (edit_annot.inl)
+ * Sessão sobre um PDF: campos de formulário e anotações.
+ * fl_annot_info, uma linha por item (tabs; textos com \\t \\n \\\\):
+ *   "D assinado xfa só_xfa cálculos formulário_refeito"
+ *   "C pág" (página que muda de aparência sem as marcas do FiPDF)
+ *   "M pág marca" (marca do FiPDF já existente no arquivo; sai da página e volta em fl_annot_save)
+ *   "F id pág u0 v0 u1 v1 tipo nome rótulo valor opções(\\x1f; gravado\\x1emostrado) ligado só_leitura flags máx tam"
+ *   "N id pág u0 v0 u1 v1 subtipo texto" (anotação de outro programa, que pode ser excluída)
+ * marca: "tipo cor espessura alfa preench|- fonte texto pontos" — ver struct Mark.
+ * fl_annot_set_field: devolve "C pág" das páginas mudadas; NULL em erro.
+ * fl_annot_hide: exclui (1) ou devolve (0) uma anotação; retorna a página ou -1.
+ * fl_annot_save: marks = linhas "pág marca"; flatten = grava tudo como desenho da
+ *   página. warn recebe os caracteres sem fonte. A sessão continua utilizável. */
+typedef struct FlAnnot FlAnnot;
+FlAnnot* fl_annot_open(const char* path, const char* password);
+void fl_annot_close(FlAnnot* a);
+char* fl_annot_info(FlAnnot* a);
+char* fl_annot_set_field(FlAnnot* a, int32_t id, const char* value);
+int32_t fl_annot_hide(FlAnnot* a, int32_t id, int32_t hidden);
+uint8_t* fl_annot_page_pdf(FlAnnot* a, int32_t page, const char* marks, size_t* len);
+int32_t fl_annot_save(FlAnnot* a, const char* path, const char* marks, int32_t flatten, char** warn);
+char* fl_annot_font(const char* font);
+/* Páginas copiadas entre PDFs perdem o /AcroForm: refaz (1), nada a fazer (0) ou erro (-1). */
+int32_t fl_pdf_fix_forms(const char* path);
+/* Tipo de formulário do PDF aberto: 0 nenhum, 1 AcroForm, 2-3 XFA. */
+int32_t fl_pdf_form_type(const FlPdf* doc);
+
 /* ---------------------------------------------------------------- vídeo (FiPlay)
  * Motor libmpv carregado em tempo de execução (engines/mpv/libmpv-2.dll).
  * fl_video_engine: 0 se o motor está disponível (caminho em *path, fl_free).
@@ -1022,7 +1049,7 @@ int64_t fl_aout_pulled(FlAOut* o);  /* quadros já pedidos */
 int fl_aout_device(FlAOut* o);      /* 1: placa de som · 0: só relógio */
 void fl_aout_close(FlAOut* o);
 
-/* ------------------------------------------------------------ converter mídia (FiConverter)
+/* ------------------------------------------------------------ converter mídia (FiTo)
  * Converte áudio e vídeo para o formato do nome de saída (.mp4, .mkv, .mov,
  * .avi, .mp3, .m4a, .ogg, .opus, .flac, .wav, .aiff, .wma...). O que o
  * contêiner novo aceita e não precisa mudar é copiado sem perda (troca de
@@ -1084,7 +1111,7 @@ int fl_mconvert_probe(const char* path, FlMProbe* out);
 int fl_mconvert_run(const char* in, const char* out, const FlMConvertOptions* opts, FlVSplitProgress progress,
                     void* user, FlMConvertResult* res);
 
-/* ------------------------------------------------------------ isolamento (FiConverter)
+/* ------------------------------------------------------------ isolamento (FiTo)
  * Cada conversão roda num processo trabalhador. O app cria a pasta de
  * trabalho (marcada como de integridade baixa no Windows), inicia o
  * trabalhador e o prende num Job Object (memória, um só processo, morre com

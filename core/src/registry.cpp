@@ -42,8 +42,8 @@ const AppDef kApps[] = {
     // o editor não abre tipos de arquivo pela central (só os próprios projetos)
     {"filume.motion", "FiMotion", "Edite vídeos: cortes, textos, música e efeitos", "FiMotion.exe", 0, 0xE24678, true},
     // o conversor também não é o "abridor" de nenhum tipo: recebe arquivos de qualquer app
-    {"filume.convert", "FiConverter", "Converta vídeos, músicas, imagens, PDFs e legendas", "FiConverter.exe", 0, 0x2FB9A8,
-     true},
+    {"filume.convert", "FiTo", "Converta vídeos, músicas, imagens, PDFs e legendas", "FiTo.exe", 0, 0x2FB9A8,
+     true, "FiConverter.exe"},
     {"filume.audio", "FiLume Áudio", "Player de música e áudio · nome provisório", "FiLume_Audio.exe",
      bit(FL_KIND_AUDIO), 0x4CC38A, false},
     {"filume.docs", "FiLume Docs", "Documentos, planilhas e apresentações · nome provisório", "FiLume_Docs.exe",
@@ -319,6 +319,14 @@ bool make_link(const std::wstring& lnk, const std::string& exe, const char* desc
   sl->Release();
   return ok;
 }
+
+// Atalho com o nome antigo do app (FiVID.lnk, FiConverter.lnk): some, o novo o substitui.
+void drop_legacy_link(const std::wstring& dir, const AppDef& a) {
+  if (!a.legacy) return;
+  std::string n = a.legacy;
+  if (n.size() > 4) n.resize(n.size() - 4);
+  DeleteFileW((dir + L"\\" + fl::widen(n) + L".lnk").c_str());
+}
 }  // namespace
 #endif
 
@@ -348,8 +356,10 @@ int fl_start_menu(int on) {
         DeleteFileW(lnk.c_str());  // app removido
       }
     }
+    for (const AppDef& a : kApps) drop_legacy_link(dir, a);
   } else {
     for (auto& x : all) DeleteFileW((dir + L"\\" + x.file).c_str());
+    for (const AppDef& a : kApps) drop_legacy_link(dir, a);
     RemoveDirectoryW(dir.c_str());  // só some se ficou vazia
   }
   if (SUCCEEDED(co)) CoUninitialize();
@@ -390,6 +400,7 @@ int fl_start_menu_link(const char* app_id, int on) {
     file = fl::widen(def->name) + L".lnk";
     exe = exe_path_for(*def);
     desc = def->tagline;
+    drop_legacy_link(dir, *def);
   }
   std::wstring lnk = dir + L"\\" + file;
   int r = 0;

@@ -10,6 +10,7 @@
 
 mod ffi;
 pub mod compare;
+pub mod annot;
 pub mod edit;
 pub mod extract;
 pub mod clip;
@@ -731,6 +732,10 @@ impl PdfDoc {
     pub fn page_count(&self) -> usize {
         unsafe { ffi::fl_pdf_page_count(self.ptr.as_ptr()) }.max(0) as usize
     }
+    /// O PDF tem um formulário (AcroForm ou XFA)?
+    pub fn has_form(&self) -> bool {
+        unsafe { ffi::fl_pdf_form_type(self.ptr.as_ptr()) > 0 }
+    }
     /// Arquivo de onde o documento foi aberto.
     pub fn path(&self) -> &Path {
         &self.path
@@ -807,6 +812,10 @@ impl PdfDoc {
         let out = raw.iter().map(|o| (o.kind, [o.x0, o.y0, o.x1, o.y1], o.hash)).collect();
         unsafe { ffi::fl_free(p as *mut _) };
         out
+    }
+    /// A página tem anotações ou campos de formulário (links não contam)?
+    pub fn has_annotations(&self, index: usize) -> bool {
+        self.page_objects(index).iter().any(|o| o.0 == 5)
     }
     /// Desenho de um trecho da página (ferramenta Extrair). `rect` em exibição
     /// normalizada; `flags` combina as constantes de [`extract::scene`].

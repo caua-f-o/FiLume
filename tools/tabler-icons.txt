@@ -224,3 +224,11 @@ BRAND_WHATSAPP brand-whatsapp
 WORLD world
 PINNED pinned
 PINNED_OFF pinned-off
+HIGHLIGHT highlight
+ARROW_UP_RIGHT arrow-up-right
+LINE line
+CIRCLE circle
+STRIKETHROUGH strikethrough
+BALLPEN ballpen
+WRITING writing
+POINT circle-filled

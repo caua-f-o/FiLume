@@ -112,7 +112,7 @@ fn detect(path: &Path) -> Result<In> {
     let h = magic(path);
     let ext = path.file_name().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if h.starts_with(b"Rar!") {
-        return Err("RAR é um formato fechado: o FiConverter não consegue abrir. Abra no 7-Zip ou WinRAR e salve em ZIP ou 7z.".into());
+        return Err("RAR é um formato fechado: o FiTo não consegue abrir. Abra no 7-Zip ou WinRAR e salve em ZIP ou 7z.".into());
     }
     if h.starts_with(b"PK\x03\x04") || h.starts_with(b"PK\x05\x06") {
         return Ok(In::Zip);
@@ -206,13 +206,13 @@ fn each(path: &Path, kind: In, cap: u64, stats: &mut Stats, sink: &mut dyn FnMut
                 let mut e = match z.by_index(i) {
                     Ok(e) => e,
                     Err(zip::result::ZipError::UnsupportedArchive(m)) if m.contains("assword") || m.contains("ncrypt") => {
-                        return Err("O ZIP está protegido por senha; o FiConverter não converte arquivos com senha.".into())
+                        return Err("O ZIP está protegido por senha; o FiTo não converte arquivos com senha.".into())
                     }
-                    Err(zip::result::ZipError::UnsupportedArchive(m)) => return Err(format!("O ZIP usa um recurso que o FiConverter não lê ({m}).")),
+                    Err(zip::result::ZipError::UnsupportedArchive(m)) => return Err(format!("O ZIP usa um recurso que o FiTo não lê ({m}).")),
                     Err(e) => return Err(format!("O ZIP está danificado ({e}).")),
                 };
                 if e.encrypted() {
-                    return Err("O ZIP está protegido por senha; o FiConverter não converte arquivos com senha.".into());
+                    return Err("O ZIP está protegido por senha; o FiTo não converte arquivos com senha.".into());
                 }
                 if e.is_symlink() {
                     stats.links += 1;
@@ -232,9 +232,9 @@ fn each(path: &Path, kind: In, cap: u64, stats: &mut Stats, sink: &mut dyn FnMut
             let mut rd = sevenz_rust2::ArchiveReader::new(BufReader::new(f), sevenz_rust2::Password::empty()).map_err(|e| {
                 let m = e.to_string();
                 if m.to_ascii_lowercase().contains("password") {
-                    "O 7z está protegido por senha; o FiConverter não converte arquivos com senha.".to_string()
+                    "O 7z está protegido por senha; o FiTo não converte arquivos com senha.".to_string()
                 } else {
-                    format!("O 7z está danificado ou usa um método que o FiConverter não lê ({m}).")
+                    format!("O 7z está danificado ou usa um método que o FiTo não lê ({m}).")
                 }
             })?;
             let mut err: Option<String> = None;
@@ -273,11 +273,11 @@ fn each(path: &Path, kind: In, cap: u64, stats: &mut Stats, sink: &mut dyn FnMut
             r.map_err(|e| {
                 let m = e.to_string();
                 if m.to_ascii_lowercase().contains("password") {
-                    "O 7z está protegido por senha; o FiConverter não converte arquivos com senha.".to_string()
+                    "O 7z está protegido por senha; o FiTo não converte arquivos com senha.".to_string()
                 } else if m.contains(BOMB) {
                     BOMB.to_string()
                 } else {
-                    format!("O 7z está danificado ou usa um método que o FiConverter não lê ({m}).")
+                    format!("O 7z está danificado ou usa um método que o FiTo não lê ({m}).")
                 }
             })?;
         }

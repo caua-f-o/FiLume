@@ -331,7 +331,7 @@ impl Drop for RedactPanel {
 }
 
 /// Retângulos das linhas de texto `a..=b`, com folga para acentos e pontuação.
-fn text_rects(t: &PageText, a: usize, b: usize) -> Vec<[f32; 4]> {
+pub(crate) fn text_rects(t: &PageText, a: usize, b: usize) -> Vec<[f32; 4]> {
     crate::selection_lines(t, a, b)
         .into_iter()
         .map(|r| {

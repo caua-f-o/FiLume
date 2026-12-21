@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Monta o motor de documentos do Office do FiConverter (módulo opcional
+# Monta o motor de documentos do Office do FiTo (módulo opcional
 # engine-office): LibreOffice oficial para Windows x64, extraído do MSI e
 # enxugado só para converter documentos sem janela.
 #
@@ -12,7 +12,7 @@
 #   dicionários e extensões; galerias, modelos, assistentes, dicas do dia;
 #   temas de ícones (fica um); Python, Java, BeanShell, JavaScript e o
 #   conector PostgreSQL (sem linguagens de script, menos superfície de ataque);
-#   importação de PDF (o FiConverter tem a própria) e atualização online.
+#   importação de PDF (o FiTo tem a própria) e atualização online.
 # Entram: o runtime do Visual C++ que o MSI instalaria no sistema e as
 # fontes livres que o MSI instala (Carlito/Caladea, métricas iguais às da
 # Calibri/Cambria; Liberation, iguais às da Arial/Times/Courier; DejaVu, Noto,

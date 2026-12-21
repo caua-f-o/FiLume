@@ -2,7 +2,7 @@
 # Compila o motor de mídia para Windows: FFmpeg (DLLs compartilhadas) com o
 # x264 e o x265 (8 e 10 bits) e os codificadores de áudio LAME (MP3), Opus e
 # Vorbis embutidos. Usado pelo FiPlay (Dividir/Comprimir), pelo editor do
-# FiMotion e pelo FiConverter (conversão de vídeo e áudio).
+# FiMotion e pelo FiTo (conversão de vídeo e áudio).
 #
 # Uso: tools/build_ffmpeg.sh <pasta de trabalho> [windows|linux]
 #   linux: a mesma versão para os testes do núcleo neste sistema

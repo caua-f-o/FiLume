@@ -42,6 +42,8 @@ std::string narrow(const std::wstring& w);
 #endif
 
 FILE* open_file(const std::string& utf8_path, const char* mode);
+// edit_annot.inl: prepara os campos de formulário para a cópia de páginas.
+bool pdf_tag_fields(const std::vector<uint8_t>& in, const std::string& password, std::vector<uint8_t>& out);
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t limit = SIZE_MAX);
 bool read_head(const std::string& path, std::vector<uint8_t>& out, size_t n);
 bool write_file(const std::string& path, const void* data, size_t len);

@@ -9,7 +9,7 @@
 # player antigo vira o editor FiMotion e o FiPlay vem junto), o canal de
 # módulos (servidor/modulos; sem ele, a cópia do manifesto na raiz, como
 # releases/latest), a mudança dos módulos de uma versão numerada antiga para o
-# canal, o FiVID.exe que virou FiPlay.exe e o pacote completo (nada a baixar
+# canal, o FiVID.exe que virou FiPlay.exe, o FiConverter.exe que virou FiTo.exe e o pacote completo (nada a baixar
 # de novo).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -95,10 +95,11 @@ p = glob.glob(sys.argv[1] + '/fivid-1.0.2-*.zip')[0]; b = bytearray(open(p, 'rb'
 EOF
 e2e 3 stage2 "$W/inst/FiLume"
 
-echo "== pacote completo antigo (sem modules.json, player em FiVideo.exe, sem FiPlay) → 1.0.2"
+echo "== pacote completo antigo (sem modules.json, player em FiVideo.exe, sem FiPlay, conversor em FiConverter.exe) → 1.0.2"
 release stage3 1.0.2 "$W/srv/V1.0.1/filume-manifest.json" >/dev/null   # zips determinísticos: refaz o original
 cp -a "$SRC" "$W/legacy"; rm -f "$W/legacy/modules.json"
 mv "$W/legacy/FiMotion.exe" "$W/legacy/FiVideo.exe"; rm "$W/legacy/FiPlay.exe"
+mv "$W/legacy/FiTo.exe" "$W/legacy/FiConverter.exe"
 cat >"$W/want.py" <<'EOF'
 # o que a central deve propor: cada módulo presente (build 0, sem modules.json),
 # o FiPlay herdado logo depois do FiMotion, dependências antes
@@ -109,6 +110,7 @@ dirs = {"engine-naps2": "naps2", "engine-heif": "heif", "engine-mpv": "mpv", "en
         "engine-ai": "ai", "engine-upscale": "ai/upscale", "engine-matte": "ai/matte", "engine-faces": "ai/faces", "engine-office": "office"}
 def present(i):
     if i == "fimotion": return os.path.exists(os.path.join(root, "FiVideo.exe"))
+    if i == "ficonv": return os.path.exists(os.path.join(root, "FiConverter.exe"))
     if i in dirs: return os.path.isdir(os.path.join(root, "engines", dirs[i]))
     return os.path.exists(os.path.join(root, m[i]["exe"]))
 ids = [i for i in m if present(i)]
@@ -121,8 +123,8 @@ for i in ids: visit(i)
 print(",".join(out))
 EOF
 WANT=$(python3 "$W/want.py" "$W/srv/filume-manifest.json" "$W/legacy")
-e2e 2 stage3 "$W/legacy" FILUME_E2E_EXPECT="$WANT" FILUME_E2E_GONE="FiVideo.exe,$GONE"
-[ -f "$W/legacy/FiPlay.exe" ] && [ -f "$W/legacy/FiMotion.exe" ]
+e2e 2 stage3 "$W/legacy" FILUME_E2E_EXPECT="$WANT" FILUME_E2E_GONE="FiVideo.exe,FiConverter.exe,$GONE"
+[ -f "$W/legacy/FiPlay.exe" ] && [ -f "$W/legacy/FiTo.exe" ] && [ -f "$W/legacy/FiMotion.exe" ]
 diff <(cd "$W/stage3" && find . -type f | sort) <(cd "$W/legacy" && find . -type f ! -name modules.json | sort)
 echo "== versão numerada antiga (módulos dentro de V0.9) → canal"
 rm -rf "$W/old"; python3 tools/release.py --stage "$W/stage1" --version 0.9 --out "$W/old" --previous none --base-url "$BASE" --no-complete >/dev/null

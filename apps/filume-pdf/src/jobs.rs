@@ -327,12 +327,31 @@ pub fn page_has_text(source: &Source) -> bool {
     }
 }
 
+/// A página tem anotações ou campos? O OCR a trocaria por uma imagem deles.
+fn page_has_annots(source: &Source) -> bool {
+    match source {
+        Source::Pdf { doc, index } => doc.has_annotations(*index),
+        Source::Image { .. } => false,
+    }
+}
+
 /// Salva o PDF; com `ocr_lang`, reconhece o texto (Tesseract do NAPS2) somente
 /// nas páginas que ainda não têm texto — as demais são copiadas sem perdas.
 pub fn save_pdf(pages: Vec<Page>, path: PathBuf, jpeg_quality: i32, ocr_lang: Option<String>, prog: &Progress) -> Result<Output, String> {
     let n = pages.len();
     let page_step = |i: usize, total: usize| prog.set(Some(i as f32 / total.max(1) as f32 * 0.35), format!("Montando página {} de {total}", i + 1));
     let plain = |prog: &Progress, ocr: OcrNote| -> Result<Output, String> {
+        // documento aberto e não mexido nas páginas: o próprio arquivo, com
+        // formulários, marcadores, links e anotações como estão
+        if let Some((src, None)) = crate::compress_ui::original_of(&pages) {
+            if core::protect::info(&src, None).is_ok_and(|i| i.encrypted == 0) {
+                if let Ok(data) = std::fs::read(&src) {
+                    std::fs::write(&path, data).map_err(|e| format!("Não foi possível salvar: {e}"))?;
+                    prog.set(Some(1.0), "Concluído");
+                    return Ok(Output::SavedPdf { path: path.clone(), pages: n, ocr });
+                }
+            }
+        }
         let count = write_pdf_progress(&pages, &path, jpeg_quality, &|i, t| {
             prog.set(Some(i as f32 / t.max(1) as f32), format!("Gravando página {} de {t}", i + 1))
         })?;
@@ -344,7 +363,7 @@ pub fn save_pdf(pages: Vec<Page>, path: PathBuf, jpeg_quality: i32, ocr_lang: Op
         return plain(prog, OcrNote::Skipped("motor de OCR (NAPS2) não encontrado".into()));
     }
     prog.set(Some(0.0), "Verificando quais páginas já têm texto…");
-    let need: Vec<usize> = (0..n).filter(|&i| !page_has_text(&pages[i].source)).collect();
+    let need: Vec<usize> = (0..n).filter(|&i| !page_has_text(&pages[i].source) && !page_has_annots(&pages[i].source)).collect();
     if need.is_empty() {
         return plain(prog, OcrNote::NotNeeded);
     }

@@ -1,4 +1,4 @@
-//! FiConverter: conversão de arquivos com segurança.
+//! FiTo: conversão de arquivos com segurança.
 //!
 //! 1. [`inspect`] olha a entrada sem decodificá-la: recusa programas, scripts
 //!    e atalhos, detecta o tipo pelo conteúdo e avisa quando a extensão mente.
@@ -82,7 +82,7 @@ pub fn inspect(path: &Path) -> Result<Inspect> {
     }
     let ext = ext_of(path);
     if formats::BLOCKED_EXTENSIONS.contains(&ext.as_str()) || formats::looks_executable(&head(path, 16)) {
-        return Err(format!("{name} é um programa, script ou atalho. Por segurança, o FiConverter não abre esse tipo de arquivo."));
+        return Err(format!("{name} é um programa, script ou atalho. Por segurança, o FiTo não abre esse tipo de arquivo."));
     }
     let info = crate::detect(path)?;
     let mut warning = None;
@@ -99,7 +99,7 @@ pub fn inspect(path: &Path) -> Result<Inspect> {
         Kind::Spreadsheet => Family::Spreadsheet,
         Kind::Text if matches!(ext.as_str(), "txt" | "text" | "md" | "markdown" | "html" | "htm" | "log") => Family::Text,
         Kind::Archive if info.format == "RAR" || ext == "rar" => {
-            return Err(format!("{name}: RAR é um formato fechado e o FiConverter não consegue abrir. Abra no 7-Zip ou WinRAR e salve em ZIP ou 7z."))
+            return Err(format!("{name}: RAR é um formato fechado e o FiTo não consegue abrir. Abra no 7-Zip ou WinRAR e salve em ZIP ou 7z."))
         }
         Kind::Archive => Family::Archive,
         Kind::Document => Family::Document,
@@ -107,7 +107,7 @@ pub fn inspect(path: &Path) -> Result<Inspect> {
         Kind::Ebook if matches!(info.format.as_str(), "EPUB" | "MOBI") || matches!(ext.as_str(), "epub" | "mobi" | "prc" | "pdb") => Family::Ebook,
         _ => {
             return Err(format!(
-                "{name}: {} ainda não pode ser convertido pelo FiConverter.",
+                "{name}: {} ainda não pode ser convertido pelo FiTo.",
                 if info.label.is_empty() { "este formato".to_string() } else { info.label.clone() }
             ))
         }

@@ -1,4 +1,4 @@
-# Estudo: FiConverter (conversor universal de arquivos)
+# Estudo: FiTo (conversor universal de arquivos)
 
 Nome provisório. Este documento levanta o que o FiLume já tem, que motores
 faltam, como manter a conversão segura e como garantir que ela funcione bem.
@@ -33,7 +33,7 @@ libvorbis/libopus, libvpx/SVT-AV1). Hoje ele tem x264, x265 e AAC; os demais
 exigem recompilar `build_ffmpeg.sh` com as bibliotecas (todas compatíveis com
 GPL-3).
 
-Só com isso o FiConverter já cobre mídia, imagens e PDF ↔ imagem/texto, que
+Só com isso o FiTo já cobre mídia, imagens e PDF ↔ imagem/texto, que
 são a maioria dos pedidos do dia a dia.
 
 ## 3. Motores a acrescentar
@@ -74,7 +74,7 @@ digitalizado, o OCR entra antes.
 ## 4. Segurança
 
 ### 4.1 Detecção pelo conteúdo
-- `filetype.cpp` já lê a assinatura binária. O FiConverter **recusa** quando
+- `filetype.cpp` já lê a assinatura binária. O FiTo **recusa** quando
   a extensão contradiz o conteúdo de forma perigosa (ex.: `.pdf` que é
   executável) e avisa nos casos benignos (`.jpg` que na verdade é PNG).
 - Executáveis, scripts (`.exe .dll .bat .ps1 .js .vbs .lnk .hta .msi`) nunca
@@ -147,7 +147,7 @@ dentro do app:
 5. **Lote:** fila com arrastar e soltar, conversão paralela limitada pela
    memória, progresso por item, nomes sem sobrescrever (`nome (1).pdf`),
    "abrir pasta" no fim.
-6. **Integração:** menu de contexto "Converter com FiConverter", botão na
+6. **Integração:** menu de contexto "Converter com FiTo", botão na
    central e "Salvar como outro formato" nos outros apps chamando o mesmo
    núcleo.
 7. **Testes:** um corpus com arquivos de amostra por formato. Cada rota tem
@@ -207,8 +207,8 @@ bytes brutos, UTF-16, hexadecimal, entradas de ZIP, fluxos de PDF e EXIF.
 | LibreOffice direto DOCX→PDF | autor |
 | Calibre DOCX→EPUB | autor |
 | pandoc DOCX→MD/HTML | nada (aceita revisões por padrão) |
-| **FiConverter padrão** | fotos sempre limpas; texto apagado nunca em TXT/MD/HTML/EPUB/MOBI |
-| **FiConverter "Remover dados pessoais"** | nada, em todas as 13 saídas testadas |
+| **FiTo padrão** | fotos sempre limpas; texto apagado nunca em TXT/MD/HTML/EPUB/MOBI |
+| **FiTo "Remover dados pessoais"** | nada, em todas as 13 saídas testadas |
 
 Como funciona: o JPG que vai direto para o PDF perde APP1 (EXIF/XMP),
 APP3–APP13 (IPTC etc.), APP15 e COM, mantendo o perfil de cor (APP2) e o
@@ -223,10 +223,10 @@ Predefinição "Para WhatsApp" (vídeo 1080p de 10 s, 28,7 MB → 720p):
 | | Tempo | Tamanho | SSIM |
 |---|---|---|---|
 | ffmpeg CLI (`scale=-2:720 -crf 23`) | 4,9 s | 4,2 MB | 0,989 |
-| FiConverter Equilibrada | 5,2 s | 4,9 MB | 0,990 |
-| FiConverter Menor arquivo ("Para web") | 4,5 s | 1,9 MB | 0,983 |
+| FiTo Equilibrada | 5,2 s | 4,9 MB | 0,990 |
+| FiTo Menor arquivo ("Para web") | 4,5 s | 1,9 MB | 0,983 |
 
-PDF/A: LibreOffice com `SelectPdfVersion=2` (PDF/A-2b); o FiConverter
+PDF/A: LibreOffice com `SelectPdfVersion=2` (PDF/A-2b); o FiTo
 confere a marca `pdfaid:part` no XMP e avisa se não estiver lá. Não houve
 validador (veraPDF) neste ambiente.
 

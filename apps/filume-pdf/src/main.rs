@@ -13,6 +13,7 @@ mod merge_ui;
 mod split_ui;
 mod compare_ui;
 mod protect_ui;
+mod annot_ui;
 mod redact_ui;
 mod print_ui;
 mod printing;
@@ -235,6 +236,8 @@ struct PdfApp {
     reader_jump: Option<u64>,
     /// Página onde abrir o leitor depois de importar (vindo da visualização rápida).
     start_page: Option<usize>,
+    /// Abrir a ferramenta Preencher e destacar depois de importar.
+    start_annot: bool,
     reader_current: usize,
     save_view: Option<SaveView>,
     thumb_size: f32,
@@ -272,6 +275,8 @@ struct PdfApp {
     split: Option<split_ui::SplitPanel>,
     protect: Option<protect_ui::ProtectPanel>,
     redact: Option<redact_ui::RedactPanel>,
+    /// Ferramenta Preencher e destacar (painel + páginas próprias no centro).
+    annot: Option<annot_ui::AnnotPanel>,
     compare: Option<compare_ui::ComparePanel>,
     /// Ferramenta Editar texto (painel à direita + páginas da sessão no centro).
     edit: Option<edit_ui::EditPanel>,
@@ -308,6 +313,7 @@ impl PdfApp {
             sel: None,
             reader_zoom: setting_or("pdf.reader_zoom", "1").parse().unwrap_or(1.0f32).clamp(0.4, 3.0),
             reader_jump: None,
+            start_annot: false,
             reader_current: 0,
             save_view: None,
             thumb_size: setting_or("pdf.thumb_size", "170").parse().unwrap_or(170.0f32).clamp(90.0, 420.0),
@@ -341,6 +347,7 @@ impl PdfApp {
             split: None,
             protect: None,
             redact: None,
+            annot: None,
             compare: None,
             edit: None,
             extract: None,
@@ -684,7 +691,12 @@ impl PdfApp {
                     // Abrir um documento numa área vazia não é uma alteração.
                     self.ws.dirty = false;
                 }
-                if n > 0 {
+                if std::mem::take(&mut self.start_annot) && n > 0 && locked.is_empty() {
+                    if let Some(i) = self.reader_jump.take().and_then(|u| self.ws.index_of(u)) {
+                        self.ws.select_only(i);
+                    }
+                    self.toggle_annot(ctx);
+                } else if n > 0 {
                     self.toasts.success(format!("{n} página(s) importada(s)"));
                 }
                 for e in errors {
@@ -765,7 +777,7 @@ impl PdfApp {
     // ------------------------------------------------------ atalhos
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.busy() || !matches!(self.dialog, Dialog::None) || self.options_open || self.edit.is_some() || self.extract.is_some() {
+        if self.busy() || !matches!(self.dialog, Dialog::None) || self.options_open || self.edit.is_some() || self.extract.is_some() || self.annot.is_some() {
             return;
         }
         let typing = ctx.wants_keyboard_input();
@@ -1026,14 +1038,23 @@ impl PdfApp {
         if widgets::icon_button_sized(&mut small, icons::INFO, "Sobre o FiPDF", 34.0, Some(p.text_muted)).clicked() {
             self.dialog = Dialog::About;
         }
-        small.add_enabled_ui(idle && self.ws.can_redo(), |ui| {
+        let (undo, redo) = if self.annot.is_some() { self.annot_can_undo() } else { (self.ws.can_undo(), self.ws.can_redo()) };
+        small.add_enabled_ui(idle && redo, |ui| {
             if widgets::icon_button_sized(ui, icons::ARROW_U_UP_RIGHT, "Refazer (Ctrl+Y)", 34.0, Some(p.text_muted)).clicked() {
-                self.ws.redo();
+                if self.annot.is_some() {
+                    self.annot_undo(true);
+                } else {
+                    self.ws.redo();
+                }
             }
         });
-        small.add_enabled_ui(idle && self.ws.can_undo(), |ui| {
+        small.add_enabled_ui(idle && undo, |ui| {
             if widgets::icon_button_sized(ui, icons::ARROW_U_UP_LEFT, "Desfazer (Ctrl+Z)", 34.0, Some(p.text_muted)).clicked() {
-                self.ws.undo();
+                if self.annot.is_some() {
+                    self.annot_undo(false);
+                } else {
+                    self.ws.undo();
+                }
             }
         });
 
@@ -1071,7 +1092,11 @@ impl PdfApp {
             if !tip.is_empty() {
                 r = r.on_hover_text(tip);
             }
-            if dd {
+            if self.annot.is_some() {
+                if r.clicked() {
+                    self.annot_tool(&ctx, *t);
+                }
+            } else if dd {
                 egui::Popup::menu(&r).show(|ui| self.tool_menu(ui, &ctx, *t));
             } else if r.clicked() {
                 self.tool_action(&ctx, *t);
@@ -1085,7 +1110,11 @@ impl PdfApp {
                     for t in rest {
                         let (icon, label, _, dd) = t.look(&p);
                         let enabled = self.tool_enabled(t);
-                        if dd {
+                        if self.annot.is_some() {
+                            if widgets::menu_item_enabled(ui, icon, label, enabled).clicked() {
+                                self.annot_tool(&ctx, t);
+                            }
+                        } else if dd {
                             ui.add_enabled_ui(enabled, |ui| {
                                 ui.menu_button(format!("{icon}   {label}"), |ui| self.tool_menu(ui, &ctx, t));
                             });
@@ -1130,6 +1159,7 @@ impl PdfApp {
             ui.spacing_mut().item_spacing.y = 2.0;
             // ferramentas disponíveis (abrem um painel à direita)
             let tools = [
+                (icons::HIGHLIGHT, "Preencher e destacar", "Formulários, textos, marca-texto, setas e desenhos", self.annot.is_some(), 8),
                 (icons::ARROWS_MERGE, "Mesclar PDFs", "Juntar vários PDFs e imagens com marcadores", self.merge.is_some(), 0),
                 (icons::SCISSORS, "Dividir PDF", "Separar por páginas, tamanho ou marcadores", self.split.is_some(), 1),
                 (icons::ARCHIVE, "Comprimir", "Reduzir o tamanho do PDF", self.compress.is_some(), 2),
@@ -1180,16 +1210,14 @@ impl PdfApp {
                     self.extract = None;
                 }
             }
-            match clicked {
-                Some(7) => self.toggle_extract(&ui.ctx().clone()),
-                Some(6) => self.toggle_edit(&ui.ctx().clone()),
-                Some(0) => self.toggle_merge(&ui.ctx().clone()),
-                Some(1) => self.toggle_split(&ui.ctx().clone()),
-                Some(2) => self.toggle_compress(),
-                Some(3) => self.toggle_protect(),
-                Some(4) => self.toggle_redact(),
-                Some(_) => self.toggle_compare(),
-                None => {}
+            if let Some(c) = clicked {
+                let ctx = ui.ctx().clone();
+                if c != 8 && self.annot.is_some() {
+                    // leva o que foi preenchido para a bandeja antes de abrir a outra
+                    self.annot_leave(&ctx, annot_ui::After::Side(c));
+                } else {
+                    self.open_side(&ctx, c);
+                }
             }
             if open {
                 ui.add_space(10.0);
@@ -1264,6 +1292,21 @@ impl PdfApp {
                 self.open_hub();
             }
         });
+    }
+
+    /// Abre (ou fecha) uma ferramenta da barra lateral.
+    pub(crate) fn open_side(&mut self, ctx: &egui::Context, which: usize) {
+        match which {
+            0 => self.toggle_merge(ctx),
+            1 => self.toggle_split(ctx),
+            2 => self.toggle_compress(),
+            3 => self.toggle_protect(),
+            4 => self.toggle_redact(),
+            5 => self.toggle_compare(),
+            6 => self.toggle_edit(ctx),
+            7 => self.toggle_extract(ctx),
+            _ => self.toggle_annot(ctx),
+        }
     }
 
     // ------------------------------------------------------ miniaturas
@@ -2471,9 +2514,12 @@ impl eframe::App for PdfApp {
 
         // Fechar com alterações não salvas
         let confirm = core::settings::get_bool("pdf.confirm_close", true);
-        if ctx.input(|i| i.viewport().close_requested()) && confirm && self.ws.dirty && !self.ws.is_empty() && !self.allow_close {
+        let pending = self.annot.as_ref().is_some_and(|a| a.changed() || a.busy());
+        if ctx.input(|i| i.viewport().close_requested()) && confirm && (self.ws.dirty || pending) && !self.ws.is_empty() && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if matches!(self.dialog, Dialog::None) {
+            if pending {
+                self.annot_leave(ctx, annot_ui::After::CloseApp);
+            } else if matches!(self.dialog, Dialog::None) {
                 self.dialog = Dialog::ConfirmClose;
             }
         }
@@ -2486,6 +2532,8 @@ impl eframe::App for PdfApp {
                 self.split_drop(ctx, dropped);
             } else if self.protect.is_some() {
                 self.protect_drop(dropped);
+            } else if self.annot.is_some() {
+                self.annot_leave(ctx, annot_ui::After::Import(dropped));
             } else if self.compare.is_some() {
                 self.compare_drop(dropped);
             } else {
@@ -2536,6 +2584,13 @@ impl eframe::App for PdfApp {
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 12 }))
                 .show(ctx, |ui| self.protect_panel(ui));
+        } else if self.annot.is_some() {
+            egui::SidePanel::right("annot")
+                .exact_width(annot_ui::PANEL_W)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(Color32::TRANSPARENT).inner_margin(egui::Margin { left: 0, right: 12, top: 0, bottom: 12 }))
+                .show(ctx, |ui| self.annot_panel(ui));
         } else if self.redact.is_some() {
             egui::SidePanel::right("redact")
                 .exact_width(redact_ui::PANEL_W)
@@ -2578,6 +2633,10 @@ impl eframe::App for PdfApp {
                         ui.set_min_size(ui.available_size());
                         if self.compare.as_ref().is_some_and(|c| c.has_result() || self.ws.is_empty()) {
                             self.compare_view(ui);
+                            return;
+                        }
+                        if self.annot.is_some() {
+                            self.annot_view(ui);
                             return;
                         }
                         if self.edit.is_some() {
@@ -2655,6 +2714,7 @@ impl eframe::App for Root {
                     // só agora carrega o restante do FiPDF
                     let (path, page) = (v.path.clone(), v.current_page());
                     let app = core::perf::timed("abrir o FiPDF completo", || PdfApp::new(ctx, vec![path], Some(page)));
+                    let app = PdfApp { start_annot: v.open_annot, ..app };
                     *self = Root::Full(Box::new(app));
                     ctx.request_repaint();
                 }

@@ -3,7 +3,7 @@
 //! Tudo é desenhado com o painter (sem imagens): fundo em degradê, formas
 //! decorativas e uma pequena cena por app. Ao passar o mouse, a cena se
 //! anima — as folhas do FiPDF se abrem, o sol do FiIMG nasce, o FiPlay toca,
-//! a agulha do FiMotion corre a linha do tempo, o FiConverter transforma um
+//! a agulha do FiMotion corre a linha do tempo, o FiTo transforma um
 //! arquivo no outro.
 
 use egui::{pos2, vec2, Color32, CornerRadius, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2};
@@ -377,7 +377,7 @@ fn motion(pt: &Painter, c: Pos2, k: &Ink, e: f32, m: f32, t: f32) {
     ));
 }
 
-/// FiConverter: um documento vira outro formato; no foco as setas dão lugar
+/// FiTo: um documento vira outro formato; no foco as setas dão lugar
 /// a partículas que levam o conteúdo de um arquivo ao outro.
 fn convert(pt: &Painter, c: Pos2, k: &Ink, e: f32, m: f32, t: f32) {
     let size = vec2(48.0, 62.0);

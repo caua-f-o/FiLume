@@ -345,6 +345,17 @@ impl Workspace {
         }
     }
 
+    /// Todas as páginas passam a vir de `doc` (mesma ordem de `uids`), já na
+    /// orientação em que eram exibidas.
+    pub fn apply_document(&mut self, uids: &[u64], doc: Arc<PdfDoc>) {
+        self.snapshot();
+        for (i, uid) in uids.iter().enumerate() {
+            if let Some(p) = self.pages.iter_mut().find(|p| p.uid == *uid) {
+                *p = Page { rotation: 0, ..p.with_source(Source::Pdf { doc: doc.clone(), index: i }) };
+            }
+        }
+    }
+
     pub fn restore_originals(&mut self) -> usize {
         let t = self.targets();
         let edited: Vec<usize> = t.into_iter().filter(|&i| self.pages[i].is_edited()).collect();

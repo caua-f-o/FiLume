@@ -25,10 +25,10 @@
 #     FiPlay.exe              player de vídeo (Dividir, Comprimir, legendas)
 #     FiMotion.exe           editor de vídeo
 #     FiIMG.exe              visualizador de imagens
-#     FiConverter.exe        conversor de arquivos (também é o próprio trabalhador isolado)
+#     FiTo.exe               conversor de arquivos (também é o próprio trabalhador isolado)
 #     engines/mpv/          motor de vídeo (libmpv + carregador do Vulkan)
 #     engines/whisper/      reconhecimento de fala (legenda automática do FiPlay)
-#     engines/ffmpeg/       motor de edição de vídeo (Dividir/Comprimir do FiPlay, editor do FiMotion, FiConverter)
+#     engines/ffmpeg/       motor de edição de vídeo (Dividir/Comprimir do FiPlay, editor do FiMotion, FiTo)
 #     engines/ai/           IA do FiIMG: motor ncnn, upscale/ (Real-ESRGAN), matte/ (BiRefNet), faces/ (GFPGAN)
 #     engines/naps2/        NAPS2 portátil (pdfium, digitalização, OCR, e-mail)
 #     licenses/             licenças de terceiros
@@ -51,7 +51,7 @@ cargo build --release --target "$TARGET" -p filume -p filume-pdf -p filume-play 
 STAGE="$ROOT/dist/FiLume"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/engines" "$STAGE/licenses"
-cp "target/$TARGET/release/FiLume.exe" "target/$TARGET/release/FiPDF.exe" "target/$TARGET/release/FiPlay.exe" "target/$TARGET/release/FiMotion.exe" "target/$TARGET/release/FiIMG.exe" "target/$TARGET/release/FiConverter.exe" "$STAGE/"
+cp "target/$TARGET/release/FiLume.exe" "target/$TARGET/release/FiPDF.exe" "target/$TARGET/release/FiPlay.exe" "target/$TARGET/release/FiMotion.exe" "target/$TARGET/release/FiIMG.exe" "target/$TARGET/release/FiTo.exe" "$STAGE/"
 # motor de vídeo do FiPlay (libmpv da compilação shinchiro; ver licenses/CODIGO-FONTE-GPL-LGPL.txt)
 [ -s "$ROOT/dist-extra/mpv/libmpv-2.dll" ] || bash "$ROOT/tools/fetch_mpv.sh"
 mkdir -p "$STAGE/engines/mpv/vulkan"

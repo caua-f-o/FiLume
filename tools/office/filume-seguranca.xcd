@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  FiConverter: travas de segurança do LibreOffice usado para converter
+  FiTo: travas de segurança do LibreOffice usado para converter
   documentos. "finalized" impede que o perfil (ou o documento) mude o valor.
   * sem macros de nenhuma linguagem e sem conteúdo ativo (OLE, DDE);
   * sem buscar nada na rede: os provedores http, https, WebDAV e CMIS são

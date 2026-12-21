@@ -453,3 +453,19 @@ pub const WORLD: &str = "\u{eb54}";
 pub const PINNED: &str = "\u{ed60}";
 /// ti-pinned-off
 pub const PINNED_OFF: &str = "\u{ed5f}";
+/// ti-highlight
+pub const HIGHLIGHT: &str = "\u{ef3f}";
+/// ti-arrow-up-right
+pub const ARROW_UP_RIGHT: &str = "\u{ea24}";
+/// ti-line
+pub const LINE: &str = "\u{ec40}";
+/// ti-circle
+pub const CIRCLE: &str = "\u{ea6b}";
+/// ti-strikethrough
+pub const STRIKETHROUGH: &str = "\u{eb9e}";
+/// ti-ballpen
+pub const BALLPEN: &str = "\u{f06e}";
+/// ti-writing
+pub const WRITING: &str = "\u{ef08}";
+/// ti-circle-filled
+pub const POINT: &str = "\u{f671}";

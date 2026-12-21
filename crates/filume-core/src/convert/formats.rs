@@ -1,4 +1,4 @@
-//! Formatos de saída do FiConverter e as rotas (de que tipo para qual).
+//! Formatos de saída do FiTo e as rotas (de que tipo para qual).
 
 use serde::{Deserialize, Serialize};
 

@@ -245,7 +245,7 @@ pub fn known(id: &str) -> (String, Kind) {
         "fivid" => ("FiPlay", Kind::App),
         "fimotion" => ("FiMotion", Kind::App),
         "fiimg" => ("FiIMG", Kind::App),
-        "ficonv" => ("FiConverter", Kind::App),
+        "ficonv" => ("FiTo", Kind::App),
         "engine-naps2" => ("Motor de PDF e digitalização", Kind::Engine),
         "engine-heif" => ("Suporte a HEIC/HEIF", Kind::Engine),
         "engine-mpv" => ("Motor de vídeo", Kind::Engine),
@@ -360,7 +360,8 @@ pub fn installed() -> Installed {
     if let Some(f) = found("FiIMG.exe") {
         add("fiimg", vec![f]);
     }
-    if let Some(f) = found("FiConverter.exe") {
+    // o conversor se chamou FiConverter até virar FiTo (o id do módulo continua "ficonv")
+    if let Some(f) = found("FiTo.exe").or_else(|| found("FiConverter.exe")) {
         add("ficonv", vec![f]);
     }
     for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif"), ("engines/ffmpeg", "engine-ffmpeg"), ("engines/ai/upscale", "engine-upscale"), ("engines/ai/matte", "engine-matte"), ("engines/ai/faces", "engine-faces"), ("engines/office", "engine-office")] {

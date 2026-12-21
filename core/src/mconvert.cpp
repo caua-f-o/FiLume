@@ -1,4 +1,4 @@
-// Converter áudio e vídeo (FiConverter).
+// Converter áudio e vídeo (FiTo).
 //
 // O formato de saída vem do nome do arquivo (.mp4, .mkv, .mp3, .flac...).
 // Cada faixa é tratada separadamente:

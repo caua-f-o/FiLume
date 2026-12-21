@@ -1,4 +1,4 @@
-//! Motor de Office do FiConverter: LibreOffice sem janela (módulo opcional
+//! Motor de Office do FiTo: LibreOffice sem janela (módulo opcional
 //! `engine-office`), chamado pelo trabalhador isolado.
 //!
 //! Cada conversão usa um perfil novo, criado dentro da pasta de trabalho e
@@ -36,7 +36,7 @@ pub fn available() -> bool {
     soffice().is_some()
 }
 
-pub(crate) const MISSING: &str = "Para converter documentos do Office, instale o componente \"Documentos do Office\" (LibreOffice) no FiConverter.";
+pub(crate) const MISSING: &str = "Para converter documentos do Office, instale o componente \"Documentos do Office\" (LibreOffice) no FiTo.";
 
 fn file_url(p: &Path) -> String {
     let s = p.to_string_lossy().replace('\\', "/");
