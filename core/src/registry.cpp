@@ -1,4 +1,5 @@
 // Registro do ecossistema FiLume, roteamento tipo -> app e integração com o shell.
+#include <cstring>
 #include "common.hpp"
 #include "filume_core.h"
 
@@ -362,6 +363,68 @@ int fl_start_menu(int on) {
   (void)on;
   fl::set_error("Atalhos no menu Iniciar só existem no Windows");
   return -1;
+#endif
+}
+
+int fl_start_menu_link(const char* app_id, int on) {
+#ifdef _WIN32
+  std::wstring dir = start_menu_dir();
+  if (dir.empty()) {
+    fl::set_error("Não foi possível localizar o menu Iniciar");
+    return -1;
+  }
+  std::wstring file;
+  std::string exe;
+  const char* desc = "Central do FiLume";
+  if (!app_id || !*app_id) {
+    file = L"FiLume.lnk";
+    exe = exe_path_named("FiLume.exe");
+  } else {
+    const AppDef* def = nullptr;
+    for (const AppDef& a : kApps)
+      if (std::strcmp(a.id, app_id) == 0) def = &a;
+    if (!def || !def->shipped) {
+      fl::set_error("App desconhecido");
+      return -1;
+    }
+    file = fl::widen(def->name) + L".lnk";
+    exe = exe_path_for(*def);
+    desc = def->tagline;
+  }
+  std::wstring lnk = dir + L"\\" + file;
+  int r = 0;
+  if (on && fl::file_exists(exe)) {
+    HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    r = make_link(lnk, exe, desc) ? 1 : -1;
+    if (SUCCEEDED(co)) CoUninitialize();
+    if (r < 0) fl::set_error("Não foi possível criar o atalho");
+  } else {
+    DeleteFileW(lnk.c_str());  // desafixado ou app removido
+    RemoveDirectoryW(dir.c_str());  // só some se ficou vazia
+  }
+  SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, dir.c_str(), nullptr);
+  return r;
+#else
+  (void)app_id;
+  (void)on;
+  fl::set_error("Atalhos no menu Iniciar só existem no Windows");
+  return -1;
+#endif
+}
+
+int fl_start_menu_link_state(const char* app_id) {
+#ifdef _WIN32
+  std::wstring dir = start_menu_dir();
+  if (dir.empty()) return 0;
+  std::wstring file = L"FiLume.lnk";
+  if (app_id && *app_id)
+    for (const AppDef& a : kApps)
+      if (std::strcmp(a.id, app_id) == 0) file = fl::widen(a.name) + L".lnk";
+  return GetFileAttributesW((dir + L"\\" + file).c_str()) != INVALID_FILE_ATTRIBUTES ? 1 : 0;
+#else
+  (void)app_id;
+  return 0;
 #endif
 }
 

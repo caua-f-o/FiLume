@@ -87,6 +87,10 @@ int fl_app_get(int index, FlAppInfo* out);
 int fl_start_menu(int on);
 /* 1 se os atalhos existem. */
 int fl_start_menu_state(void);
+/* Um atalho só: app_id NULL/"" = central. on=0 remove. 1 criado, 0 removido
+   (ou app ausente), -1 erro. */
+int fl_start_menu_link(const char* app_id, int on);
+int fl_start_menu_link_state(const char* app_id);
 int fl_app_find(const char* id, FlAppInfo* out);
 
 /* Rota: escolhe o app principal para o tipo e, se houver, uma alternativa

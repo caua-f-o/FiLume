@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 use theme::{font, font_semibold};
 
 pub const LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo_256.png");
+/// Canais do logo para o ícone temático: R = luz do fundo, G = luz do
+/// vaga-lume, B = máscara do vaga-lume, A = recorte do ladrilho.
+pub const LOGO_THEMED_PNG: &[u8] = include_bytes!("../../../assets/logo_themed.png");
 pub const LOGO_PDF_PNG: &[u8] = include_bytes!("../../../assets/logo_pdf_256.png");
 pub const LOGO_VIDEO_PNG: &[u8] = include_bytes!("../../../assets/logo_video_256.png");
 pub const LOGO_MOTION_PNG: &[u8] = include_bytes!("../../../assets/logo_motion_256.png");

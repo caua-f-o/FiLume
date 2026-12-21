@@ -2,7 +2,7 @@
 //! e confirma com o usuário qual app do ecossistema vai abri-los.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use egui::{Align, Align2, Color32, CornerRadius, Layout, RichText, Sense, Stroke, StrokeKind, Vec2};
+use egui::{Align, Align2, Color32, CornerRadius, Layout, RichText, Sense, Stroke, Vec2};
 use filume_core::{self as core, modules, AppInfo, Detect, FileInfo, Kind, Route};
 use filume_ui::modules_ui::{self, Catalog, Finished, Installer};
 use filume_ui::widgets::{self, BtnKind};
@@ -45,48 +45,60 @@ fn circle_button(ui: &mut egui::Ui, icon: &str, tip: &str) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
 }
 
-/// Pinta o vaga-lume na cor do tema: troca o matiz, mantém luz e transparência.
-fn recolor(px: &[u8], seed: [u8; 3]) -> Vec<u8> {
-    fn hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
-        let max = r.max(g).max(b);
-        let min = r.min(g).min(b);
-        let d = max - min;
-        let h = if d == 0.0 {
-            0.0
-        } else if max == r {
-            60.0 * ((g - b) / d).rem_euclid(6.0)
-        } else if max == g {
-            60.0 * ((b - r) / d + 2.0)
-        } else {
-            60.0 * ((r - g) / d + 4.0)
-        };
-        (h, if max == 0.0 { 0.0 } else { d / max }, max)
+/// Botão de ícone tonal do M3 (36 px); `selected` = estado "ligado" (preenchido).
+fn tonal_icon(ui: &mut egui::Ui, icon: &str, tip: &str, selected: bool) -> egui::Response {
+    let p = theme::palette(ui.ctx());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let enabled = ui.is_enabled();
+    let (bg, fg) = if selected { (p.primary, p.on_primary) } else { (p.secondary_container, p.on_secondary_container) };
+    let (bg, fg) = if enabled { (bg, fg) } else { (theme::state_layer(p.text, 0.10), theme::state_layer(p.text, 0.38)) };
+    ui.painter().circle_filled(rect.center(), 18.0, bg);
+    ui.painter().circle_filled(rect.center(), 18.0, theme::state_layer(fg, hover * 0.10));
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon, font(18.0), fg);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+}
+
+/// Ícone temático (como os ícones temáticos do Material You): o ladrilho
+/// ganha os tons de `primary_container` e o vaga-lume os de `primary`,
+/// mantendo o degradê do fundo, o sombreado do inseto e o brilho do abdômen.
+/// `px` vem de `LOGO_THEMED_PNG` (canais separados, extraídos do logo).
+fn themed_logo(px: &[u8], p: &theme::Palette) -> Vec<u8> {
+    fn smooth(a: f32, b: f32, x: f32) -> f32 {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
     }
-    fn rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
-        let c = v * s;
-        let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
-        let m = v - c;
-        let (r, g, b) = match (h.rem_euclid(360.0) / 60.0) as u32 {
-            0 => (c, x, 0.0),
-            1 => (x, c, 0.0),
-            2 => (0.0, c, x),
-            3 => (0.0, x, c),
-            4 => (x, 0.0, c),
-            _ => (c, 0.0, x),
-        };
-        (r + m, g + m, b + m)
-    }
-    let (th, ts, _) = hsv(seed[0] as f32 / 255.0, seed[1] as f32 / 255.0, seed[2] as f32 / 255.0);
-    // o vaga-lume é dourado (~45°)
-    let shift = th - 45.0;
-    let sat = if ts < 0.15 { 0.15 } else { 1.0 };
+    let white = Color32::WHITE;
+    let black = Color32::BLACK;
+    // fundo com contraste suave; inseto bem destacado do fundo
+    let (bg_lo, bg_hi, fg_lo, fg_hi) = if p.dark {
+        (
+            theme::mix(p.primary_container, black, 0.30),
+            theme::mix(p.primary_container, p.primary, 0.12),
+            theme::mix(p.primary, black, 0.10),
+            theme::mix(p.primary, white, 0.45),
+        )
+    } else {
+        (
+            theme::mix(p.primary_container, p.primary, 0.10),
+            theme::mix(p.primary_container, white, 0.40),
+            theme::mix(p.primary, black, 0.30),
+            theme::mix(p.primary, white, 0.15),
+        )
+    };
+    let glow_col = if p.dark { theme::mix(p.primary, white, 0.85) } else { theme::mix(p.primary, white, 0.70) };
     let mut out = px.to_vec();
     for c in out.chunks_exact_mut(4) {
-        let (h, s, v) = hsv(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0);
-        let (r, g, b) = rgb(h + shift, s * sat, v);
-        c[0] = (r * 255.0).round() as u8;
-        c[1] = (g * 255.0).round() as u8;
-        c[2] = (b * 255.0).round() as u8;
+        let lb = c[0] as f32 / 255.0;
+        let lg = c[1] as f32 / 255.0;
+        let m = c[2] as f32 / 255.0;
+        let bg = theme::mix(bg_lo, bg_hi, lb);
+        let fg = theme::mix(fg_lo, fg_hi, smooth(0.40, 0.85, lg));
+        let fg = theme::mix(fg, glow_col, smooth(0.84, 0.96, lg));
+        let o = theme::mix(bg, fg, m);
+        c[0] = o.r();
+        c[1] = o.g();
+        c[2] = o.b();
     }
     out
 }
@@ -178,9 +190,11 @@ struct Hub {
     /// Frase de boas-vindas (sorteada a cada abertura).
     greeting: String,
     /// Logo recolorido para a cor do tema (semente, textura).
-    logo_tinted: Option<([u8; 3], egui::TextureHandle)>,
-    /// Atalhos na pasta FiLume do menu Iniciar.
-    start_menu: bool,
+    logo_tinted: Option<(([u8; 3], bool), egui::TextureHandle)>,
+    /// Fixado no menu Iniciar, por app ("central" = a própria central).
+    pins: std::collections::HashMap<String, bool>,
+    /// Desinstalação aguardando confirmação: (módulo, nome do app).
+    confirm_remove: Option<(String, String)>,
 }
 
 struct Engines {
@@ -212,12 +226,11 @@ impl Hub {
             want_install: None,
             greeting: greeting(),
             logo_tinted: None,
-            start_menu: core::start_menu_state(),
+            pins: Default::default(),
+            confirm_remove: None,
         };
         // a pasta do FiLume portátil pode ter mudado: refaz os atalhos
-        if hub.start_menu {
-            let _ = core::start_menu(true);
-        }
+        core::start_menu_sync();
         hub.catalog.auto_check(ctx);
         if !args.is_empty() {
             hub.import(args);
@@ -272,9 +285,7 @@ impl Hub {
         }
         self.catalog.reload_installed();
         self.refresh();
-        if self.start_menu {
-            let _ = core::start_menu(true);
-        }
+        core::start_menu_sync();
     }
 
     /// Acompanha a verificação e as instalações em segundo plano.
@@ -309,9 +320,8 @@ impl Hub {
             }
             self.catalog.reload_installed();
             self.refresh();
-            if self.start_menu {
-                let _ = core::start_menu(true);
-            }
+            // apps recém-instalados entram fixados no menu Iniciar
+            core::start_menu_sync();
             // os arquivos aguardando podem ter ganhado um app
             for q in &mut self.pending {
                 if q.choice == SYSTEM || q.choice == SKIP {
@@ -634,17 +644,18 @@ impl Hub {
         if prefs.accent == "firefly" {
             return self.logo.clone();
         }
-        let seed = prefs.seed();
+        let p = theme::palette(ctx);
+        let key = (prefs.seed(), p.dark);
         if let Some((s, t)) = &self.logo_tinted {
-            if *s == seed {
+            if *s == key {
                 return Some(t.clone());
             }
         }
-        let img = core::Image::load_memory(filume_ui::LOGO_PNG).ok()?;
-        let px = recolor(img.pixels(), seed);
+        let img = core::Image::load_memory(filume_ui::LOGO_THEMED_PNG).ok()?;
+        let px = themed_logo(img.pixels(), &p);
         let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &px);
         let tex = ctx.load_texture("logo-tinted", ci, egui::TextureOptions::LINEAR);
-        self.logo_tinted = Some((seed, tex.clone()));
+        self.logo_tinted = Some((key, tex.clone()));
         Some(tex)
     }
 
@@ -669,8 +680,7 @@ impl Hub {
             ui.vertical(|ui| {
                 ui.set_width(drop_w);
                 let frame = egui::Frame::new()
-                    .fill(theme::mix(p.surface, p.primary_container, 0.08))
-                    .stroke(Stroke::new(1.0_f32, p.outline_soft))
+                    .fill(theme::mix(p.surface_high, p.primary_container, 0.22))
                     .corner_radius(CornerRadius::same(24));
                 clicked = frame.show(ui, |ui| widgets::drop_zone(ui, h - 2.0, "Clique ou arraste arquivos aqui.", "").clicked()).inner;
                 ui.add_space(8.0);
@@ -705,8 +715,7 @@ impl Hub {
         let mut reopen = None;
         let mut all = false;
         egui::Frame::new()
-            .fill(theme::mix(p.bg, p.surface_high, 0.5))
-            .stroke(Stroke::new(1.0_f32, p.outline_soft))
+            .fill(p.surface_high)
             .corner_radius(CornerRadius::same(24))
             .inner_margin(egui::Margin::symmetric(16, 14))
             .show(ui, |ui| {
@@ -781,10 +790,11 @@ impl Hub {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 self.check_button(ui);
-                let (icon, tip) = if self.start_menu {
-                    (icons::PINNED_OFF, "Tirar os apps do menu Iniciar")
+                let all = self.all_pinned();
+                let (icon, tip) = if all {
+                    (icons::PINNED_OFF, "Desafixar a central e os apps do menu Iniciar")
                 } else {
-                    (icons::PINNED, "Adicionar os apps ao menu Iniciar (pasta FiLume)")
+                    (icons::PINNED, "Fixar a central e os apps instalados no menu Iniciar (pasta FiLume)")
                 };
                 let r = ui.add_enabled_ui(cfg!(windows), |ui| circle_button(ui, icon, tip)).inner;
                 if r.clicked() {
@@ -793,19 +803,37 @@ impl Hub {
             });
         });
         if toggle_menu {
-            let on = !self.start_menu;
-            match core::start_menu(on) {
-                Ok(n) => {
-                    self.start_menu = on;
-                    if on {
-                        self.toasts.success(format!("{n} atalho(s) na pasta FiLume do menu Iniciar"));
-                    } else {
-                        self.toasts.info("Atalhos removidos do menu Iniciar");
-                    }
+            let on = !self.all_pinned();
+            let ids: Vec<Option<String>> = std::iter::once(None).chain(self.apps.iter().filter(|a| a.available).map(|a| Some(a.id.clone()))).collect();
+            let mut err = None;
+            for id in &ids {
+                if let Err(e) = self.set_pin(id.as_deref(), on) {
+                    err = Some(e);
                 }
-                Err(e) => self.toasts.error(e),
+            }
+            match err {
+                Some(e) => self.toasts.error(e),
+                None if on => self.toasts.success("Central e apps fixados na pasta FiLume do menu Iniciar"),
+                None => self.toasts.info("Atalhos removidos do menu Iniciar"),
             }
         }
+    }
+
+    /// Fixado no menu Iniciar? (preferência; fixado por padrão)
+    fn pinned(&mut self, id: Option<&str>) -> bool {
+        let key = id.unwrap_or("central").to_string();
+        *self.pins.entry(key).or_insert_with(|| core::start_menu_wanted(id))
+    }
+
+    fn all_pinned(&mut self) -> bool {
+        let ids: Vec<String> = self.apps.iter().filter(|a| a.available).map(|a| a.id.clone()).collect();
+        self.pinned(None) && ids.iter().all(|i| self.pinned(Some(i)))
+    }
+
+    fn set_pin(&mut self, id: Option<&str>, on: bool) -> core::Result<()> {
+        let r = core::start_menu_pin(id, on);
+        self.pins.insert(id.unwrap_or("central").to_string(), core::start_menu_wanted(id));
+        r
     }
 
     fn check_button(&mut self, ui: &mut egui::Ui) {
@@ -831,14 +859,16 @@ impl Hub {
         let p = theme::palette(ui.ctx());
         let apps = self.apps.clone();
         let updates: Vec<String> = self.catalog.updates().into_iter().map(|m| m.id).collect();
+        let busy = self.installer.busy();
         let mut want: Option<&'static str> = None;
-        let mut remove: Option<&'static str> = None;
+        let mut remove: Option<(String, String)> = None;
+        let mut pin: Option<(String, bool)> = None;
         let gap = 16.0;
-        let min_w = 250.0;
+        let min_w = 272.0;
         let banner_h = 124.0;
-        // banner + ícone/nome + até duas linhas de descrição, sem sobra embaixo
-        let card_h = banner_h + 14.0 + 42.0 + 10.0 + 34.0 + 14.0;
-        let cols = ((ui.available_width() + gap) / (min_w + gap)).floor().clamp(1.0, 4.0) as usize;
+        // banner + ícone/nome + duas linhas de descrição + botões, sem sobra embaixo
+        let card_h = banner_h + 14.0 + 42.0 + 10.0 + 34.0 + 12.0 + 36.0 + 16.0;
+        let cols = ((ui.available_width() + gap) / (min_w + gap)).floor().clamp(1.0, 5.0) as usize;
         let card_w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
         for row in apps.chunks(cols) {
             ui.horizontal(|ui| {
@@ -848,25 +878,20 @@ impl Hub {
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
-                    let hover = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+                    // foco pelo cartão todo (os botões de dentro não "apagam" a animação)
+                    let over = ui.rect_contains_pointer(rect);
+                    let hover = ui.ctx().animate_bool_with_time(resp.id, over, 0.15);
                     let accent = theme::rgb(app.accent);
                     let module = modules::module_for_app(&app.id);
                     let installable = !app.available && module.is_some();
                     let dim = !app.available && !installable;
-                    let painter = ui.painter_at(rect.expand(2.0));
-                    // superfície + estado de foco (M3)
-                    painter.rect(
-                        rect,
-                        CornerRadius::same(20),
-                        theme::mix(p.bg, p.surface_high, 0.55 + hover * 0.25),
-                        Stroke::new(1.0_f32, theme::mix(p.outline_soft, accent, hover * 0.5)),
-                        StrokeKind::Inside,
-                    );
-                    let banner = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), banner_h)).shrink(1.0);
-                    let anim = banner::Anim::read(ui.ctx(), resp.id, resp.hovered());
+                    let painter = ui.painter_at(rect);
+                    // cartão preenchido do M3: sem contorno, a camada de estado marca o foco
+                    painter.rect_filled(rect, CornerRadius::same(20), p.surface_high);
+                    painter.rect_filled(rect, CornerRadius::same(20), theme::state_layer(p.text, hover * 0.06));
+                    let banner = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), banner_h));
+                    let anim = banner::Anim::read(ui.ctx(), resp.id, over);
                     banner::paint(&painter, banner, &app.id, app_icon(&app.id), accent, &p, dim, anim);
-                    // divisor discreto
-                    painter.hline(rect.x_range().shrink(1.0), rect.top() + banner_h, Stroke::new(1.0_f32, p.outline_soft));
 
                     let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + 16.0, rect.top() + banner_h + 14.0), Vec2::splat(42.0));
                     match self.app_logo(&app.id) {
@@ -880,33 +905,72 @@ impl Hub {
                         }
                         None => {
                             let a = if dim { 0.5 } else { 1.0 };
-                            painter.rect_filled(icon_rect, CornerRadius::same(13), theme::mix(p.surface_high, accent, 0.22 * a));
+                            painter.rect_filled(icon_rect, CornerRadius::same(13), theme::mix(p.surface_highest, accent, 0.22 * a));
                             painter.text(icon_rect.center(), Align2::CENTER_CENTER, app_icon(&app.id), font(22.0), theme::mix(p.text_muted, accent, a));
                         }
                     }
                     let tx = icon_rect.right() + 12.0;
                     painter.text(egui::pos2(tx, icon_rect.top() + 11.0), Align2::LEFT_CENTER, &app.name, font_semibold(16.0), if dim { p.text_muted } else { p.text });
                     let has_update = app.available && module.is_some_and(|m| updates.iter().any(|u| u == m));
+                    let size = module.and_then(|m| self.catalog.module(m)).map(|m| modules::human_size(m.size));
                     let (status, col) = if has_update {
                         ("Atualização disponível".to_string(), p.primary)
                     } else if app.available {
                         ("Instalado".to_string(), p.success)
                     } else if installable {
-                        let size = module.and_then(|m| self.catalog.module(m)).map(|m| format!(" · {}", modules::human_size(m.size))).unwrap_or_default();
-                        (format!("Disponível para baixar{size}"), theme::mix(p.text, accent, 0.6))
+                        (size.as_ref().map(|s| format!("Disponível · {s}")).unwrap_or_else(|| "Disponível para baixar".into()), p.text_muted)
                     } else {
                         ("Em breve".to_string(), p.text_muted)
                     };
                     painter.text(egui::pos2(tx, icon_rect.top() + 31.0), Align2::LEFT_CENTER, status, font(12.5), col);
                     let desc_rect = egui::Rect::from_min_max(
                         egui::pos2(rect.left() + 16.0, icon_rect.bottom() + 10.0),
-                        egui::pos2(rect.right() - 16.0, rect.bottom() - 10.0),
+                        egui::pos2(rect.right() - 16.0, icon_rect.bottom() + 44.0),
                     );
                     let job = egui::text::LayoutJob {
                         wrap: egui::text::TextWrapping { max_width: desc_rect.width(), max_rows: 2, break_anywhere: false, overflow_character: Some('…') },
                         ..egui::text::LayoutJob::simple(app.tagline.clone(), font(13.0), p.text_muted, desc_rect.width())
                     };
                     painter.galley(desc_rect.min, painter.layout_job(job), p.text_muted);
+
+                    // botões: Instalar / Desinstalar (+ Atualizar) e Fixar no menu Iniciar
+                    let row_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 16.0, rect.bottom() - 16.0 - 36.0), egui::pos2(rect.right() - 16.0, rect.bottom() - 16.0));
+                    let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(row_rect).layout(Layout::left_to_right(Align::Center)));
+                    bar.spacing_mut().item_spacing.x = 8.0;
+                    if app.available {
+                        if has_update {
+                            if widgets::button_sized(&mut bar, BtnKind::Filled, Some(icons::DOWNLOAD_SIMPLE), "Atualizar", 36.0, !busy).clicked() {
+                                want = module;
+                            }
+                            let r = bar.add_enabled_ui(!busy && module.is_some(), |ui| tonal_icon(ui, icons::TRASH, "Desinstalar", false)).inner;
+                            if r.clicked() {
+                                remove = module.map(|m| (m.to_string(), app.name.clone()));
+                            }
+                        } else if widgets::button_sized(&mut bar, BtnKind::Tonal, Some(icons::TRASH), "Desinstalar", 36.0, !busy && module.is_some()).clicked() {
+                            remove = module.map(|m| (m.to_string(), app.name.clone()));
+                        }
+                        bar.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let on = self.pinned(Some(&app.id));
+                            let tip = if !cfg!(windows) {
+                                "Fixar no menu Iniciar (só no Windows)"
+                            } else if on {
+                                "Fixado no menu Iniciar — clique para desafixar"
+                            } else {
+                                "Fixar no menu Iniciar"
+                            };
+                            let r = ui.add_enabled_ui(cfg!(windows), |ui| tonal_icon(ui, if on { icons::PINNED } else { icons::PINNED_OFF }, tip, on)).inner;
+                            if r.clicked() {
+                                pin = Some((app.id.clone(), !on));
+                            }
+                        });
+                    } else if installable {
+                        let label = if busy { "Aguarde…" } else { "Instalar" };
+                        if widgets::button_sized(&mut bar, BtnKind::Filled, Some(icons::DOWNLOAD_SIMPLE), label, 36.0, !busy).clicked() {
+                            want = module;
+                        }
+                    } else {
+                        widgets::button_sized(&mut bar, BtnKind::Tonal, Some(icons::CLOCK_COUNTER_CLOCKWISE), "Em breve", 36.0, false);
+                    }
 
                     let resp = if app.available {
                         resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("Abrir o {}", app.name))
@@ -915,27 +979,15 @@ impl Hub {
                     } else {
                         resp.on_hover_text("Este app do ecossistema ainda está a caminho")
                     };
-                    if app.available && module.is_some() {
-                        resp.context_menu(|ui| {
-                            if has_update && widgets::menu_item(ui, icons::DOWNLOAD_SIMPLE, "Atualizar").clicked() {
-                                want = module;
-                                ui.close();
-                            }
-                            if widgets::menu_item(ui, icons::TRASH, "Remover").clicked() {
-                                remove = module;
-                                ui.close();
-                            }
-                        });
-                    }
                     if resp.clicked() {
                         if app.available {
                             match core::launch_app(&app.id, &[]) {
                                 Ok(()) => self.toasts.success(format!("Abrindo o {}", app.name)),
                                 Err(e) => self.toasts.error(e),
                             }
-                        } else if installable {
+                        } else if installable && !busy {
                             want = module;
-                        } else {
+                        } else if dim {
                             self.toasts.info(format!("{} ainda não foi lançado — em breve no ecossistema FiLume.", app.name));
                         }
                     }
@@ -947,8 +999,49 @@ impl Hub {
         if let Some(m) = want {
             self.install(&ui.ctx().clone(), m);
         }
-        if let Some(m) = remove {
-            self.uninstall(m);
+        if let Some(r) = remove {
+            self.confirm_remove = Some(r);
+        }
+        if let Some((id, on)) = pin {
+            let name = self.apps.iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_default();
+            match self.set_pin(Some(&id), on) {
+                Ok(()) if on => self.toasts.success(format!("{name} fixado no menu Iniciar")),
+                Ok(()) => self.toasts.info(format!("{name} desafixado do menu Iniciar")),
+                Err(e) => self.toasts.error(e),
+            }
+        }
+    }
+
+    /// Confirmação antes de desinstalar um app pelo cartão.
+    fn confirm_remove_dialog(&mut self, ctx: &egui::Context) {
+        let Some((module, name)) = self.confirm_remove.clone() else { return };
+        let p = theme::palette(ctx);
+        let mut close = false;
+        let mut go = false;
+        let modal = egui::Modal::new(egui::Id::new("confirm-remove"))
+            .frame(widgets::dialog_frame(&p))
+            .backdrop_color(Color32::from_black_alpha(120))
+            .show(ctx, |ui| {
+                ui.set_width(widgets::modal_width(ctx, 420.0));
+                ui.label(RichText::new(icons::TRASH).font(font(26.0)).color(p.primary));
+                ui.add_space(8.0);
+                ui.label(widgets::title(&format!("Desinstalar o {name}?"), 22.0));
+                ui.add_space(6.0);
+                ui.label(widgets::muted(ui, "Os seus arquivos não são apagados. O atalho no menu Iniciar sai junto, e você pode instalar de novo quando quiser."));
+                widgets::dialog_actions(ui, |ui| {
+                    if widgets::button(ui, BtnKind::Filled, None, "Desinstalar").clicked() {
+                        go = true;
+                    }
+                    if widgets::button(ui, BtnKind::Text, None, "Cancelar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if go {
+            self.confirm_remove = None;
+            self.uninstall(&module);
+        } else if close || modal.should_close() {
+            self.confirm_remove = None;
         }
     }
 
@@ -1056,18 +1149,22 @@ impl Hub {
             ui.label(RichText::new("Confirmação ao abrir").font(font(15.0)));
             ui.label(widgets::muted(ui, "Mostrar o aviso com o app escolhido antes de abrir cada tipo de arquivo."));
             ui.add_space(8.0);
-            egui::Grid::new("ask-grid").num_columns(4).spacing([14.0, 10.0]).show(ui, |ui| {
+            // duas colunas que dividem a largura do bloco (a grade alargava a seção)
+            ui.columns(2, |cols| {
                 for (i, k) in Kind::ALL.iter().enumerate() {
-                    let mut ask = core::settings::get_bool(&ask_key(*k), true);
-                    ui.label(RichText::new(kind_icon(*k)).font(font(18.0)).color(p.primary));
-                    ui.label(k.name());
-                    if widgets::switch(ui, &mut ask).changed() {
-                        let _ = core::settings::set_bool(&ask_key(*k), ask);
-                    }
-                    ui.label("");
-                    if i % 2 == 1 {
-                        ui.end_row();
-                    }
+                    let ui = &mut cols[i % 2];
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(36.0);
+                        let mut ask = core::settings::get_bool(&ask_key(*k), true);
+                        ui.label(RichText::new(kind_icon(*k)).font(font(18.0)).color(p.primary));
+                        ui.add(egui::Label::new(k.name()).truncate());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add_space(12.0);
+                            if widgets::switch(ui, &mut ask).changed() {
+                                let _ = core::settings::set_bool(&ask_key(*k), ask);
+                            }
+                        });
+                    });
                 }
             });
             ui.add_space(14.0);
@@ -1091,12 +1188,14 @@ impl Hub {
             }
             ok(ui, true, "Núcleo C++", modules::version_label(&core::version()));
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            // botão primeiro (da direita para a esquerda): o caminho é cortado antes
+            // dele e não alarga o bloco além da seção de Aparência
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let data = core::data_dir();
-                ui.add(egui::Label::new(widgets::muted(ui, &format!("Dados: {}", data.display()))).truncate());
                 if widgets::button_small(ui, BtnKind::Text, Some(icons::FOLDER_OPEN), "Abrir pasta").clicked() {
                     let _ = core::shell::open(&data);
                 }
+                ui.add(egui::Label::new(widgets::muted(ui, &format!("Dados: {}", data.display()))).truncate());
             });
         });
         self.options_open = open;
@@ -1345,13 +1444,13 @@ impl eframe::App for Hub {
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(p.layer)
-                    .stroke(Stroke::new(1.0_f32, p.outline_soft))
                     .corner_radius(CornerRadius::same(28))
                     .inner_margin(egui::Margin::symmetric(32, 22))
                     .show(ui, |ui| {
                         ui.set_min_size(ui.available_size());
                         egui::ScrollArea::vertical().id_salt(("page", self.page as u8)).auto_shrink([false, false]).show(ui, |ui| {
-                            ui.set_max_width((ui.available_width() - 14.0).min(1100.0));
+                            // ocupa toda a largura (sem sobra à direita em tela cheia)
+                            ui.set_max_width(ui.available_width() - 14.0);
                             match self.page {
                                 Page::Home => self.home(ui),
                                 Page::Apps => self.apps_page(ui),
@@ -1365,6 +1464,7 @@ impl eframe::App for Hub {
         self.confirm_dialog(ctx);
         self.options(ctx);
         self.installer.show(ctx);
+        self.confirm_remove_dialog(ctx);
         filume_ui::drop_overlay(ctx, "Solte para importar no FiLume");
         self.toasts.show(ctx);
     }

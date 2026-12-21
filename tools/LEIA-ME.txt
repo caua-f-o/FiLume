@@ -83,8 +83,8 @@ Instalados pela central (cartões em Apps):
 
 APPS, COMPONENTES E ATUALIZAÇÕES
 --------------------------------
-  * Instalar um app: na central, clique no cartão do app ("Disponível para
-    baixar"), em Início ou em Apps. A central mostra o que será baixado
+  * Instalar um app: botão "Instalar" no cartão do app (Início ou Apps).
+    A central mostra o que será baixado
     (o app e os motores de que ele precisa), o tamanho e o espaço em disco.
     Ao importar um arquivo de um app que ainda não está instalado, o aviso
     de abertura oferece "Instalar o FiPDF/FiPlay/FiIMG". O FiMotion não abre
@@ -96,14 +96,15 @@ APPS, COMPONENTES E ATUALIZAÇÕES
     for atualizada, aparece "Reiniciar o FiLume". O botão "Procurar
     atualizações" confere na hora.
   * Motores e extras ficam em Apps › Complementos e componentes.
-  * Remover: clique com o botão direito no cartão do app › Remover; motores
+  * Remover: botão "Desinstalar" no cartão do app (pede confirmação); motores
     em Apps › Complementos e componentes › Remover (um motor usado por um
     app instalado só pode ser removido depois do app).
-  * Menu Iniciar: o botão redondo com o alfinete, ao lado de "Procurar
-    atualizações", cria a pasta "FiLume" no menu Iniciar com a central e os
-    apps instalados (clique de novo para tirar). Como o FiLume é portátil,
-    os atalhos são refeitos sozinhos se a pasta do FiLume mudar de lugar,
-    e acompanham os apps que você instala ou remove.
+  * Menu Iniciar: cada app instalado entra já fixado na pasta "FiLume" do
+    menu Iniciar (a central também). O alfinete no cartão fixa ou desafixa
+    só aquele app; o botão redondo ao lado de "Procurar atualizações" fixa
+    ou desafixa todos de uma vez. A escolha fica guardada. Como o FiLume é
+    portátil, os atalhos são refeitos sozinhos se a pasta do FiLume mudar
+    de lugar, e saem quando o app é desinstalado.
   * Segurança: os downloads só vêm das versões publicadas no GitHub do
     FiLume, por HTTPS. Cada pacote tem tamanho e soma SHA-256 conferidos
     antes de instalar, e cada arquivo é conferido ao descompactar; um

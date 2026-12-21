@@ -362,6 +362,8 @@ extern "C" {
     pub fn fl_shell_verb_set(exts: *const c_char, verb: *const c_char, label: *const c_char, exe_path: *const c_char, on: i32) -> i32;
     pub fn fl_start_menu(on: i32) -> i32;
     pub fn fl_start_menu_state() -> i32;
+    pub fn fl_start_menu_link(app_id: *const c_char, on: i32) -> i32;
+    pub fn fl_start_menu_link_state(app_id: *const c_char) -> i32;
     pub fn fl_shell_verb_state(ext: *const c_char, verb: *const c_char, exe_path: *const c_char) -> i32;
 
     pub fn fl_image_compose(w: i32, h: i32, n: i32, imgs: *const *const FlImage, rects: *const i32, gray: i32) -> *mut FlImage;

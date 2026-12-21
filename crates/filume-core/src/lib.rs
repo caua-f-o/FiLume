@@ -347,6 +347,49 @@ pub fn start_menu_state() -> bool {
     unsafe { ffi::fl_start_menu_state() == 1 }
 }
 
+/// Chave da preferência "fixado no menu Iniciar" (`None` = central).
+fn pin_key(app: Option<&str>) -> String {
+    format!("startmenu.{}", app.unwrap_or("central"))
+}
+
+/// O usuário quer este app no menu Iniciar? Fixado por padrão.
+pub fn start_menu_wanted(app: Option<&str>) -> bool {
+    settings::get_bool(&pin_key(app), true)
+}
+
+/// Fixa ou desafixa um atalho (central ou app) e lembra a escolha.
+/// Um app não instalado só guarda a preferência.
+pub fn start_menu_pin(app: Option<&str>, on: bool) -> Result<()> {
+    settings::set_bool(&pin_key(app), on)?;
+    let id = to_c(app.unwrap_or(""));
+    if unsafe { ffi::fl_start_menu_link(id.as_ptr(), on as i32) } < 0 {
+        return Err(last_error());
+    }
+    Ok(())
+}
+
+/// O atalho existe agora no menu Iniciar?
+pub fn start_menu_pinned(app: Option<&str>) -> bool {
+    let id = to_c(app.unwrap_or(""));
+    unsafe { ffi::fl_start_menu_link_state(id.as_ptr()) == 1 }
+}
+
+/// Deixa o menu Iniciar igual às preferências: refaz os atalhos dos apps
+/// instalados que estão fixados (o FiLume é portátil e pode ter mudado de
+/// pasta) e tira os dos desafixados ou removidos. Só no Windows.
+pub fn start_menu_sync() {
+    if !cfg!(windows) {
+        return;
+    }
+    let central = to_c("");
+    unsafe { ffi::fl_start_menu_link(central.as_ptr(), start_menu_wanted(None) as i32) };
+    for a in apps() {
+        let id = to_c(&a.id);
+        let on = a.available && start_menu_wanted(Some(&a.id));
+        unsafe { ffi::fl_start_menu_link(id.as_ptr(), on as i32) };
+    }
+}
+
 pub fn launch_app(id: &str, paths: &[PathBuf]) -> Result<()> {
     let id_c = to_c(id);
     let owned: Vec<CString> = paths.iter().map(|p| path_c(p)).collect::<Result<_>>()?;

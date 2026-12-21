@@ -54,12 +54,15 @@ pub fn show(ctx: &egui::Context, open: &mut bool, app_name: &str, app_section: i
 
 fn section(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str, body: &mut dyn FnMut(&mut egui::Ui)) {
     let p = theme::palette(ui.ctx());
+    // todas as seções com a mesma largura, mesmo que algo dentro tente alargar
+    let inner_w = (ui.available_width() - 40.0).max(0.0);
     egui::Frame::new()
         .fill(p.surface)
         .corner_radius(CornerRadius::same(24))
         .inner_margin(egui::Margin::same(20))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon).font(font(20.0)).color(p.primary));
                 ui.label(widgets::title(title, 17.0));
