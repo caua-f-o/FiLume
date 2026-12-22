@@ -48,7 +48,7 @@ const AppDef kApps[] = {
      bit(FL_KIND_AUDIO), 0x4CC38A, false},
     {"filume.docs", "FiLume Docs", "Documentos, planilhas e apresentações · nome provisório", "FiLume_Docs.exe",
      bit(FL_KIND_DOCUMENT) | bit(FL_KIND_SPREADSHEET) | bit(FL_KIND_PRESENTATION), 0x4F8EF7, false},
-    {"filume.text", "FiLume Texto", "Editor de texto e código · nome provisório", "FiLume_Text.exe",
+    {"filume.text", "FiTXT", "Textos, Markdown, código e dados", "FiTXT.exe",
      bit(FL_KIND_TEXT), 0x9FB2A8, false},
     {"filume.archive", "FiLume Pacotes", "Arquivos compactados · nome provisório", "FiLume_Archive.exe",
      bit(FL_KIND_ARCHIVE), 0xE3B341, false},

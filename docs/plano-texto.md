@@ -1,6 +1,8 @@
 # Plano: arquivos de texto (TXT, Markdown, código, dados, logs)
 
-Situação: a central já reconhece esses tipos (`FL_KIND_TEXT`) e reserva o app "FiLume Texto" (nome provisório). Nada está implementado.
+Situação: o app se chama **FiTXT** (`apps/filume-txt`). A T0 está pronta e espera a medida no Windows. Ainda não entra no pacote nem na central ("em breve").
+
+Decidido pelo autor: nome FiTXT; CSV em tabela só de leitura até existir o app de planilhas; arquivo novo abre em aba da janela aberta.
 
 ## Decisão
 
@@ -105,8 +107,18 @@ Cada fase termina com testes, LEIA-ME e pacote. T0 e T1 já formam um app utiliz
 - **Editor próprio dá trabalho nos detalhes**: seleção, acentos (IME), leitor de tela. T1 é a fase mais longa.
 - **Windows**: nada pode ser medido aqui; depende dos testes do autor.
 
-## A decidir
+## T0: o que foi feito
 
-1. Nome definitivo do app.
-2. CSV: aceitar a tabela de leitura até existir o app de planilhas?
-3. Arquivo novo em aba da janela aberta (recomendado) ou em janela própria?
+- Executável próprio, sem `filume-core` nem `filume-ui`: 9,8 MB no Windows (os outros têm de 22 a 36 MB). Para a T1, o tema e a moldura precisam sair do `filume-ui` para uma parte leve, sem puxar o núcleo.
+- Só leitura: começo do arquivo primeiro, resto em segundo plano; UTF-8, UTF-16 (com e sem BOM) e Windows-1252; linhas e colunas virtualizadas; rolagem em f64.
+- Acima de 1 GB mostra só os primeiros 64 MB (o modo por partes é da T4).
+- "Medir abertura" compara OpenGL, DirectX 12 e uma janela pura do Windows (GDI), que mostra o mínimo possível.
+
+Medido no Linux com placa simulada (não vale como número do Windows):
+
+| | Texto na tela, 100 KB | 200 MB: texto na tela | 200 MB: arquivo todo | Por quadro |
+|---|---|---|---|---|
+| OpenGL | 71 ms | 97 ms | 268 ms | 1,6 ms |
+| wgpu (Vulkan) | 93 ms | 112 ms | 244 ms | 2,2 ms |
+
+A decidir com os números do Windows: qual modo de desenho fica (sem o outro o executável diminui) e se vale mostrar o texto por GDI enquanto a placa de vídeo inicia.

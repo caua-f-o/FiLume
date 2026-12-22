@@ -1,0 +1,29 @@
+#include <winver.h>
+// ícone provisório (o do ecossistema) até existir o do FiTXT
+1 ICON "../../assets/filume.ico"
+1 24 "app.manifest"
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041604B0"
+    BEGIN
+      VALUE "CompanyName", "FiLume"
+      VALUE "FileDescription", "FiTXT"
+      VALUE "FileVersion", "1.0.0"
+      VALUE "InternalName", "FiTXT"
+      VALUE "OriginalFilename", "FiTXT.exe"
+      VALUE "ProductName", "FiTXT"
+      VALUE "ProductVersion", "1.0.0"
+      VALUE "LegalCopyright", "Copyright (C) 2026 FiLume"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0416, 1200
+  END
+END
