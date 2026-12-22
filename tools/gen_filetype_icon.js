@@ -43,6 +43,8 @@ const TYPES = {
       'M11 15v6h1a2 2 0 0 0 2 -2v-2a2 2 0 0 0 -2 -2h-1z',
     ],
   },
+  // linhas de texto no lugar da sigla: vale para TXT, código e dados
+  text: { color: '#5F7A6C', letters: ['M5.5 13.5h14', 'M5.5 18h14', 'M5.5 22.5h8'] },
 };
 
 // Formatos de vídeo: [extensão, sigla, cor]. A ordem é a mesma de VIDEO_TYPES

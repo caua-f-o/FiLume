@@ -10,25 +10,28 @@ build = "build.rs"
 name = "FiTXT"
 path = "src/main.rs"
 
-# De propósito sem filume-core nem filume-ui: o executável precisa abrir rápido
-# e não pode carregar PDFium, conversores e motores de mídia.
+# Janela sem placa de vídeo e sem eframe: é isso que faz abrir rápido. Do
+# filume-core e do filume-ui só entra no executável o que é usado.
 [dependencies]
-# OpenGL (comparação da T0)
-eframe = { version = "=0.33.0", default-features = false, features = ["glow", "accesskit", "x11"] }
-# janela sem placa de vídeo
+filume-core.workspace = true
+filume-ui.workspace = true
+egui.workspace = true
 egui-winit = { version = "=0.33.0", default-features = false, features = ["accesskit", "clipboard", "links", "x11"] }
 winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
 accesskit_winit = { version = "0.29", default-features = false }
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen"] }
-egui = { version = "=0.33.0", default-features = false }
+raw-window-handle = "0.6"
 ropey = { version = "1.6", default-features = false, features = ["cr_lines", "simd"] }
 encoding_rs = "0.8"
 chardetng = "1"
+regex = "1"
+unicode-segmentation = "1"
+unicode-width = "0.2"
 rfd.workspace = true
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61"
-features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"]
+features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading"]
 
 [build-dependencies]
 embed-resource = "3"

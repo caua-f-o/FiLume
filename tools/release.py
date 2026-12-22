@@ -50,6 +50,8 @@ MODULES = [
      ["FiIMG.exe"]),
     ("ficonv", "FiTo", "app", "Converta vídeos, músicas, imagens, PDFs, documentos do Office, apresentações, livros (EPUB e MOBI), legendas, textos, planilhas e compactados entre formatos, com segurança: cada arquivo é convertido isolado e o original não muda.", ["engine-ffmpeg", "engine-naps2", "engine-heif"], "FiTo.exe", ["FiConverter.exe"],
      ["FiTo.exe", "licenses/LICENCA-libwebp"]),
+    ("fitxt", "FiTXT", "app", "Leia e edite textos, código e dados: abre rápido, guarda rascunho e mantém a codificação do arquivo.", [], "FiTXT.exe", [],
+     ["FiTXT.exe"]),
     ("engine-naps2", "Motor de PDF e digitalização", "engine", "NAPS2 e PDFium: abrir e gerar PDFs, digitalizar, OCR (português incluído) e e-mail.", [], "", [],
      ["engines/naps2/", "licenses/NAPS2-LICENSE.txt", "licenses/PDFium-LICENSE.txt", "licenses/Tesseract-tessdata-LICENCA.txt"]),
     ("engine-heif", "Suporte a HEIC/HEIF", "engine", "Abre fotos HEIC/HEIF (iPhone e outros).", [], "", [],

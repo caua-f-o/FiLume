@@ -17,7 +17,7 @@ pub fn elapsed() -> Duration {
     T0.get().map(|t| t.elapsed()).unwrap_or_default()
 }
 
-/// Quem mede passa a hora do pedido; no uso normal vale a criação do processo.
+/// Num teste, `FITXT_LAUNCH` traz a hora do pedido; no uso normal vale a criação do processo.
 fn since_launch() -> Option<Duration> {
     if let Some(ns) = std::env::var("FITXT_LAUNCH").ok().and_then(|v| v.parse::<u64>().ok()) {
         return SystemTime::now().duration_since(UNIX_EPOCH + Duration::from_nanos(ns)).ok().filter(|d| d.as_secs() < 60);
@@ -46,13 +46,4 @@ fn process_age() -> Option<Duration> {
 #[cfg(not(windows))]
 fn process_age() -> Option<Duration> {
     None
-}
-
-/// Espera o sistema compor o quadro já entregue: a partir daqui está na tela.
-pub fn wait_composed() {
-    #[cfg(windows)]
-    // SAFETY: sem parâmetros; só espera a próxima composição.
-    unsafe {
-        windows_sys::Win32::Graphics::Dwm::DwmFlush();
-    }
 }

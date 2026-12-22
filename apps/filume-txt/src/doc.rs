@@ -2,34 +2,34 @@
 //! (para a primeira tela sair logo) e o resto é decodificado em blocos direto
 //! para a estrutura de edição (ropey), sem guardar uma segunda cópia inteira.
 
+use crate::save::{self, Format, Stamp};
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
 use ropey::{Rope, RopeBuilder};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 const FIRST: usize = 64 << 10;
 const BLOCK: usize = 1 << 20;
-/// Acima disto a T0 mostra só o começo (o modo por partes vem na T4).
+/// Acima disto só o começo é mostrado (o modo por partes vem na T4).
 pub const MAX_FULL: u64 = 1 << 30;
 const PARTIAL: u64 = 64 << 20;
 
 #[derive(Clone, Default)]
 pub struct Doc {
     pub text: Rope,
-    pub encoding: &'static str,
-    pub bytes: u64,
+    pub format: Format,
+    /// Como estava no disco quando foi lido.
+    pub stamp: Option<Stamp>,
+    /// Havia bytes que não existem na codificação: salvar perderia dados.
+    pub lossy: bool,
     /// Já está tudo na memória (ou o pedaço permitido).
     pub complete: bool,
     /// Arquivo maior que `MAX_FULL`: só o começo foi lido.
     pub truncated: bool,
     pub binary: bool,
     pub error: Option<String>,
-    /// Da ordem de abrir até o começo e até o fim da leitura.
-    pub first_in: Duration,
-    pub full_in: Duration,
 }
 
 pub struct Loader {
@@ -39,12 +39,13 @@ pub struct Loader {
 }
 
 impl Loader {
-    pub fn start(path: PathBuf) -> Loader {
+    /// `force`: codificação pedida pelo usuário, no lugar da detectada.
+    pub fn start(path: PathBuf, force: Option<&'static Encoding>) -> Loader {
         let slot = Arc::new(Mutex::new(None));
         let wake: Arc<Mutex<Option<egui::Context>>> = Arc::default();
         let (s, w, p) = (slot.clone(), wake.clone(), path.clone());
         std::thread::spawn(move || {
-            load(&p, &mut |d| {
+            load(&p, force, &mut |d| {
                 *s.lock().unwrap() = Some(d);
                 if let Some(c) = w.lock().unwrap().as_ref() {
                     c.request_repaint();
@@ -98,10 +99,9 @@ fn utf8_ok(b: &[u8]) -> bool {
     }
 }
 
-pub fn load(path: &Path, publish: &mut dyn FnMut(Doc)) {
-    let t0 = Instant::now();
-    if let Err(e) = try_load(path, t0, publish) {
-        publish(Doc { error: Some(e.to_string()), complete: true, encoding: "", ..Default::default() });
+pub fn load(path: &Path, force: Option<&'static Encoding>, publish: &mut dyn FnMut(Doc)) {
+    if let Err(e) = try_load(path, force, publish) {
+        publish(Doc { error: Some(e.to_string()), complete: true, ..Default::default() });
     }
 }
 
@@ -118,8 +118,12 @@ fn read_up_to(f: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
-fn try_load(path: &Path, t0: Instant, publish: &mut dyn FnMut(Doc)) -> std::io::Result<()> {
+fn try_load(path: &Path, force: Option<&'static Encoding>, publish: &mut dyn FnMut(Doc)) -> std::io::Result<()> {
     let mut f = File::open(path)?;
+    if f.metadata()?.is_dir() {
+        return Err(std::io::Error::other("é uma pasta"));
+    }
+    let stamp = save::stamp(path).ok();
     let bytes = f.metadata()?.len();
     let truncated = bytes > MAX_FULL;
     let limit = if truncated { PARTIAL } else { u64::MAX };
@@ -127,19 +131,23 @@ fn try_load(path: &Path, t0: Instant, publish: &mut dyn FnMut(Doc)) -> std::io::
     let mut head = vec![0u8; FIRST];
     let n = read_up_to(&mut f, &mut head)?;
     head.truncate(n);
-    let (mut enc, bom, binary) = sniff(&head);
-    if enc == UTF_8 && bom == 0 && !utf8_ok(&head) {
+    let (mut enc, mut bom, binary) = sniff(&head);
+    if let Some(e) = force {
+        bom = if e == enc { bom } else { 0 };
+        enc = e;
+    } else if enc == UTF_8 && bom == 0 && !utf8_ok(&head) {
         enc = guess(&head);
     }
+    let small = n < FIRST;
+    let mut lossy = false;
     let first = {
         let mut dec = enc.new_decoder_without_bom_handling();
         let mut s = String::with_capacity(dec.max_utf8_buffer_length(n).unwrap_or(n * 3));
-        let _ = dec.decode_to_string(&head[bom.min(n)..], &mut s, n < FIRST);
+        let (_, _, bad) = dec.decode_to_string(&head[bom.min(n)..], &mut s, small);
+        lossy |= bad && small;
         Rope::from_str(&s)
     };
-    let small = n < FIRST;
-    let first_in = t0.elapsed();
-    let base = Doc { text: first, encoding: enc.name(), bytes, complete: small, truncated, binary, error: None, first_in, full_in: first_in };
+    let base = Doc { text: first, format: Format { enc, bom: bom > 0 }, stamp, lossy, complete: small, truncated, binary, error: None };
     publish(base.clone());
     if small {
         return Ok(());
@@ -149,7 +157,8 @@ fn try_load(path: &Path, t0: Instant, publish: &mut dyn FnMut(Doc)) -> std::io::
     // se o UTF-8 falhar no meio, recomeça uma vez com a codificação deduzida ali
     let text = loop {
         f.seek(SeekFrom::Start(bom as u64))?;
-        let strict = enc == UTF_8 && bom == 0 && !binary;
+        let strict = enc == UTF_8 && bom == 0 && !binary && force.is_none();
+        lossy = false;
         let mut dec = enc.new_decoder_without_bom_handling();
         let mut b = RopeBuilder::new();
         let mut s = String::new();
@@ -163,6 +172,7 @@ fn try_load(path: &Path, t0: Instant, publish: &mut dyn FnMut(Doc)) -> std::io::
             s.clear();
             s.reserve(dec.max_utf8_buffer_length(k).unwrap_or(k * 3 + 16));
             let (_, _, bad) = dec.decode_to_string(&buf[..k], &mut s, last);
+            lossy |= bad;
             if bad && strict {
                 retry = Some(guess(&buf[..k]));
                 break;
@@ -177,7 +187,7 @@ fn try_load(path: &Path, t0: Instant, publish: &mut dyn FnMut(Doc)) -> std::io::
             None => break b.finish(),
         }
     };
-    publish(Doc { text, encoding: enc.name(), complete: true, full_in: t0.elapsed(), ..base });
+    publish(Doc { text, format: Format { enc, bom: bom > 0 }, lossy, complete: true, ..base });
     Ok(())
 }
 
@@ -189,7 +199,7 @@ mod tests {
         let p = std::env::temp_dir().join(format!("fitxt-teste-{}-{name}", std::process::id()));
         std::fs::write(&p, data).unwrap();
         let mut v = Vec::new();
-        load(&p, &mut |d| v.push(d));
+        load(&p, None, &mut |d| v.push(d));
         std::fs::remove_file(&p).unwrap();
         v
     }
@@ -214,7 +224,7 @@ mod tests {
         ] {
             let v = open(n, d);
             let l = v.last().unwrap();
-            assert_eq!((l.text.to_string().as_str(), l.encoding, l.complete), (t, e, true), "{n}");
+            assert_eq!((l.text.to_string().as_str(), l.format.enc.name(), l.complete), (t, e, true), "{n}");
             assert_eq!(l.text.len_lines(), 3);
         }
         assert!(open("vazio", b"").last().unwrap().complete);
@@ -236,14 +246,27 @@ mod tests {
         d.extend(encoding_rs::WINDOWS_1252.encode("última ação: não concluída\n").0.iter());
         let v = open("tarde", &d);
         let l = v.last().unwrap();
-        assert_eq!(l.encoding, "windows-1252");
+        assert_eq!(l.format.enc.name(), "windows-1252");
         assert_eq!(l.text.line(140_000).to_string(), "última ação: não concluída\n");
+    }
+
+    #[test]
+    fn forced_encoding_and_bad_bytes() {
+        let p = std::env::temp_dir().join(format!("fitxt-teste-{}-forcado", std::process::id()));
+        std::fs::write(&p, b"a\xE7\xE3o").unwrap();
+        for (force, text, lossy) in [(None, "ação", false), (Some(UTF_8), "a\u{FFFD}\u{FFFD}o", true), (Some(encoding_rs::IBM866), "aчуo", false)] {
+            let mut last = None;
+            load(&p, force, &mut |d| last = Some(d));
+            let d = last.unwrap();
+            assert_eq!((d.text.to_string().as_str(), d.lossy), (text, lossy));
+        }
+        std::fs::remove_file(&p).unwrap();
     }
 
     #[test]
     fn missing_file_is_an_error() {
         let mut v = Vec::new();
-        load(Path::new("/nao/existe.txt"), &mut |d| v.push(d));
+        load(Path::new("/nao/existe.txt"), None, &mut |d| v.push(d));
         assert!(v[0].error.is_some());
     }
 }

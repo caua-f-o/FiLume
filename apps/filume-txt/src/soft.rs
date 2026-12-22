@@ -1,5 +1,6 @@
 //! Janela sem placa de vídeo: winit + egui-winit, desenho por `raster` e
-//! entrega ao sistema por softbuffer (GDI no Windows). Substitui o eframe.
+//! entrega ao sistema por softbuffer (GDI no Windows). Substitui o eframe: no
+//! Windows, iniciar a placa custava mais do que todo o resto da abertura.
 
 use crate::raster::Raster;
 use egui::{ViewportBuilder, ViewportCommand, ViewportId, ViewportInfo};
@@ -12,10 +13,11 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::window::{Window, WindowId};
 
 pub trait SoftApp {
-    /// `cpu`: segundos de trabalho do quadro anterior, com o desenho.
-    fn ui(&mut self, ctx: &egui::Context, cpu: Option<f32>);
+    fn ui(&mut self, ctx: &egui::Context);
     fn clear(&self, ctx: &egui::Context) -> egui::Color32;
-    fn close(&mut self);
+    /// Pediram para fechar; `false` mantém a janela aberta.
+    fn can_close(&mut self) -> bool;
+    fn closed(&mut self);
 }
 
 enum Wake {
@@ -35,7 +37,6 @@ struct Live<A> {
     info: ViewportInfo,
     raster: Raster,
     app: A,
-    cpu: Option<f32>,
     shown: bool,
 }
 
@@ -47,9 +48,10 @@ struct Runner<A, F> {
     live: Option<Live<A>>,
     next: Option<Instant>,
     error: Option<String>,
+    done: bool,
 }
 
-pub fn run<A: SoftApp, F: FnOnce(&egui::Context) -> A>(builder: ViewportBuilder, make: F) -> Result<(), String> {
+pub fn run<A: SoftApp, F: FnOnce(&egui::Context, &Window) -> A>(builder: ViewportBuilder, make: F) -> Result<(), String> {
     let el = EventLoop::<Wake>::with_user_event().build().map_err(|e| e.to_string())?;
     let proxy = el.create_proxy();
     let ctx = egui::Context::default();
@@ -59,12 +61,12 @@ pub fn run<A: SoftApp, F: FnOnce(&egui::Context) -> A>(builder: ViewportBuilder,
             let _ = p.send_event(Wake::Repaint(at));
         }
     });
-    let mut r = Runner { ctx, builder, proxy, make: Some(make), live: None, next: None, error: None };
+    let mut r = Runner { ctx, builder, proxy, make: Some(make), live: None, next: None, error: None, done: false };
     el.run_app(&mut r).map_err(|e| e.to_string())?;
     r.error.map_or(Ok(()), Err)
 }
 
-impl<A: SoftApp, F: FnOnce(&egui::Context) -> A> Runner<A, F> {
+impl<A: SoftApp, F: FnOnce(&egui::Context, &Window) -> A> Runner<A, F> {
     fn create(&mut self, el: &ActiveEventLoop) -> Result<Live<A>, String> {
         let mut b = self.builder.clone().with_visible(false);
         if let (Some(m), Some(size)) = (el.primary_monitor().or_else(|| el.available_monitors().next()), b.inner_size) {
@@ -86,19 +88,22 @@ impl<A: SoftApp, F: FnOnce(&egui::Context) -> A> Runner<A, F> {
         let mut info = ViewportInfo::default();
         egui_winit::update_viewport_info(&mut info, &self.ctx, &window, true);
         let make = self.make.take().ok_or("janela recriada")?;
-        let app = make(&self.ctx);
-        Ok(Live { window, surface, state, info, raster: Raster::default(), app, cpu: None, shown: false })
+        let app = make(&self.ctx, &window);
+        Ok(Live { window, surface, state, info, raster: Raster::default(), app, shown: false })
     }
 
     fn frame(&mut self, el: &ActiveEventLoop) {
+        // o sistema ainda pode mandar pintar depois do encerramento
+        if self.done {
+            return;
+        }
         let Some(l) = &mut self.live else { return };
-        let t = Instant::now();
         egui_winit::update_viewport_info(&mut l.info, &self.ctx, &l.window, false);
         let mut input = l.state.take_egui_input(&l.window);
         input.viewports.insert(ViewportId::ROOT, l.info.clone());
         l.info.events.clear();
-        let (app, cpu) = (&mut l.app, l.cpu);
-        let out = self.ctx.run(input, |ctx| app.ui(ctx, cpu));
+        let app = &mut l.app;
+        let out = self.ctx.run(input, |ctx| app.ui(ctx));
         l.state.handle_platform_output(&l.window, out.platform_output);
         l.raster.update(&out.textures_delta);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -129,12 +134,27 @@ impl<A: SoftApp, F: FnOnce(&egui::Context) -> A> Runner<A, F> {
             }
         }
         l.raster.free(&out.textures_delta);
-        l.cpu = Some(t.elapsed().as_secs_f32());
         if let Some(v) = out.viewport_output.get(&ViewportId::ROOT) {
             let close = v.commands.iter().any(|c| matches!(c, ViewportCommand::Close));
-            egui_winit::process_viewport_commands(&self.ctx, &mut l.info, v.commands.iter().cloned(), &l.window, &mut Vec::new());
-            if close || l.info.close_requested() {
-                l.app.close();
+            let mut asked = Vec::new();
+            egui_winit::process_viewport_commands(&self.ctx, &mut l.info, v.commands.iter().cloned(), &l.window, &mut asked);
+            for a in asked {
+                use egui_winit::ActionRequested::*;
+                let e = match a {
+                    Cut => Some(egui::Event::Cut),
+                    Copy => Some(egui::Event::Copy),
+                    Paste => l.state.clipboard_text().map(|t| egui::Event::Paste(t.replace("\r\n", "\n"))),
+                    _ => None,
+                };
+                if let Some(e) = e {
+                    l.state.egui_input_mut().events.push(e);
+                    self.ctx.request_repaint();
+                }
+            }
+            l.info.events.clear();
+            if close && l.app.can_close() {
+                l.app.closed();
+                self.done = true;
                 el.exit();
                 return;
             }
@@ -153,7 +173,7 @@ impl<A: SoftApp, F: FnOnce(&egui::Context) -> A> Runner<A, F> {
     }
 }
 
-impl<A: SoftApp, F: FnOnce(&egui::Context) -> A> ApplicationHandler<Wake> for Runner<A, F> {
+impl<A: SoftApp, F: FnOnce(&egui::Context, &Window) -> A> ApplicationHandler<Wake> for Runner<A, F> {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.live.is_some() {
             return;
@@ -195,8 +215,13 @@ impl<A: SoftApp, F: FnOnce(&egui::Context) -> A> ApplicationHandler<Wake> for Ru
         }
         let Some(l) = &mut self.live else { return };
         if matches!(e, WindowEvent::CloseRequested) {
-            l.app.close();
-            el.exit();
+            if l.app.can_close() {
+                l.app.closed();
+                self.done = true;
+                el.exit();
+                return;
+            }
+            l.window.request_redraw();
             return;
         }
         let r = l.state.on_window_event(&l.window, &e);
@@ -209,8 +234,12 @@ impl<A: SoftApp, F: FnOnce(&egui::Context) -> A> ApplicationHandler<Wake> for Ru
         match self.next {
             Some(at) if at <= Instant::now() => {
                 self.next = None;
-                if let Some(l) = &self.live {
-                    l.window.request_redraw();
+                // minimizada não recebe pedido de pintura, mas pode ter um
+                // comando à espera (um arquivo entregue por outra abertura)
+                match &self.live {
+                    Some(l) if l.window.is_minimized() == Some(true) => self.frame(el),
+                    Some(l) => l.window.request_redraw(),
+                    None => {}
                 }
                 el.set_control_flow(ControlFlow::Wait);
             }

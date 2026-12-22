@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Provisório, na linguagem dos outros ícones, até existir o definitivo do autor. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F0A02C"/><stop offset=".2" stop-color="#7C6B26"/><stop offset=".48" stop-color="#3C3B1C"/><stop offset=".8" stop-color="#26311C"/><stop offset="1" stop-color="#17261A"/></linearGradient>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="110" y1="120" x2="400" y2="400"><stop offset="0" stop-color="#FCE22E"/><stop offset="1" stop-color="#C0743E"/></linearGradient>
+  </defs>
+  <path fill="url(#bg)" d="M153.6 0H358.4C443.2 0 512 68.8 512 153.6V358.4C512 443.2 443.2 512 358.4 512H153.6C68.8 512 0 443.2 0 358.4V153.6C0 68.8 68.8 0 153.6 0Z"/>
+  <rect x="52" y="52" width="408" height="408" rx="84" fill="url(#g)" fill-opacity=".38"/>
+  <g fill="none" stroke="url(#g)" stroke-width="38.6" stroke-linecap="round">
+    <path d="M124 158H388" stroke-opacity=".55"/><path d="M124 256H250"/><path d="M124 354H200" stroke-opacity=".55"/>
+    <path d="M292 218Q330 218 330 246V366Q330 394 292 394M368 218Q330 218 330 246M330 366Q330 394 368 394" stroke-width="30"/>
+  </g>
+</svg>

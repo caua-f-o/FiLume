@@ -27,20 +27,21 @@ fn hwnd() -> *mut std::ffi::c_void {
 
 /// Chamado na criação do app: registra a janela nativa.
 pub(crate) fn attach(cc: &eframe::CreationContext<'_>) {
+    use raw_window_handle::HasWindowHandle;
+    attach_window(&cc.egui_ctx, cc.window_handle().ok());
+}
+
+/// Para janelas criadas sem o eframe.
+pub fn attach_window(ctx: &egui::Context, window: Option<raw_window_handle::WindowHandle<'_>>) {
     #[cfg(windows)]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        if let Ok(h) = cc.window_handle() {
-            if let RawWindowHandle::Win32(w) = h.as_raw() {
-                let ptr = w.hwnd.get() as usize;
-                HWND.store(ptr, Ordering::SeqCst);
-                // SAFETY: HWND da janela principal, válido enquanto o app roda.
-                unsafe { filume_core::win::attach(ptr as *mut _) };
-            }
-        }
+    if let Some(raw_window_handle::RawWindowHandle::Win32(w)) = window.map(|h| h.as_raw()) {
+        let ptr = w.hwnd.get() as usize;
+        HWND.store(ptr, Ordering::SeqCst);
+        // SAFETY: HWND da janela principal, válido enquanto o app roda.
+        unsafe { filume_core::win::attach(ptr as *mut _) };
     }
-    let _ = cc;
-    refresh(&cc.egui_ctx);
+    let _ = window;
+    refresh(ctx);
 }
 
 /// Fundo do sistema ativo neste momento (superfícies translúcidas).

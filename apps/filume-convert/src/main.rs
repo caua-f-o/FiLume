@@ -7,13 +7,12 @@
 //! O arquivo original nunca é alterado.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod instance;
 
 use egui::{Align, Align2, Color32, CornerRadius, Layout, RichText, Sense, Stroke, Vec2};
 use filume_core::convert::{self, formats, media, Delivered, Family, Fidelity, Group, Inspect, Options, Runner};
 use filume_core::{self as core};
 use filume_ui::widgets::{self, BtnKind};
-use filume_ui::{chrome, icons, theme, theme::font, theme::font_semibold, Toasts};
+use filume_ui::{chrome, icons, instance, theme, theme::font, theme::font_semibold, Toasts};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1350,7 +1349,7 @@ fn main() -> eframe::Result<()> {
     filume_ui::install_crash_handler("FiTo");
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|a| !a.as_os_str().to_string_lossy().starts_with("--")).collect();
     // menu de contexto: um processo por arquivo; só o primeiro abre a janela
-    let role = instance::elect(&args);
+    let role = instance::elect("fito", &args);
     if matches!(role, instance::Role::Forwarded) {
         return Ok(());
     }

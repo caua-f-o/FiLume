@@ -138,6 +138,24 @@ Conclusões:
 
 ### T0b: desenho pelo processador
 
-`raster.rs` desenha a saída da egui sem placa de vídeo e `soft.rs` substitui o eframe (winit + egui-winit + softbuffer). Mesma egui, mesmos componentes. Executável de 5 MB. No Linux: 17 ms até o texto na tela contra 69 ms do OpenGL, imagem igual (diferença máxima de 2 em 255). Falta medir no Windows; se confirmar, vira o modo único e o eframe sai.
+`raster.rs` desenha a saída da egui sem placa de vídeo e `soft.rs` substitui o eframe (winit + egui-winit + softbuffer). Mesma egui, mesmos componentes. Executável de 5 MB. No Linux: 17 ms até o texto na tela contra 69 ms do OpenGL, imagem igual (diferença máxima de 2 em 255). 
+
+Medido no Windows (mesmo PC, arquivo de 100 KB, programa fechado):
+
+| | Texto na tela | Pior caso |
+|---|---|---|
+| OpenGL | 421 ms | 454 ms |
+| **Processador** | **167 ms** | **207 ms** |
+| Janela pura (GDI) | 125 ms | 165 ms |
+
+Com 200 MB: texto em 184 ms, arquivo todo em 454 ms, 5,9 ms por quadro (pior 8,6) em 1920 × 991. Com a janela já aberta, um MD apareceu em 23 ms. As três metas foram cumpridas: o desenho pelo processador virou o modo único e o eframe, o OpenGL e a medição saíram.
 
 A avaliar depois: os outros apps usam DirectX 12 e podem ter o mesmo atraso na abertura.
+
+## T1: bloco de notas
+
+- Usa `filume-core` e `filume-ui` diretamente (tema, moldura, opções, impressão, associação, instância única). O ligador descarta o que não é usado, desde que o núcleo não amarre um módulo ao outro: a impressão puxava o motor de PDF inteiro por causa de uma função de rede do scanner, que foi para `core/src/http.cpp`.
+- `buffer.rs`: texto em corda (ropey); cada estado do desfazer é um clone barato. `view.rs`: tudo medido em células, só as linhas visíveis são calculadas. `save.rs`: gravação com troca. `draft.rs`: rascunhos em uma única linha de execução. `print.rs`: a mesma pintura da tela, em folhas. `fonts.rs`: fontes grandes do Windows só quando aparece uma letra que falta.
+- `FITXT_TEMPO=<arquivo>` grava quantos ms levou até o texto aparecer; `FITXT_SALVAR_COMO=<arquivo>` responde ao diálogo de salvar nos testes.
+
+Medido no Linux (desenho pelo processador, com a interface completa): 35 a 50 ms até o texto na tela com 100 KB, 46 a 52 ms com 200 MB; 7 a 8 ms de processador por tecla e 0,4 s para salvar em 200 MB. O executável do Windows tem 10,4 MB. No Windows a T1 ainda não foi medida.

@@ -246,6 +246,7 @@ pub fn known(id: &str) -> (String, Kind) {
         "fimotion" => ("FiMotion", Kind::App),
         "fiimg" => ("FiIMG", Kind::App),
         "ficonv" => ("FiTo", Kind::App),
+        "fitxt" => ("FiTXT", Kind::App),
         "engine-naps2" => ("Motor de PDF e digitalização", Kind::Engine),
         "engine-heif" => ("Suporte a HEIC/HEIF", Kind::Engine),
         "engine-mpv" => ("Motor de vídeo", Kind::Engine),
@@ -269,6 +270,7 @@ pub fn module_for_app(app_id: &str) -> Option<&'static str> {
         "filume.motion" => Some("fimotion"),
         "filume.image" => Some("fiimg"),
         "filume.convert" => Some("ficonv"),
+        "filume.text" => Some("fitxt"),
         _ => None,
     }
 }
@@ -363,6 +365,9 @@ pub fn installed() -> Installed {
     // o conversor se chamou FiConverter até virar FiTo (o id do módulo continua "ficonv")
     if let Some(f) = found("FiTo.exe").or_else(|| found("FiConverter.exe")) {
         add("ficonv", vec![f]);
+    }
+    if let Some(f) = found("FiTXT.exe") {
+        add("fitxt", vec![f]);
     }
     for (dir, id) in [("engines/naps2", "engine-naps2"), ("engines/mpv", "engine-mpv"), ("engines/whisper", "engine-whisper"), ("engines/heif", "engine-heif"), ("engines/ffmpeg", "engine-ffmpeg"), ("engines/ai/upscale", "engine-upscale"), ("engines/ai/matte", "engine-matte"), ("engines/ai/faces", "engine-faces"), ("engines/office", "engine-office")] {
         add(id, files_under(&root, dir));

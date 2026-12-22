@@ -1,6 +1,7 @@
 //! Interface compartilhada do ecossistema FiLume.
 
 pub mod chrome;
+pub mod instance;
 pub mod modules_ui;
 pub mod options;
 pub mod panel;
@@ -24,6 +25,7 @@ pub const LOGO_VIDEO_PNG: &[u8] = include_bytes!("../../../assets/logo_video_256
 pub const LOGO_MOTION_PNG: &[u8] = include_bytes!("../../../assets/logo_motion_256.png");
 pub const LOGO_IMAGE_PNG: &[u8] = include_bytes!("../../../assets/logo_image_256.png");
 pub const LOGO_CONVERT_PNG: &[u8] = include_bytes!("../../../assets/logo_convert_256.png");
+pub const LOGO_TEXT_PNG: &[u8] = include_bytes!("../../../assets/logo_text_256.png");
 
 // ----------------------------------------------------------------- texturas
 

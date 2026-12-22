@@ -379,6 +379,11 @@ fn load_system_font(names: &[&str]) -> Option<Vec<u8>> {
 /// Instala as fontes: Segoe UI Variable/Segoe UI (Windows) ou Inter (embutida),
 /// + ícones Tabler.
 pub fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+}
+
+/// As mesmas fontes, para quem precisa acrescentar outras antes de instalar.
+pub fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     let regular = load_system_font(&["segoeui.ttf"])
         .unwrap_or_else(|| include_bytes!("../../../assets/fonts/Inter-Regular.otf").to_vec());
@@ -402,7 +407,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut semi = vec!["icons".to_string(), "filume-semibold".to_string()];
     semi.extend(fallback);
     fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), semi);
-    ctx.set_fonts(fonts);
+    fonts
 }
 
 fn visuals(p: &Palette) -> egui::Visuals {

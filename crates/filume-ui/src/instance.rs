@@ -1,4 +1,4 @@
-//! Uma janela só. O menu de contexto do Explorador abre um processo por
+//! Uma janela só. O Explorador abre um processo por
 //! arquivo selecionado; o primeiro vira a janela e os outros só entregam os
 //! caminhos a ela (por 127.0.0.1, com um segredo aleatório) e saem.
 //!
@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 /// Caminhos recebidos de outros processos, à espera da janela.
 static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static CTX: OnceLock<egui::Context> = OnceLock::new();
+static NAME: OnceLock<String> = OnceLock::new();
 
 const MAX_MSG: u64 = 4 << 20;
 const MAX_FILES: usize = 2000;
@@ -44,11 +45,12 @@ pub enum Role {
     Alone,
 }
 
-/// Decide quem é a janela. Com `files` vazio, uma segunda abertura só traz a
+/// Decide quem é a janela do app `name` (nome dos arquivos de contato). Com `files` vazio, uma segunda abertura só traz a
 /// janela existente para a frente.
-pub fn elect(files: &[PathBuf]) -> Role {
-    let lock_path = dir().join("fito.trava");
-    let info_path = dir().join("fito.instancia");
+pub fn elect(name: &str, files: &[PathBuf]) -> Role {
+    let _ = NAME.set(name.to_string());
+    let lock_path = dir().join(format!("{name}.trava"));
+    let info_path = dir().join(format!("{name}.instancia"));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let Ok(lock) = OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path) else { return Role::Alone };
@@ -110,6 +112,7 @@ fn send(info_path: &PathBuf, files: &[PathBuf]) -> bool {
     let mut it = info.split_whitespace();
     let (Some(port), Some(tok)) = (it.next().and_then(|p| p.parse::<u16>().ok()), it.next()) else { return false };
     let Ok(mut s) = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_millis(500)) else { return false };
+    allow_focus();
     let mut msg = format!("{tok}\n");
     for f in files {
         // caminho absoluto: a janela pode estar em outra pasta de trabalho
@@ -136,5 +139,21 @@ pub fn take() -> Vec<PathBuf> {
 
 /// Remove o arquivo de contato ao fechar (a trava o sistema solta sozinho).
 pub fn release() {
-    let _ = std::fs::remove_file(dir().join("fito.instancia"));
+    if let Some(n) = NAME.get() {
+        let _ = std::fs::remove_file(dir().join(format!("{n}.instancia")));
+    }
+}
+
+/// O Windows só deixa a janela vir para a frente se quem tem o foco (este
+/// processo, recém-aberto pelo usuário) ceder a vez.
+fn allow_focus() {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn AllowSetForegroundWindow(pid: u32) -> i32;
+        }
+        // SAFETY: função do sistema sem ponteiros; ASFW_ANY = u32::MAX.
+        unsafe { AllowSetForegroundWindow(u32::MAX) };
+    }
 }

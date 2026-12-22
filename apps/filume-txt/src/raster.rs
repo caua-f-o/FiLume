@@ -280,7 +280,7 @@ impl Raster {
         if w == 0 || h == 0 {
             return;
         }
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let cores = cores();
         // janela pequena: abrir linhas de execução custaria mais que desenhar
         let n = if w * h < 600_000 { 1 } else { cores.clamp(1, 6) };
         let rows = h.div_ceil(n);
@@ -310,6 +310,12 @@ impl Raster {
 fn clip_px(r: Rect, ppp: f32, w: usize, h: usize) -> Clip {
     let f = |v: f32, max: usize| (v * ppp).round().clamp(0.0, max as f32) as i32;
     Clip { x0: f(r.min.x, w), y0: f(r.min.y, h), x1: f(r.max.x, w), y1: f(r.max.y, h) }
+}
+
+/// Perguntar ao sistema a cada quadro custa mais que desenhar pouca coisa.
+fn cores() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
 #[cfg(test)]

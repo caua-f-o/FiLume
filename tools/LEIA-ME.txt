@@ -5,8 +5,8 @@ Versão portátil: não há instalador. Extraia a pasta FiLume inteira para onde
 quiser (Documentos, pen drive...) e execute FiLume.exe.
 
 O pacote inicial é pequeno: só a central. Os apps (FiPDF, FiPlay, FiMotion,
-FiIMG, FiTo) e os motores que eles usam são baixados pela própria central, do
-GitHub do FiLume (github.com/caua-f-o/FiLume), quando você quiser — veja "APPS, COMPONENTES E
+FiIMG, FiTo, FiTXT) e os motores que eles usam são baixados pela própria
+central, do GitHub do FiLume (github.com/caua-f-o/FiLume), quando você quiser — veja "APPS, COMPONENTES E
 ATUALIZAÇÕES" abaixo.
 
 O QUE TEM AQUI
@@ -47,6 +47,9 @@ Instalados pela central (cartões em Apps):
                     MOBI), legenda, texto, planilha e compactado para outros
                     formatos, com segurança. Veja "FITO" abaixo. (Antes se
                     chamava FiConverter.)
+  FiTXT.exe         Bloco de notas do ecossistema: TXT, Markdown, código,
+                    JSON, XML, configurações e logs, com abas, rascunho e
+                    abertura rápida. Veja "FITXT" abaixo.
   engines\mpv\      Motor de vídeo do FiPlay (libmpv, GPLv2+).
   engines\whisper\  Reconhecimento de fala da legenda automática do FiPlay
                     (whisper.cpp, MIT). Opcional: o FiPlay oferece baixar
@@ -604,6 +607,51 @@ REMOVER FUNDO (FiIMG)
     vazias em volta.
   * Placa de vídeo: com Vulkan, o recorte leva 1 a 2 segundos; só com o
     processador, cerca de 8 a 20 segundos por foto.
+
+FITXT (TEXTOS, CÓDIGO E DADOS)
+------------------------------
+  Lê e edita qualquer arquivo de texto puro. Cada arquivo abre em uma aba da
+  mesma janela, inclusive quando você abre outro pelo Explorador. Documentos
+  do Word e do LibreOffice não são texto puro e não abrem aqui.
+  Abas: Ctrl+N cria, Ctrl+W (ou o botão do meio) fecha, Ctrl+Tab passa para
+    a próxima. O ponto colorido indica alterações ainda não salvas.
+  Localizar e substituir: Ctrl+F e Ctrl+H, com F3 e Shift+F3 para a próxima
+    e a anterior. "Aa" diferencia maiúsculas, "Palavra" pega só palavras
+    inteiras e ".*" usa expressão regular ($1, $2... na substituição).
+    Uma troca de tudo é desfeita com um único Ctrl+Z.
+  Tela: quebra de linha, números de linha e tamanho da letra (Ctrl +, Ctrl -,
+    Ctrl+0 ou Ctrl com a roda do mouse) no menu Exibir. Ctrl+G vai para uma
+    linha.
+  Codificação e fim de linha: aparecem no rodapé e são mantidos ao salvar
+    (UTF-8, UTF-8 com BOM, UTF-16, ANSI; Windows, Unix ou Mac antigo).
+    Clique neles para trocar. Se as letras aparecerem erradas, use "Reabrir
+    como". Se um caractere não existe na codificação do arquivo, o FiTXT
+    avisa antes de gravar qualquer coisa.
+  Imprimir: Ctrl+P, com prévia, papel, tamanho da letra, cópias e intervalo
+    de páginas.
+  Segurança do que você escreve:
+    * O arquivo novo é gravado ao lado e só então troca de lugar com o
+      antigo: uma queda de energia não deixa o original pela metade.
+      Se a pasta não aceitar arquivos novos, a gravação é direta.
+    * O que não foi salvo vai para um rascunho a cada 3 segundos (30, em
+      textos acima de 20 MB) e volta sozinho se o programa for interrompido.
+      Os rascunhos ficam em data\fitxt-rascunhos e somem quando você salva
+      ou descarta.
+    * Se outro programa mudar o arquivo, o FiTXT avisa e nunca grava por
+      cima sem perguntar.
+    * Arquivo que não parece texto, ou com bytes inválidos, abre só para
+      leitura.
+  Tipos: em Opções, "Mostrar em Abrir com" e "Definir como padrão…". BAT, CMD,
+    PS1, REG, VBS, HTML, SVG, CSV e legendas nunca ficam associados ao
+    FiTXT: só ganham "Editar com o FiTXT" no menu do botão direito.
+  Limites desta versão:
+    * Acima de 1 GB aparecem só os primeiros 64 MB, para leitura.
+    * Árabe, hebraico e outras escritas complexas aparecem sem ligar as
+      letras nem inverter a direção; emoji aparece sem cor. O arquivo é
+      salvo intacto.
+    * Cores para código, leitura de Markdown e tabela para CSV ainda virão.
+  O FiTXT não usa a placa de vídeo, para abrir mais rápido. Por isso o fundo
+  da janela é sempre sólido, sem Mica nem Acrílico.
 
 FITO (CONVERSOR DE ARQUIVOS)
 ----------------------------
@@ -1266,6 +1314,7 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   lista completa em Rust-crates-LICENCAS.txt), entre eles os do
   FiTo: calamine, rust_xlsxwriter, quick-xml, pulldown-cmark,
   zip, sevenz-rust2, lzma-rust2, tar, flate2, bzip2/libbz2-rs-sys
+  e os do FiTXT: ropey, softbuffer, chardetng, encoding_rs, regex
   · libwebp (BSD-3-Clause, embutido no FiTo;
   LICENCA-libwebp.txt)
   Motor de PDF: qpdf (Apache-2.0) · libjpeg-turbo (IJG/BSD-3-Clause)

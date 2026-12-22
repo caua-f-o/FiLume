@@ -197,6 +197,7 @@ pub fn paint(painter: &Painter, r: Rect, id: &str, icon: &str, accent: Color32, 
         "filume.video" => video(painter, c, &col, e, m, t),
         "filume.motion" => motion(painter, c, &col, e, m, t),
         "filume.convert" => convert(painter, c, &col, e, m, t),
+        "filume.text" => text(painter, c, &col, e, m, t),
         _ => planned(painter, c, icon, &col, e, m, t),
     }
 }
@@ -427,6 +428,39 @@ fn convert(pt: &Painter, c: Pos2, k: &Ink, e: f32, m: f32, t: f32) {
             let fade = fade.sqrt();
             pt.circle_filled(pos2(x, y), 11.0, col.gamma_multiply(0.22 * fade * m));
             pt.circle_filled(pos2(x, y), 5.5, col.gamma_multiply(fade * m));
+        }
+    }
+}
+
+/// FiTXT: uma página com números de linha; no foco o texto é escrito.
+fn text(pt: &Painter, c: Pos2, k: &Ink, e: f32, m: f32, t: f32) {
+    let size = vec2(118.0, 74.0);
+    let f = c + vec2(0.0, -3.0 * e);
+    card(pt, f, size, 10.0, 0.0, k.paper, k.shadow, e);
+    let r = Rect::from_center_size(f, size);
+    let lines = [70.0, 86.0, 48.0, 62.0];
+    // no foco, as linhas são escritas de novo, uma depois da outra
+    let total: f32 = lines.iter().sum::<f32>() + 90.0;
+    let pen = if m > 0.0 { (t * 95.0).rem_euclid(total) } else { total };
+    let (mut done, mut caret) = (0.0, None);
+    for (j, w) in lines.into_iter().enumerate() {
+        let y = r.top() + 14.0 + j as f32 * 13.0;
+        pt.circle_filled(pos2(r.left() + 11.0, y + 2.5), 2.0, k.line);
+        let x = r.left() + 19.0;
+        let on = (pen - done).clamp(0.0, w);
+        pt.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, 5.0)), CornerRadius::same(2), k.line.gamma_multiply(if m > 0.0 { 0.45 } else { 1.0 }));
+        let ink = if j == 0 { k.ink } else { theme::mix(k.soft, k.ink, 0.35) };
+        if on > 0.0 {
+            pt.rect_filled(Rect::from_min_size(pos2(x, y), vec2(on, 5.0)), CornerRadius::same(2), ink);
+        }
+        if on > 0.0 || j == 0 {
+            caret = Some(pos2(x + on + 3.0, y + 2.5));
+        }
+        done += w;
+    }
+    if let Some(p) = caret {
+        if m == 0.0 || pen < total - 90.0 || (t * 2.0).fract() < 0.55 {
+            pt.vline(p.x, (p.y - 6.0)..=(p.y + 6.0), Stroke::new(2.0_f32, k.ink));
         }
     }
 }

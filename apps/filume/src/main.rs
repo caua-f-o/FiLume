@@ -174,6 +174,7 @@ struct Hub {
     logo_motion: Option<egui::TextureHandle>,
     logo_image: Option<egui::TextureHandle>,
     logo_convert: Option<egui::TextureHandle>,
+    logo_text: Option<egui::TextureHandle>,
     apps: Vec<AppInfo>,
     recents: Vec<core::Recent>,
     pending: Vec<Pending>,
@@ -213,6 +214,7 @@ impl Hub {
             logo_motion: filume_ui::texture_from_png(ctx, "logo-motion", filume_ui::LOGO_MOTION_PNG),
             logo_image: filume_ui::texture_from_png(ctx, "logo-image", filume_ui::LOGO_IMAGE_PNG),
             logo_convert: filume_ui::texture_from_png(ctx, "logo-convert", filume_ui::LOGO_CONVERT_PNG),
+            logo_text: filume_ui::texture_from_png(ctx, "logo-text", filume_ui::LOGO_TEXT_PNG),
             apps: core::apps(),
             recents: core::recents::list(),
             pending: Vec::new(),
@@ -851,6 +853,7 @@ impl Hub {
             "filume.motion" => self.logo_motion.as_ref(),
             "filume.image" => self.logo_image.as_ref(),
             "filume.convert" => self.logo_convert.as_ref(),
+            "filume.text" => self.logo_text.as_ref(),
             _ => None,
         }
     }
