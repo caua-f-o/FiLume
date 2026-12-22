@@ -622,6 +622,22 @@ FITXT (TEXTOS, CÓDIGO E DADOS)
   Tela: quebra de linha, números de linha e tamanho da letra (Ctrl +, Ctrl -,
     Ctrl+0 ou Ctrl com a roda do mouse) no menu Exibir. Ctrl+G vai para uma
     linha.
+  Código: as cores saem do nome do arquivo ou da primeira linha (38
+    linguagens, entre elas HTML, CSS, JavaScript, Python, C, SQL, JSON, XML,
+    Markdown, BAT e PowerShell). O rodapé mostra a linguagem e o recuo;
+    clique para trocar. Acima de 32 MB o texto fica sem cores.
+    * Dobrar: clique na seta ao lado do número da linha, ou Ctrl+Shift+[ e
+      Ctrl+Shift+]. "Dobrar tudo" fica no menu Código.
+    * Comentar: Ctrl+; (ou Ctrl+/) comenta e descomenta as linhas.
+    * Vários cursores: Alt+clique, Alt e arrastar (coluna), Ctrl+Alt com as
+      setas para cima e para baixo, Ctrl+D (próxima igual) e Ctrl+Shift+L
+      (todas iguais). Esc volta a um só.
+    * Parênteses e aspas fecham sozinhos e o Enter acerta o recuo só em
+      código; em TXT comum nada é escrito por conta própria. Dá para
+      desligar em Opções.
+    * JSON e XML: Alt+Shift+F põe em ordem; "Compactar" deixa numa linha.
+      Só espaços e quebras mudam. Se houver erro, o texto fica como está e o
+      cursor vai até o lugar.
   Codificação e fim de linha: aparecem no rodapé e são mantidos ao salvar
     (UTF-8, UTF-8 com BOM, UTF-16, ANSI; Windows, Unix ou Mac antigo).
     Clique neles para trocar. Se as letras aparecerem erradas, use "Reabrir
@@ -649,7 +665,8 @@ FITXT (TEXTOS, CÓDIGO E DADOS)
     * Árabe, hebraico e outras escritas complexas aparecem sem ligar as
       letras nem inverter a direção; emoji aparece sem cor. O arquivo é
       salvo intacto.
-    * Cores para código, leitura de Markdown e tabela para CSV ainda virão.
+    * CSS dentro de uma página HTML aparece sem cor.
+    * Leitura de Markdown e tabela para CSV ainda virão.
   O FiTXT não usa a placa de vídeo, para abrir mais rápido. Por isso o fundo
   da janela é sempre sólido, sem Mica nem Acrílico.
 

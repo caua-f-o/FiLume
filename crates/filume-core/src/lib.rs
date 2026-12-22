@@ -25,6 +25,7 @@ pub mod upscale;
 pub mod matte;
 pub mod faces;
 pub mod scan;
+pub mod lexer;
 pub mod convert;
 
 use std::ffi::{CStr, CString};

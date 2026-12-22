@@ -4,12 +4,16 @@
 //! diagramar o texto inteiro. A rolagem é própria e em f64: o `ScrollArea` do
 //! egui usa f32 e perde precisão com milhões de linhas.
 
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, Sel};
+use crate::hl::{Folds, Highlighter};
+use crate::lang::{Class, CLASSES};
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, Event, EventFilter, FontId, ImeEvent, Key, Painter, Pos2, Rect, Sense, Ui, Vec2};
 use ropey::Rope;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
+use std::time::Duration;
 
 const TAB: usize = 4;
 const BAR: f32 = 14.0;
@@ -24,6 +28,9 @@ pub struct Look {
     pub hit: Color32,
     pub current: Color32,
     pub caret: Color32,
+    pub pair: Color32,
+    /// Uma cor por classe; `None` deixa tudo na cor do texto.
+    pub code: Option<[Color32; CLASSES]>,
     pub size: f32,
     pub wrap: bool,
     pub numbers: bool,
@@ -46,7 +53,12 @@ enum Drag {
     Char,
     Word(usize, usize),
     Line(usize, usize),
+    /// Alt e arrastar: faixa e célula em que começou.
+    Column(usize, usize, f64),
 }
+
+/// Posição do par já procurado: revisão, cursor e até onde havia cores.
+type PairKey = (u64, usize, usize);
 
 #[derive(Default)]
 pub struct View {
@@ -58,13 +70,26 @@ pub struct View {
     widest: usize,
     grab: f32,
     /// Coluna que as setas para cima e para baixo tentam manter.
-    goal: Option<usize>,
+    /// Uma por cursor, a principal primeiro.
+    goal: Vec<usize>,
     drag: Drag,
     active_at: f64,
     pressed: Option<(f64, Pos2)>,
     preedit: String,
     pub reveal: bool,
+    /// Medidas do último quadro: célula, faixa e margem dos números.
+    cell_w: f32,
+    line_h: f32,
+    margin: f32,
     cells: Cells,
+    /// Cores e blocos, quando o texto é código.
+    pub hl: Option<Highlighter>,
+    folds: Rc<RefCell<Folds>>,
+    /// "⋯" desenhados no último quadro: clicar abre.
+    pills: Vec<(Rect, usize)>,
+    pair: Option<(PairKey, Option<(usize, usize)>)>,
+    late: bool,
+    checked: u64,
 }
 
 /// Largura de cada caractere, em células.
@@ -214,6 +239,12 @@ fn break_line(line: &[char], cols: usize, w: Width) -> Vec<usize> {
 /// Desenha as colunas `from..from+count` da faixa a partir de `at`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_row(p: &Painter, text: &Rope, line: &Line, r: usize, from: usize, count: usize, at: Pos2, cw: f32, row_h: f32, font: &FontId, color: Color32, w: Width) {
+    paint_colors(p, text, line, r, from, count, at, cw, row_h, font, &|_| color, w)
+}
+
+/// Como `paint_row`; `color` recebe a posição do caractere na faixa.
+#[allow(clippy::too_many_arguments)]
+fn paint_colors(p: &Painter, text: &Rope, line: &Line, r: usize, from: usize, count: usize, at: Pos2, cw: f32, row_h: f32, font: &FontId, color: &dyn Fn(usize) -> Color32, w: Width) {
     let mut range = line.row(r);
     let mut x = 0;
     if line.giant {
@@ -221,28 +252,33 @@ pub fn paint_row(p: &Painter, text: &Rope, line: &Line, r: usize, from: usize, c
         x = from;
     }
     let y = at.y + row_h / 2.0;
-    let put = |s: &str, x: usize| {
+    let put = |s: &str, x: usize, color: Color32| {
         p.text(pos2(at.x + (x as f32 - from as f32) * cw, y), Align2::LEFT_CENTER, s, font.clone(), color);
     };
     // sequências comuns saem juntas; o resto, cada caractere na sua célula
-    let (mut run, mut run_x) = (String::new(), 0);
-    for c in text.slice(range).chars() {
+    let (mut run, mut run_x, mut ink) = (String::new(), 0, Color32::TRANSPARENT);
+    for (i, c) in text.slice(range).chars().enumerate() {
         let n = line.width(c, x, w);
         let seen = x + n > from && x < from + count;
         let plain = n == 1 && !c.is_control() && c != '\u{ad}' && (c.is_ascii() || matches!(c, '\u{a0}'..='\u{24f}'));
+        let own = if seen && c != ' ' { color(i) } else { ink };
         if plain && seen {
+            if own != ink && !run.is_empty() {
+                put(&run, run_x, ink);
+                run.clear();
+            }
             if run.is_empty() {
-                run_x = x;
+                (run_x, ink) = (x, own);
             }
             run.push(c);
         } else {
             if !run.is_empty() {
-                put(&run, run_x);
+                put(&run, run_x, ink);
                 run.clear();
             }
             if seen && !c.is_whitespace() {
                 let mut b = [0; 4];
-                put(if c.is_control() { "·" } else { c.encode_utf8(&mut b) }, x - (n == 0 && x > 0) as usize);
+                put(if c.is_control() { "·" } else { c.encode_utf8(&mut b) }, x - (n == 0 && x > 0) as usize, own);
             }
         }
         x += n;
@@ -251,13 +287,54 @@ pub fn paint_row(p: &Painter, text: &Rope, line: &Line, r: usize, from: usize, c
         }
     }
     if !run.trim_end().is_empty() {
-        put(run.trim_end(), run_x);
+        put(run.trim_end(), run_x, ink);
     }
+}
+
+/// Classe de cada caractere da faixa, já decidindo o que é nome de função
+/// (vem antes de parêntese) e nome de tipo (começa com maiúscula).
+fn row_classes(hl: &Highlighter, text: &Rope, r: Range<usize>) -> Vec<Class> {
+    let slice = text.slice(r.clone());
+    let base = text.char_to_byte(r.start);
+    let bytes: Vec<Class> = hl.classes(base..base + slice.len_bytes()).collect();
+    let mut at = 0;
+    let chars: Vec<char> = slice.chars().collect();
+    let mut v: Vec<Class> = chars
+        .iter()
+        .map(|c| {
+            let k = bytes.get(at).copied().unwrap_or(Class::Plain);
+            at += c.len_utf8();
+            k
+        })
+        .collect();
+    if !hl.lang.guess {
+        return v;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut i = 0;
+    while i < v.len() {
+        if v[i] != Class::Ident || !word(chars[i]) {
+            i += 1;
+            continue;
+        }
+        let e = (i..v.len()).find(|k| v[*k] != Class::Ident || !word(chars[*k])).unwrap_or(v.len());
+        let what = if chars.get(e) == Some(&'(') {
+            Class::Func
+        } else if chars[i].is_uppercase() && chars[i..e].iter().any(|c| c.is_lowercase()) {
+            Class::Type
+        } else {
+            Class::Ident
+        };
+        v[i..e].fill(what);
+        i = e;
+    }
+    v
 }
 
 struct Grid<'a> {
     wrap: Option<usize>,
     w: Width<'a>,
+    folds: Rc<RefCell<Folds>>,
 }
 
 impl Grid<'_> {
@@ -267,21 +344,38 @@ impl Grid<'_> {
     fn count(&self, t: &Rope, l: usize) -> usize {
         if self.wrap.is_none() { 1 } else { self.line(t, l).count() }
     }
+    /// Quantas linhas estão à vista e qual é a última.
+    fn visible(&self, t: &Rope) -> (usize, usize) {
+        let f = self.folds.borrow();
+        let n = f.visible(t.len_lines()).max(1);
+        (n, f.line(n - 1).min(t.len_lines() - 1))
+    }
+    /// Próxima linha à vista, ou o fim do texto.
+    fn after(&self, t: &Rope, l: usize) -> usize {
+        let f = self.folds.borrow();
+        t.line_to_char(f.line(f.index(l) + 1).min(t.len_lines()))
+    }
     /// Anda `d` faixas; devolve também quantas não couberam no texto.
     fn step(&self, t: &Rope, mut l: usize, mut r: usize, d: i64) -> (usize, usize, u64) {
-        let last = t.len_lines() - 1;
+        let f = self.folds.borrow();
+        if f.hides(l) {
+            (l, r) = (f.line(f.index(l)), 0);
+        }
+        let count = f.visible(t.len_lines()).max(1);
+        let mut i = f.index(l).min(count - 1);
         let mut left = d.unsigned_abs();
         if self.wrap.is_none() {
-            let n = if d < 0 { l.saturating_sub(left as usize) } else { l.saturating_add(left as usize).min(last) };
-            return (n, 0, left - n.abs_diff(l) as u64);
+            let n = if d < 0 { i.saturating_sub(left as usize) } else { i.saturating_add(left as usize).min(count - 1) };
+            return (f.line(n), 0, left - n.abs_diff(i) as u64);
         }
         if d < 0 {
             while left > r as u64 {
-                if l == 0 {
+                if i == 0 {
                     return (0, 0, left - r as u64);
                 }
                 left -= r as u64 + 1;
-                l -= 1;
+                i -= 1;
+                l = f.line(i);
                 r = self.count(t, l) - 1;
             }
             (l, r - left as usize, 0)
@@ -291,11 +385,12 @@ impl Grid<'_> {
                 if left <= room {
                     return (l, r + left as usize, 0);
                 }
-                if l == last {
+                if i + 1 >= count {
                     return (l, r + room as usize, left - room);
                 }
                 left -= room + 1;
-                l += 1;
+                i += 1;
+                l = f.line(i);
                 r = 0;
             }
         }
@@ -308,20 +403,108 @@ impl Grid<'_> {
 }
 
 impl View {
+    /// Leva para as cores e as dobras o que mudou no texto.
+    fn follow(&mut self, buf: &Buffer) {
+        let Some(h) = &mut self.hl else {
+            if !self.folds.borrow().is_empty() {
+                self.folds.borrow_mut().set(vec![]);
+            }
+            return;
+        };
+        if let Some(c) = h.sync(buf.text(), buf.rev()) {
+            self.folds.borrow_mut().shift(c);
+        }
+    }
+
+    /// Analisa o texto inteiro agora (dobrar tudo precisa dele).
+    fn finish(&mut self, buf: &Buffer) {
+        self.follow(buf);
+        if let Some(h) = &mut self.hl {
+            h.run(0, Duration::from_secs(5));
+        }
+    }
+
+    pub fn can_fold(&self) -> bool {
+        self.hl.is_some()
+    }
+
+    fn toggle_fold(&mut self, buf: &mut Buffer, l: usize) {
+        let mut f = self.folds.borrow_mut();
+        if f.folded(l) {
+            return f.remove(l);
+        }
+        if let Some(h) = self.hl.as_ref().filter(|h| h.header(l)) {
+            f.add(l, h.block_end(l));
+        }
+        drop(f);
+        self.leave_hidden(buf);
+    }
+
+    /// Dobra (ou abre) o bloco em que o cursor está.
+    pub fn fold_here(&mut self, buf: &mut Buffer, fold: bool) {
+        self.finish(buf);
+        let Some(h) = &self.hl else { return };
+        let l = buf.text().char_to_line(buf.sel.head);
+        if fold {
+            let f = self.folds.borrow();
+            let to = h.blocks().into_iter().filter(|b| b.0 <= l && l <= b.1 && !f.folded(b.0)).max_by_key(|b| b.0);
+            drop(f);
+            if let Some((a, _)) = to {
+                self.toggle_fold(buf, a);
+            }
+        } else {
+            self.folds.borrow_mut().remove(l);
+        }
+        self.reveal = true;
+    }
+
+    pub fn fold_all(&mut self, buf: &mut Buffer, fold: bool) {
+        self.finish(buf);
+        let v = if fold { self.hl.as_ref().map(|h| h.blocks()).unwrap_or_default() } else { vec![] };
+        self.folds.borrow_mut().set(v);
+        self.leave_hidden(buf);
+        self.reveal = true;
+    }
+
+    /// Cursor dentro do que acabou de ser dobrado vai para a linha à vista.
+    fn leave_hidden(&mut self, buf: &mut Buffer) {
+        let f = self.folds.borrow();
+        let out = |p: usize| {
+            let l = buf.text().char_to_line(p);
+            if f.hides(l) { buf.line_end(f.line(f.index(l))) } else { p }
+        };
+        let mut v = vec![buf.sel];
+        v.extend(buf.others());
+        let new: Vec<Sel> = v.iter().map(|s| Sel { anchor: out(s.anchor), head: out(s.head) }).collect();
+        if new != v {
+            buf.set_sels(new, 0);
+        }
+    }
+
+    /// Move todos os cursores.
+    fn go(buf: &mut Buffer, extend: bool, f: impl Fn(&Buffer, usize, Sel) -> usize) {
+        let i = std::cell::Cell::new(0);
+        buf.move_each(extend, |b, s| f(b, i.replace(i.get() + 1), s));
+    }
+
     pub fn show(&mut self, ui: &mut Ui, buf: &mut Buffer, hits: &[Range<usize>], look: &Look) -> Reply {
         let mut reply = Reply::default();
         let ctx = ui.ctx().clone();
         let font = FontId::monospace(look.size);
         let (cw, row_h) = ui.fonts_mut(|f| (f.glyph_width(&font, '0'), (f.row_height(&font) * 1.2).round()));
         let (rect, resp) = ui.allocate_exact_size(ui.available_size().max(vec2(40.0, 40.0)), Sense::click_and_drag());
-        let gutter = if look.numbers { (((buf.text().len_lines().ilog10() + 1).max(3)) as f32 + 2.5) * cw } else { 10.0 };
+        self.follow(buf);
+        // coluna das setas de dobrar
+        let chev = if self.hl.is_some() { 1.7 * cw } else { 0.0 };
+        let gutter = chev + if look.numbers { (((buf.text().len_lines().ilog10() + 1).max(3)) as f32 + 2.5) * cw } else { 10.0 };
+        (self.cell_w, self.line_h, self.margin) = (cw, row_h, gutter);
         let area = Rect::from_min_max(pos2(rect.left() + gutter, rect.top()), pos2(rect.right() - BAR, rect.bottom() - if look.wrap { 0.0 } else { BAR }));
         let rows = (area.height() / row_h).max(1.0) as f64;
         let cols = (area.width() / cw).max(4.0) as f64;
         // tira a tabela de larguras do `self` para poder mudar o resto
         let cells = std::mem::take(&mut self.cells);
         let w = |c: char| cells.of(&ctx, &font, c);
-        let grid = Grid { wrap: look.wrap.then_some(cols as usize), w: &w };
+        let grid = Grid { wrap: look.wrap.then_some(cols as usize), w: &w, folds: self.folds.clone() };
         let now = ctx.input(|i| i.time);
 
         // ---- foco e teclado
@@ -335,13 +518,20 @@ impl View {
             let filter = EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false };
             ctx.memory_mut(|m| m.set_focus_lock_filter(resp.id, filter));
             for e in ctx.input(|i| i.filtered_events(&filter)) {
-                let (sel, rev) = (buf.sel, buf.rev());
+                let (sel, n, rev) = (buf.sel, buf.others().len(), buf.rev());
                 self.event(&ctx, e, buf, &grid, rows, look, &mut reply);
-                if buf.sel != sel || buf.rev() != rev {
+                if buf.rev() != rev {
+                    self.follow(buf);
+                }
+                if buf.sel != sel || buf.others().len() != n || buf.rev() != rev {
                     self.reveal = true;
                     self.active_at = now;
                 }
             }
+        }
+        if look.active && buf.many() && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            buf.select(buf.sel);
+            self.reveal = true;
         }
 
         // ---- rolagem
@@ -365,41 +555,66 @@ impl View {
             let b = buf.prev(q);
             if q > 0 && buf.next(b) > q { b } else { q }
         };
-        let (press, shift, pointer) = ctx.input(|i| (i.pointer.primary_pressed(), i.modifiers.shift, i.pointer.interact_pos()));
+        // faixa (linha, faixa) e célula sob o ponteiro, para a seleção em coluna
+        let spot = |v: &View, p: Pos2| {
+            let (l, r, _) = grid.step(&text, v.top, 0, (((p.y - area.top()) / row_h) as f64 + v.sub).floor() as i64);
+            (l, r, (((p.x - area.left()) / cw) as f64 + v.col).max(0.0))
+        };
+        let (press, shift, alt, pointer) = ctx.input(|i| (i.pointer.primary_pressed(), i.modifiers.shift, i.modifiers.alt, i.pointer.interact_pos()));
         if let Some(p) = pointer.filter(|_| resp.contains_pointer()) {
-            let in_text = p.x >= area.left() - 4.0 && p.x < area.right();
-            if in_text {
+            // as barras de rolagem ficam dentro desta área, mas não são texto
+            let in_text = p.x >= area.left() - 4.0 && p.x < area.right() && p.y < area.bottom();
+            let in_gutter = p.x < area.left() - 4.0 && p.y < area.bottom();
+            let pill = self.pills.iter().find(|x| in_text && x.0.contains(p)).map(|x| x.1);
+            let fold = pill.or_else(|| {
+                let l = (in_gutter && p.x >= area.left() - chev - 2.0).then(|| spot(self, p)).filter(|s| s.1 == 0)?.0;
+                (self.folds.borrow().folded(l) || self.hl.as_ref()?.header(l)).then_some(l)
+            });
+            if fold.is_some() {
+                ctx.set_cursor_icon(CursorIcon::PointingHand);
+            } else if in_text {
                 ctx.set_cursor_icon(CursorIcon::Text);
             }
-            if press {
+            let (in_text, in_gutter) = (in_text && fold.is_none(), in_gutter && fold.is_none());
+            if let (true, Some(l)) = (press, fold) {
+                self.toggle_fold(buf, l);
+                self.pressed = None;
+            }
+            if press && alt && in_text {
+                let (l, r, x) = spot(self, p);
+                self.drag = Drag::Column(l, r, x);
+                buf.toggle_caret(at(self, p, buf));
+                self.goal.clear();
+                self.active_at = now;
+            } else if press && (in_text || in_gutter) {
                 let q = at(self, p, buf);
                 let l = text.char_to_line(q);
-                let whole = (text.line_to_char(l), text.line_to_char((l + 1).min(text.len_lines())));
-                if !in_text || resp.triple_clicked() {
+                let whole = (text.line_to_char(l), grid.after(&text, l));
+                if in_gutter || resp.triple_clicked() {
                     self.drag = Drag::Line(whole.0, whole.1);
                 } else {
                     self.drag = Drag::Char;
                     buf.move_to(q, shift);
                 }
-                self.goal = None;
+                self.goal.clear();
                 self.active_at = now;
             }
-            if ctx.input(|i| i.pointer.secondary_pressed()) {
+            if in_text && ctx.input(|i| i.pointer.secondary_pressed()) {
                 let q = at(self, p, buf);
-                if !buf.sel.range().contains(&q) {
+                if !buf.sels().iter().any(|s| s.range().contains(&q)) {
                     buf.move_to(q, false);
                 }
             }
-            if resp.double_clicked() && in_text {
+            if resp.double_clicked() && in_text && !alt {
                 let r = buf.word_at(at(self, p, buf));
-                (buf.sel.anchor, buf.sel.head) = (r.start, r.end);
+                buf.select(Sel { anchor: r.start, head: r.end });
             }
-            if resp.triple_clicked() && in_text {
+            if resp.triple_clicked() && in_text && !alt {
                 let l = text.char_to_line(at(self, p, buf));
-                (buf.sel.anchor, buf.sel.head) = (text.line_to_char(l), text.line_to_char((l + 1).min(text.len_lines())));
+                buf.select(Sel { anchor: text.line_to_char(l), head: grid.after(&text, l) });
             }
             // segundo toque seguido, ainda apertado: arrastar estende por palavras
-            if press && in_text {
+            if press && in_text && !alt {
                 if self.pressed.is_some_and(|(t, q)| now - t < 0.35 && q.distance(p) < 6.0) {
                     let r = buf.word_at(at(self, p, buf));
                     self.drag = Drag::Word(r.start, r.end);
@@ -411,7 +626,37 @@ impl View {
             self.drag = Drag::None;
         }
         if let (Some(p), true) = (pointer, self.drag != Drag::None) {
-            if resp.dragged() || matches!(self.drag, Drag::Line(..)) {
+            if let Drag::Column(l, r, x) = self.drag {
+                let to = spot(self, p);
+                if resp.dragged() && ((l, r) != (to.0, to.1) || (to.2 - x).abs() >= 0.5) {
+                    let (from, end) = if (l, r) <= (to.0, to.1) { ((l, r), (to.0, to.1)) } else { ((to.0, to.1), (l, r)) };
+                    let (mut v, mut main, mut now) = (Vec::new(), 0, from);
+                    while now <= end && v.len() < 5000 {
+                        let line = grid.line(&text, now.0);
+                        let row = line.row(now.1);
+                        // linhas que não chegam até a coluna ficam de fora
+                        if from == end || line.cell(&text, now.1, row.end, &w) as f64 + 0.5 >= x.min(to.2) {
+                            if now == (to.0, to.1) {
+                                main = v.len();
+                            }
+                            v.push(Sel { anchor: line.at_cell(&text, now.1, x, &w), head: line.at_cell(&text, now.1, to.2, &w) });
+                        }
+                        let s = grid.step(&text, now.0, now.1, 1);
+                        if s.2 > 0 {
+                            break;
+                        }
+                        now = (s.0, s.1);
+                    }
+                    if v.is_empty() {
+                        v.push(Sel::at(at(self, p, buf)));
+                    }
+                    buf.set_sels(v, main);
+                    if !area.y_range().contains(p.y) {
+                        self.reveal = true;
+                        ctx.request_repaint();
+                    }
+                }
+            } else if resp.dragged() || matches!(self.drag, Drag::Line(..)) {
                 let q = at(self, p, buf);
                 let (a, b) = match self.drag {
                     Drag::Word(a, b) => {
@@ -420,11 +665,11 @@ impl View {
                     }
                     Drag::Line(a, b) => {
                         let l = text.char_to_line(q);
-                        if q < a { (b, text.line_to_char(l)) } else { (a, text.line_to_char((l + 1).min(text.len_lines())).max(b)) }
+                        if q < a { (b, text.line_to_char(l)) } else { (a, grid.after(&text, l).max(b)) }
                     }
                     _ => (buf.sel.anchor, q),
                 };
-                (buf.sel.anchor, buf.sel.head) = (a, b);
+                buf.select(Sel { anchor: a, head: b });
                 if !area.y_range().contains(p.y) || !look.wrap && !area.x_range().contains(p.x) {
                     self.reveal = true;
                     ctx.request_repaint();
@@ -446,12 +691,18 @@ impl View {
         // ---- limites, cursor à vista e barras
         let text = buf.text().clone();
         let lines = text.len_lines();
-        if self.top >= lines {
-            (self.top, self.sub) = (lines - 1, 0.0);
+        if self.reveal {
+            self.folds.borrow_mut().show(text.char_to_line(buf.sel.head));
+        }
+        let (seen, end_line) = grid.visible(&text);
+        if self.top > end_line {
+            (self.top, self.sub) = (end_line, 0.0);
+        } else if self.folds.borrow().hides(self.top) {
+            (self.top, self.sub) = (grid.step(&text, self.top, 0, 0).0, 0.0);
         }
         let n = rows.floor() as i64;
         let max = {
-            let (l, r, left) = grid.step(&text, lines - 1, grid.count(&text, lines - 1) - 1, -n);
+            let (l, r, left) = grid.step(&text, end_line, grid.count(&text, end_line) - 1, -n);
             if left > 0 { (0, 0.0) } else { (l, r as f64 + 1.0 - rows.fract()) }
         };
         let (cl, cr, caret_line) = grid.place(&text, buf.sel.head);
@@ -460,7 +711,7 @@ impl View {
             let first = (self.top, self.sub.ceil() as usize);
             let end = grid.step(&text, self.top, self.sub.floor() as usize, n - 1);
             if (cl, cr) < first || (cl, cr) > (end.0, end.1) {
-                let far = cl.abs_diff(self.top) > 3 * n as usize;
+                let far = grid.folds.borrow().index(cl).abs_diff(grid.folds.borrow().index(self.top)) > 3 * n as usize;
                 let back = if far { n / 2 } else if (cl, cr) < first { 0 } else { n - 1 };
                 let t = grid.step(&text, cl, cr, -back);
                 (self.top, self.sub) = (t.0, t.1 as f64 + if back == n - 1 && t.2 == 0 { 1.0 - rows.fract() } else { 0.0 });
@@ -478,10 +729,10 @@ impl View {
             }
             self.widest = self.widest.max(cx);
         }
-        let part = |(l, s): (usize, f64)| if l >= lines { lines as f64 } else { l as f64 + s / grid.count(&text, l) as f64 };
+        let part = |(l, s): (usize, f64)| if l >= lines { seen as f64 } else { grid.folds.borrow().index(l) as f64 + s / grid.count(&text, l) as f64 };
         let max_v = part(max);
-        if let Some(v) = self.bar(ui, true, rect, part((self.top, self.sub)), max_v, lines as f64 - max_v, look) {
-            self.top = (v.floor() as usize).min(lines - 1);
+        if let Some(v) = self.bar(ui, true, rect, part((self.top, self.sub)), max_v, seen as f64 - max_v, look) {
+            self.top = grid.folds.borrow().line(v.floor() as usize).min(end_line);
             self.sub = v.fract() * grid.count(&text, self.top) as f64;
         }
         if (self.top, self.sub) > max {
@@ -494,26 +745,59 @@ impl View {
         }
         self.col = self.col.clamp(0.0, max_col);
 
+        // ---- cores: o que está na tela agora, o resto nos próximos quadros
+        if let Some(h) = &mut self.hl {
+            // o primeiro quadro de um arquivo grande sai antes das cores
+            if self.late || text.len_bytes() < 1 << 20 {
+                let end = grid.step(&text, self.top, 0, n + self.sub as i64 + 2).0 + 1;
+                if !h.run(text.line_to_byte(end.min(lines)), Duration::from_millis(6)) {
+                    ctx.request_repaint();
+                } else if self.checked != buf.rev() {
+                    self.checked = buf.rev();
+                    self.folds.borrow_mut().check(h);
+                }
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        self.late = true;
+        let pair = self.hl.as_ref().filter(|_| buf.sel.is_empty() && !buf.many()).and_then(|h| {
+            let key = (buf.rev(), buf.sel.head, h.ready());
+            if self.pair.as_ref().is_none_or(|p| p.0 != key) {
+                let quiet = |p: usize| matches!(h.class(text.char_to_byte(p)), Class::Text | Class::Comment);
+                self.pair = Some((key, buf.pair_at(buf.sel.head, &|a, b| quiet(a) == quiet(b))));
+            }
+            self.pair.as_ref()?.1
+        });
+
         // ---- desenho
         let p = ui.painter_at(rect);
         let tp = p.with_clip_rect(Rect::from_min_max(pos2(area.left() - 2.0, area.top()), area.max));
         let (from, frac) = (self.col.floor() as usize, self.col.fract() as f32);
         let x_of = |c: usize| area.left() + (c as f32 - from as f32 - frac) * cw;
-        let sel = buf.sel.range();
+        let sels = buf.sels();
+        self.pills.clear();
         let mut y = area.top() - self.sub.fract() as f32 * row_h;
         let (mut l, mut r) = (self.top, self.sub.floor() as usize);
-        let mut caret = None;
+        let (mut caret, mut more) = (None, Vec::new());
         while l < lines && y < area.bottom() {
             let line = grid.line(&text, l);
             while r < line.count() && y < area.bottom() {
                 let row = line.row(r);
                 let last = r + 1 == line.count();
-                if l == cl && buf.sel.is_empty() {
+                if l == cl && buf.sel.is_empty() && !buf.many() {
                     p.rect_filled(Rect::from_min_max(pos2(rect.left(), y), pos2(area.right(), y + row_h)), 0.0, look.current);
                 }
                 if look.numbers && r == 0 {
                     let c = if l == cl { look.text } else { look.muted };
-                    p.text(pos2(area.left() - 1.5 * cw, y + row_h / 2.0), Align2::RIGHT_CENTER, l + 1, font.clone(), c);
+                    p.text(pos2(area.left() - chev - 1.5 * cw + if chev > 0.0 { 0.7 * cw } else { 0.0 }, y + row_h / 2.0), Align2::RIGHT_CENTER, l + 1, font.clone(), c);
+                }
+                let folded = self.folds.borrow().folded(l);
+                if r == 0 && (folded || self.hl.as_ref().is_some_and(|h| h.header(l))) {
+                    let c = pos2(area.left() - 0.5 * chev - 3.0, y + row_h / 2.0);
+                    let hover = pointer.is_some_and(|q| q.x < area.left() - 4.0 && q.y >= y && q.y < y + row_h);
+                    let icon = if folded { filume_ui::icons::CARET_RIGHT } else { filume_ui::icons::CARET_DOWN };
+                    p.text(c, Align2::CENTER_CENTER, icon, FontId::proportional(look.size * 0.85), if folded || hover { look.text } else { look.muted });
                 }
                 let mark = |a: usize, b: usize, eol: bool, c: Color32| {
                     let (a, b) = (line.cell(&text, r, a, &w), line.cell(&text, r, b, &w));
@@ -527,13 +811,45 @@ impl View {
                         mark(text.byte_to_char(h.start.max(a)), text.byte_to_char(h.end.min(b)), false, look.hit);
                     }
                 }
-                if !sel.is_empty() && sel.start <= row.end && sel.end > row.start {
-                    let eol = last && sel.end > row.end;
-                    if sel.start < row.end || eol {
-                        mark(sel.start.max(row.start), sel.end.min(row.end), eol, look.sel);
+                if let Some((a, b)) = pair {
+                    for q in [a, b] {
+                        if row.contains(&q) {
+                            mark(q, q + 1, false, look.pair);
+                        }
                     }
                 }
-                paint_row(&tp, &text, &line, r, from, cols as usize + 2, pos2(x_of(from), y), cw, row_h, &font, look.text, &w);
+                let i = sels.partition_point(|s| s.range().end < row.start);
+                for s in sels[i..].iter().take_while(|s| s.range().start <= row.end) {
+                    let q = s.range();
+                    let eol = last && q.end > row.end;
+                    if !q.is_empty() && q.end > row.start && (q.start < row.end || eol) {
+                        mark(q.start.max(row.start), q.end.min(row.end), eol, look.sel);
+                    }
+                    if *s != buf.sel && s.head >= row.start && (s.head < row.end || last && s.head == row.end) {
+                        more.push(pos2(x_of(line.cell(&text, r, s.head, &w)).min(area.right() - 1.0), y));
+                    }
+                }
+                // uma linha gigante só tem as cores da parte que aparece
+                let seen = if line.giant { (row.start + from).min(row.end)..(row.start + from + cols as usize + 2).min(row.end) } else { row.clone() };
+                let kinds = match (&self.hl, &look.code) {
+                    (Some(h), Some(_)) => row_classes(h, &text, seen),
+                    _ => vec![],
+                };
+                let ink = |i: usize| match (&look.code, kinds.get(i)) {
+                    (Some(c), Some(k)) => c[*k as usize],
+                    _ => look.text,
+                };
+                paint_colors(&tp, &text, &line, r, from, cols as usize + 2, pos2(x_of(from), y), cw, row_h, &font, &ink, &w);
+                if folded && last {
+                    let x = x_of(line.cell(&text, r, row.end, &w)) + cw;
+                    let pill = Rect::from_min_size(pos2(x, y + row_h * 0.2), vec2(2.6 * cw, row_h * 0.62));
+                    let hover = pointer.is_some_and(|q| pill.contains(q));
+                    tp.rect_filled(pill, pill.height() / 2.0, if hover { look.sel } else { look.pair });
+                    for k in [-1.0, 0.0, 1.0] {
+                        tp.circle_filled(pill.center() + vec2(k * cw * 0.55, 0.0), (cw * 0.13).max(1.0), look.text);
+                    }
+                    self.pills.push((pill, l));
+                }
                 if !look.wrap {
                     self.widest = self.widest.max(if line.giant { line.len } else { line.cell(&text, r, row.end, &w) });
                 }
@@ -543,8 +859,13 @@ impl View {
                 y += row_h;
                 r += 1;
             }
-            l += 1;
+            let s = grid.step(&text, l, usize::MAX, 1);
+            l = if s.2 > 0 { lines } else { s.0 };
             r = 0;
+        }
+        if caret.is_none() && !more.is_empty() {
+            // a principal saiu da tela: outra faz as vezes dela ao piscar
+            caret = more.pop();
         }
         if let (Some(c), true) = (caret, focus) {
             let rect = Rect::from_min_size(c + vec2(-0.5, 1.0), vec2(2.0, row_h - 2.0));
@@ -562,6 +883,9 @@ impl View {
             let blink = 0.53;
             if t < blink || (t / blink) as i64 % 2 == 0 {
                 tp.rect_filled(end, 0.0, look.caret);
+                for c in &more {
+                    tp.rect_filled(Rect::from_min_size(*c + vec2(-0.5, 1.0), vec2(2.0, row_h - 2.0)), 0.0, look.caret);
+                }
             }
             if ctx.input(|i| i.focused) {
                 ctx.request_repaint_after_secs((blink - t.max(0.0) % blink) as f32 + 0.005);
@@ -583,10 +907,10 @@ impl View {
     fn menu(&mut self, resp: &egui::Response, buf: &mut Buffer, look: &Look) {
         resp.context_menu(|ui| {
             use filume_ui::{icons, widgets::menu_item_enabled as item};
-            let (some, edit) = (!buf.sel.is_empty(), !look.read_only);
+            let (some, edit) = (buf.any_selected(), !look.read_only);
             if item(ui, icons::CUT, "Recortar", some && edit).clicked() {
                 ui.ctx().copy_text(buf.selected());
-                buf.replace(buf.sel.range(), "", crate::buffer::Kind::Other);
+                buf.cut();
                 ui.close();
             }
             if item(ui, icons::COPY, "Copiar", some).clicked() {
@@ -599,7 +923,7 @@ impl View {
                 ui.close();
             }
             if item(ui, icons::SELECT_ALL, "Selecionar tudo", true).clicked() {
-                buf.sel = crate::buffer::Sel { anchor: 0, head: buf.text().len_chars() };
+                buf.select(Sel { anchor: 0, head: buf.text().len_chars() });
                 ui.close();
             }
         });
@@ -615,14 +939,13 @@ impl View {
 
     #[allow(clippy::too_many_arguments)]
     fn event(&mut self, ctx: &egui::Context, e: Event, buf: &mut Buffer, grid: &Grid, rows: f64, look: &Look, reply: &mut Reply) {
-        use crate::buffer::{Kind, Sel};
         let edit = !look.read_only;
-        let goal = self.goal.take();
+        let goal = std::mem::take(&mut self.goal);
         match e {
-            Event::Copy | Event::Cut if !buf.sel.is_empty() => {
+            Event::Copy | Event::Cut if buf.any_selected() => {
                 ctx.copy_text(buf.selected());
                 if e == Event::Cut {
-                    if edit { buf.replace(buf.sel.range(), "", Kind::Other) } else { reply.denied = true }
+                    if edit { buf.cut() } else { reply.denied = true }
                 }
             }
             Event::Paste(s) if edit => buf.paste(&s),
@@ -635,16 +958,33 @@ impl View {
             Event::Key { key, pressed: true, modifiers: m, .. } => {
                 let (cmd, ext) = (m.command && !m.alt, m.shift);
                 if m.alt {
+                    if m.command && matches!(key, Key::ArrowUp | Key::ArrowDown) {
+                        self.add_caret(buf, grid, key == Key::ArrowUp);
+                    }
                     return;
                 }
-                let sel = buf.sel.range();
+                // sem Shift, a seta sai da seleção pela ponta dela
+                let edge = |s: Sel, end: bool| (!ext && !cmd && !s.is_empty()).then(|| if end { s.range().end } else { s.range().start });
+                // andar para dentro de um bloco dobrado passa por cima dele
+                let over = |b: &Buffer, from: usize, to: usize| {
+                    let (l, f) = (b.text().char_to_line(to), grid.folds.borrow());
+                    if !f.hides(l) || f.hides(b.text().char_to_line(from)) {
+                        return to;
+                    }
+                    let head = f.line(f.index(l));
+                    if to < from {
+                        return b.line_end(head);
+                    }
+                    let next = f.line(f.index(l) + 1);
+                    if next < b.text().len_lines() { b.text().line_to_char(next) } else { to }
+                };
                 match key {
                     Key::Enter | Key::Tab | Key::Backspace | Key::Delete if !edit => reply.denied = !cmd,
                     Key::Enter if !cmd => buf.new_line(),
                     Key::Tab if !cmd => buf.indent(ext),
                     Key::Backspace => buf.erase(false, cmd),
                     Key::Delete if !ext => buf.erase(true, cmd),
-                    Key::A if cmd => buf.sel = Sel { anchor: 0, head: buf.text().len_chars() },
+                    Key::A if cmd => buf.select(Sel { anchor: 0, head: buf.text().len_chars() }),
                     Key::Z if cmd && edit => {
                         if ext { buf.redo() } else { buf.undo() };
                         self.reveal = true;
@@ -653,14 +993,8 @@ impl View {
                         buf.redo();
                         self.reveal = true;
                     }
-                    Key::ArrowLeft => {
-                        let to = if cmd { buf.prev_word(buf.sel.head) } else if !ext && !sel.is_empty() { sel.start } else { buf.prev(buf.sel.head) };
-                        buf.move_to(to, ext);
-                    }
-                    Key::ArrowRight => {
-                        let to = if cmd { buf.next_word(buf.sel.head) } else if !ext && !sel.is_empty() { sel.end } else { buf.next(buf.sel.head) };
-                        buf.move_to(to, ext);
-                    }
+                    Key::ArrowLeft => Self::go(buf, ext, |b, _, s| edge(s, false).unwrap_or_else(|| over(b, s.head, if cmd { b.prev_word(s.head) } else { b.prev(s.head) }))),
+                    Key::ArrowRight => Self::go(buf, ext, |b, _, s| edge(s, true).unwrap_or_else(|| over(b, s.head, if cmd { b.next_word(s.head) } else { b.next(s.head) }))),
                     Key::ArrowUp | Key::ArrowDown if cmd => {
                         let t = buf.text().clone();
                         self.scroll(grid, &t, if key == Key::ArrowUp { -1.0 } else { 1.0 });
@@ -674,40 +1008,64 @@ impl View {
                             _ => page,
                         };
                         let t = buf.text().clone();
-                        let (l, r, line) = grid.place(&t, buf.sel.head);
-                        let x = goal.unwrap_or_else(|| line.cell(&t, r, buf.sel.head, grid.w));
-                        let (nl, nr, left) = grid.step(&t, l, r, d);
-                        let to = if left == d.unsigned_abs() {
-                            if d < 0 { 0 } else { t.len_chars() }
+                        let n = buf.others().len() + 1;
+                        let x: Vec<usize> = if goal.len() == n {
+                            goal
                         } else {
-                            grid.line(&t, nl).at_cell(&t, nr, x as f64, grid.w)
+                            std::iter::once(&buf.sel).chain(buf.others()).map(|s| { let (_, r, line) = grid.place(&t, s.head); line.cell(&t, r, s.head, grid.w) }).collect()
                         };
                         if page == d.abs() {
                             self.scroll(grid, &t, d as f64);
                         }
-                        buf.move_to(to, ext);
-                        self.goal = Some(x);
+                        Self::go(buf, ext, |_, i, s| {
+                            let (l, r, _) = grid.place(&t, s.head);
+                            let (nl, nr, left) = grid.step(&t, l, r, d);
+                            if left == d.unsigned_abs() {
+                                if d < 0 { 0 } else { t.len_chars() }
+                            } else {
+                                grid.line(&t, nl).at_cell(&t, nr, x[i] as f64, grid.w)
+                            }
+                        });
+                        self.goal = x;
                     }
                     Key::Home if cmd => buf.move_to(0, ext),
                     Key::End if cmd => buf.move_to(buf.text().len_chars(), ext),
-                    Key::Home => {
-                        let (_, r, line) = grid.place(buf.text(), buf.sel.head);
+                    Key::Home => Self::go(buf, ext, |b, _, s| {
+                        let (_, r, line) = grid.place(b.text(), s.head);
                         let row = line.row(r);
-                        let ink = row.start + buf.text().slice(row.clone()).chars().take_while(|c| matches!(c, ' ' | '\t')).count();
-                        buf.move_to(if r == 0 && buf.sel.head != ink { ink } else { row.start }, ext);
-                    }
-                    Key::End => {
-                        let (_, r, line) = grid.place(buf.text(), buf.sel.head);
+                        let ink = row.start + b.text().slice(row.clone()).chars().take_while(|c| matches!(c, ' ' | '\t')).count();
+                        if r == 0 && s.head != ink { ink } else { row.start }
+                    }),
+                    Key::End => Self::go(buf, ext, |b, _, s| {
+                        let (_, r, line) = grid.place(b.text(), s.head);
                         let row = line.row(r);
                         // numa faixa quebrada, o fim é antes do último caractere
-                        let to = if r + 1 < line.count() { buf.prev(row.end) } else { row.end };
-                        buf.move_to(to, ext);
-                    }
+                        if r + 1 < line.count() { b.prev(row.end) } else { row.end }
+                    }),
                     _ => self.goal = goal,
                 }
             }
             _ => self.goal = goal,
         }
+    }
+
+    /// Mais um cursor, na faixa de cima ou de baixo.
+    fn add_caret(&mut self, buf: &mut Buffer, grid: &Grid, up: bool) {
+        let t = buf.text().clone();
+        let mut v = buf.sels();
+        let from = if up { v[0] } else { v[v.len() - 1] };
+        let (l, r, line) = grid.place(&t, from.head);
+        // a coluna é a do cursor de onde tudo começou
+        let first = if up { v[v.len() - 1] } else { v[0] };
+        let (_, fr, fl) = grid.place(&t, first.head);
+        let x = fl.cell(&t, fr, first.head, grid.w).max(line.cell(&t, r, from.head, grid.w));
+        let (nl, nr, left) = grid.step(&t, l, r, if up { -1 } else { 1 });
+        if left > 0 {
+            return;
+        }
+        v.push(Sel::at(grid.line(&t, nl).at_cell(&t, nr, x as f64, grid.w)));
+        let n = v.len() - 1;
+        buf.set_sels(v, n);
     }
 
     /// Barra de rolagem; devolve a posição pedida pelo mouse.
@@ -790,7 +1148,7 @@ mod tests {
     #[test]
     fn stepping_matches_flat_list() {
         let t = Rope::from_str(&(0..40).map(|i| "palavra ".repeat(i % 7) + "\n").collect::<String>());
-        let g = Grid { wrap: Some(20), w: &w };
+        let g = Grid { wrap: Some(20), w: &w, folds: Default::default() };
         let flat: Vec<(usize, usize)> = (0..t.len_lines()).flat_map(|l| (0..g.count(&t, l)).map(move |r| (l, r))).collect();
         for (i, a) in flat.iter().enumerate() {
             for d in [-200i64, -9, -1, 0, 1, 5, 200] {
@@ -815,5 +1173,229 @@ mod tests {
         assert_eq!(l.row_of(5_000_050), 50_000);
         assert_eq!(l.cell(&t, 50_000, 5_000_050, &w), 50);
         assert_eq!(l.at_cell(&t, 99_999, 500.0, &w), 10_000_000);
+    }
+
+    /// Janela de mentira: manda eventos para a área de edição, sem tela.
+    struct Rig {
+        ctx: egui::Context,
+        view: View,
+        buf: Buffer,
+        look: Look,
+        time: f64,
+        alt: bool,
+    }
+
+    impl Rig {
+        fn new(s: &str) -> Rig {
+            let c = Color32::GRAY;
+            let look = Look { text: c, muted: c, thumb: c, sel: c, hit: c, current: c, caret: c, pair: c, code: None, size: 14.0, wrap: true, numbers: true, read_only: false, active: true };
+            let mut r = Rig { ctx: egui::Context::default(), view: View::default(), buf: Buffer::new(Rope::from_str(s)), look, time: 0.0, alt: false };
+            r.run(vec![]);
+            r.run(vec![]);
+            r
+        }
+        fn run(&mut self, events: Vec<Event>) {
+            self.time += 0.05;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))), time: Some(self.time), modifiers: egui::Modifiers { alt: self.alt, ..Default::default() }, events, ..Default::default() };
+            let ctx = self.ctx.clone();
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
+                    self.view.show(ui, &mut self.buf, &[], &self.look);
+                });
+            });
+        }
+        fn mouse(&mut self, p: Pos2, down: Option<bool>) {
+            let mut v = vec![Event::PointerMoved(p)];
+            if let Some(pressed) = down {
+                v.push(Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            }
+            self.run(v);
+        }
+        fn drag(&mut self, a: Pos2, b: Pos2) {
+            self.mouse(a, None);
+            self.mouse(a, Some(true));
+            for i in 1..=10 {
+                self.mouse(a + (b - a) * (i as f32 / 10.0), None);
+            }
+            self.mouse(b, Some(false));
+        }
+    }
+
+    #[test]
+    fn scroll_bar_never_selects() {
+        let text: String = (0..500).map(|i| format!("linha {i}\n")).collect();
+        let mut r = Rig::new(&text);
+        r.buf.select(Sel { anchor: 3, head: 7 });
+        // pela alça, pelo trilho e saindo da barra para dentro do texto
+        for (a, b) in [(pos2(593.0, 10.0), pos2(593.0, 200.0)), (pos2(593.0, 380.0), pos2(300.0, 100.0)), (pos2(593.0, 200.0), pos2(20.0, 300.0))] {
+            let top = r.view.top;
+            r.drag(a, b);
+            assert_ne!(r.view.top, top, "a barra rola");
+            assert_eq!((r.buf.sel.anchor, r.buf.sel.head), (3, 7), "e não mexe na seleção");
+        }
+        // a barra de baixo também
+        r.look.wrap = false;
+        r.view.widest = 4000;
+        r.run(vec![]);
+        r.drag(pos2(40.0, 393.0), pos2(300.0, 200.0));
+        assert!(r.view.col > 0.0);
+        assert_eq!((r.buf.sel.anchor, r.buf.sel.head), (3, 7));
+    }
+
+    #[test]
+    fn mouse_selects_text_and_whole_lines() {
+        let mut r = Rig::new("abc def\nsegunda\nterceira\n");
+        // o número da linha seleciona linhas inteiras
+        r.drag(pos2(5.0, 5.0), pos2(5.0, 28.0));
+        assert_eq!(r.buf.sel.range(), 0..16);
+        r.drag(pos2(200.0, 5.0), pos2(200.0, 28.0));
+        assert_eq!(r.buf.sel.range(), 7..15);
+    }
+
+    fn press(key: Key, modifiers: egui::Modifiers) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+    fn code(id: &str, text: &str) -> Rig {
+        let mut r = Rig::new(text);
+        r.view.hl = Highlighter::new(crate::lang::by_id(id).unwrap());
+        r.run(vec![]);
+        r
+    }
+
+    #[test]
+    fn folding_by_click_keys_and_reveal() {
+        const ALT: egui::Modifiers = egui::Modifiers::NONE;
+        for wrap in [true, false] {
+            let mut r = code("rust", "fn a() {\n    x;\n    y;\n}\nfn b() {\n    z;\n}\nfim\n");
+            r.look.wrap = wrap;
+            r.run(vec![]);
+            let row = r.view.line_h;
+            // a seta fica logo antes do texto
+            let x = r.view.margin - 10.0;
+            let click = |r: &mut Rig, p: Pos2| {
+                r.mouse(p, None);
+                r.mouse(p, Some(true));
+                r.mouse(p, Some(false));
+                r.run(vec![]);
+                r.time += 1.0;
+            };
+            click(&mut r, pos2(x, 5.0));
+            assert!(r.view.folds.borrow().folded(0), "wrap {wrap}");
+            assert!(r.buf.sel.is_empty(), "clicar na seta não seleciona a linha");
+            // a segunda linha da tela agora é "fn b"
+            click(&mut r, pos2(300.0, row * 1.5));
+            assert_eq!(r.buf.text().char_to_line(r.buf.sel.head), 4);
+            // seta para cima pula o que está dobrado; para a esquerda também
+            r.run(vec![press(Key::ArrowUp, ALT)]);
+            assert_eq!(r.buf.text().char_to_line(r.buf.sel.head), 0);
+            assert!(r.view.folds.borrow().folded(0));
+            r.run(vec![press(Key::End, ALT), press(Key::ArrowRight, ALT)]);
+            assert_eq!(r.buf.text().char_to_line(r.buf.sel.head), 4);
+            r.run(vec![press(Key::ArrowLeft, ALT)]);
+            assert_eq!(r.buf.sel.head, 8);
+            assert!(r.view.folds.borrow().folded(0));
+            // digitar na linha que ficou à vista não abre
+            r.run(vec![Event::Text(" ".into())]);
+            assert!(r.view.folds.borrow().folded(0));
+            r.buf.undo();
+            // ir para dentro abre
+            r.buf.select(Sel::at(12));
+            r.view.reveal = true;
+            r.run(vec![]);
+            assert!(!r.view.folds.borrow().folded(0));
+            // dobrar com o cursor dentro leva o cursor para a linha à vista
+            r.view.fold_here(&mut r.buf, true);
+            r.run(vec![]);
+            assert_eq!(r.buf.sel.head, 8);
+            r.view.fold_all(&mut r.buf, true);
+            r.run(vec![]);
+            assert_eq!(r.view.folds.borrow().visible(9), 4);
+            // o "⋯" abre
+            let p = r.view.pills[0].0.center();
+            click(&mut r, p);
+            assert!(!r.view.folds.borrow().folded(0) && r.view.folds.borrow().folded(4));
+            // o número de uma linha dobrada seleciona o bloco inteiro
+            r.view.fold_all(&mut r.buf, true);
+            r.run(vec![]);
+            click(&mut r, pos2(3.0, 5.0));
+            assert_eq!(r.buf.sel.range(), 0..r.buf.text().line_to_char(4));
+            assert!(r.view.folds.borrow().folded(0));
+            r.run(vec![press(Key::Backspace, ALT)]);
+            assert_eq!(r.buf.text().line(0).to_string(), "fn b() {\n");
+            // as dobras das outras linhas acompanham
+            assert!(r.view.folds.borrow().folded(0) && !r.view.folds.borrow().folded(4));
+        }
+    }
+
+    #[test]
+    fn column_and_extra_carets() {
+        let mut r = Rig::new("abcdef\nab\nabcdef\nabcdef\n");
+        let row = r.view.line_h;
+        let left = r.view.margin;
+        let cw = r.view.cell_w;
+        let at = |l: usize, c: usize| pos2(left + c as f32 * cw + 1.0, (l as f32 + 0.5) * row);
+        r.alt = true;
+        r.drag(at(0, 3), at(2, 5));
+        assert_eq!(r.buf.sels().iter().map(|s| s.range()).collect::<Vec<_>>(), [3..5, 13..15], "a linha curta fica de fora");
+        r.alt = false;
+        r.run(vec![Event::Text("X".into())]);
+        assert_eq!(r.buf.text().to_string(), "abcXf\nab\nabcXf\nabcdef\n");
+        r.run(vec![press(Key::ArrowDown, egui::Modifiers::CTRL | egui::Modifiers::ALT | egui::Modifiers::COMMAND)]);
+        assert_eq!(r.buf.sels().len(), 3);
+        r.run(vec![press(Key::Escape, Default::default())]);
+        assert_eq!(r.buf.sels().len(), 1);
+        // para cima e para baixo voltam à coluna de antes, por cursor
+        r.buf.set_sels(vec![Sel::at(4), Sel::at(13)], 0);
+        r.run(vec![press(Key::ArrowDown, Default::default())]);
+        r.run(vec![press(Key::ArrowUp, Default::default())]);
+        assert_eq!(r.buf.sels(), [Sel::at(4), Sel::at(13)]);
+        // Alt+clique põe e tira
+        r.buf.select(Sel::at(0));
+        r.alt = true;
+        r.drag(at(2, 2), at(2, 2));
+        assert_eq!(r.buf.sels().len(), 2);
+        r.time += 1.0;
+        r.drag(at(2, 2), at(2, 2));
+        assert_eq!(r.buf.sels(), [Sel::at(0)]);
+    }
+
+    /// Muitos quadros com dobras, edições e rolagem ao acaso: nunca entra em
+    /// pânico e a tela nunca começa numa linha escondida.
+    #[test]
+    fn random_use_with_folds() {
+        let src: String = (0..60).map(|i| format!("fn f{i}() {{\n    if a {{\n        b(\"é\");\n    }}\n}}\n")).collect();
+        let mut x = 88172645463325252u64;
+        let mut n = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as usize
+        };
+        for wrap in [true, false] {
+            let mut r = code("rust", &src);
+            r.look.wrap = wrap;
+            for _ in 0..1500 {
+                let k = [Key::ArrowUp, Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight, Key::PageDown, Key::PageUp, Key::Home, Key::End, Key::Backspace, Key::Delete, Key::Enter, Key::Tab, Key::Z][n(13)];
+                let m = egui::Modifiers { shift: n(4) == 0, command: n(6) == 0, ctrl: false, alt: false, mac_cmd: false };
+                match n(8) {
+                    0 => {
+                        let v = n(3) > 0;
+                        r.view.fold_all(&mut r.buf, v)
+                    }
+                    1 => r.view.fold_here(&mut r.buf, true),
+                    2 => {
+                        let (a, b) = (pos2(n(600) as f32, n(400) as f32), pos2(n(600) as f32, n(400) as f32));
+                        r.alt = n(3) == 0;
+                        r.drag(a, b);
+                        r.alt = false;
+                    }
+                    3 => r.run(vec![Event::Text(["{", "}", "x", "\""][n(4)].into())]),
+                    _ => r.run(vec![press(k, m)]),
+                }
+                r.run(vec![]);
+                assert!(!r.view.folds.borrow().hides(r.view.top));
+                assert!(r.view.top < r.buf.text().len_lines());
+            }
+        }
     }
 }

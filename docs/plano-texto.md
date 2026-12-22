@@ -94,7 +94,7 @@ Como chegar lá:
 
 - **T0, prova de velocidade:** janela mínima que abre e rola um TXT e mostra o tempo de abertura. O autor roda no Windows; o número confirma ou corrige as metas.
 - **T1, bloco de notas:** edição, desfazer, localizar/substituir, codificações, salvar seguro, abas, rascunho, impressão, central e associação.
-- **T2, código:** cores, números de linha, dobra, pares, recuo, comentar, vários cursores, formatar JSON/XML.
+- **T2, código (feita):** cores, números de linha, dobra, pares, recuo, comentar, vários cursores, formatar JSON/XML.
 - **T3, Markdown:** leitura e lado a lado, tabelas, listas de tarefas, sumário; exportar PDF/DOCX/HTML pelo FiTo.
 - **T4, arquivos grandes e dados:** modo por partes, acompanhar log, filtrar linhas, tabela CSV de leitura.
 - **T5, extras:** pasta lateral, buscar na pasta, comparar, corretor.
@@ -159,3 +159,12 @@ A avaliar depois: os outros apps usam DirectX 12 e podem ter o mesmo atraso na a
 - `FITXT_TEMPO=<arquivo>` grava quantos ms levou até o texto aparecer; `FITXT_SALVAR_COMO=<arquivo>` responde ao diálogo de salvar nos testes.
 
 Medido no Linux (desenho pelo processador, com a interface completa): 35 a 50 ms até o texto na tela com 100 KB, 46 a 52 ms com 200 MB; 7 a 8 ms de processador por tecla e 0,4 s para salvar em 200 MB. O executável do Windows tem 10,4 MB. No Windows a T1 ainda não foi medida.
+
+## T2: código
+
+Feita. Cores e dobras vêm da Lexilla 5.6.0 (`core/third_party/lexilla`, 27 analisadores, 38 linguagens em `lang.rs`), por `core/src/lexer.cpp`. O `hl.rs` mantém a cópia do analisador igual ao texto achando só o trecho mudado e analisa primeiro o que está na tela. Vários cursores, pares, recuo e comentário ficam em `buffer.rs`; formatar JSON/XML, em `format.rs`, confere no fim que só os espaços mudaram.
+
+- Limites: sem cores acima de 32 MB; CSS dentro de HTML sai sem cor (o analisador da Lexilla não o trata); a impressão continua sem cores.
+- Barra de rolagem: arrastar a barra também iniciava seleção de texto. Corrigido, com teste (`scroll_bar_never_selects`).
+- Comparação com Geany e Mousepad, com os mesmos gestos: barra de rolagem idêntica em todos os casos; teclado ao acaso com o mesmo resultado que o Geany, fora a tecla Tab (ele converte o recuo de espaços existente em tabulação).
+- Medido no Linux: 100 KB na tela em 32 ms (TXT) e 35 ms (código), 30 MB de código em cerca de 60 ms; 6 a 8 ms de processador por tecla. No Windows ainda não foi medida.

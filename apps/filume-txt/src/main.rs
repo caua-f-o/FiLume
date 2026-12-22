@@ -11,6 +11,9 @@ mod clock;
 mod doc;
 mod draft;
 mod fonts;
+mod format;
+mod hl;
+mod lang;
 mod print;
 mod raster;
 mod save;
@@ -79,16 +82,36 @@ enum Cmd {
     NextTab,
     PrevTab,
     Options,
+    Comment,
+    Format,
+    Compact,
+    Fold,
+    Unfold,
+    FoldAll,
+    UnfoldAll,
+    AddNext,
+    AddAll,
 }
 
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND };
+
+const ALT_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::ALT };
 
 /// Os que têm Shift vêm antes: o egui aceita Shift a mais no atalho sem ele.
 const KEYS: &[(Modifiers, Key, Cmd)] = &[
     (CTRL_SHIFT, Key::S, Cmd::SaveAs),
     (CTRL_SHIFT, Key::Tab, Cmd::PrevTab),
     (Modifiers::SHIFT, Key::F3, Cmd::Prev),
+    (CTRL_SHIFT, Key::L, Cmd::AddAll),
+    (CTRL_SHIFT, Key::OpenBracket, Cmd::Fold),
+    (CTRL_SHIFT, Key::OpenCurlyBracket, Cmd::Fold),
+    (CTRL_SHIFT, Key::CloseBracket, Cmd::Unfold),
+    (CTRL_SHIFT, Key::CloseCurlyBracket, Cmd::Unfold),
+    (ALT_SHIFT, Key::F, Cmd::Format),
+    (CTRL, Key::D, Cmd::AddNext),
+    (CTRL, Key::Semicolon, Cmd::Comment),
+    (CTRL, Key::Slash, Cmd::Comment),
     (CTRL, Key::N, Cmd::New),
     (CTRL, Key::T, Cmd::New),
     (CTRL, Key::O, Cmd::Open),
@@ -136,6 +159,7 @@ struct Find {
     with: String,
     finder: search::Finder,
     focus: bool,
+    down: bool,
     /// Ir até a primeira ocorrência a partir daqui quando a busca terminar.
     jump: Option<usize>,
     origin: usize,
@@ -145,6 +169,8 @@ struct Prefs {
     size: f32,
     wrap: bool,
     numbers: bool,
+    colors: bool,
+    pairs: bool,
 }
 
 struct App {
@@ -189,6 +215,8 @@ impl App {
                 size: get("txt.size").and_then(|s| s.parse().ok()).filter(|s| SIZES.contains(s)).unwrap_or(SIZE),
                 wrap: core::settings::get_bool("txt.wrap", true),
                 numbers: core::settings::get_bool("txt.numbers", true),
+                colors: core::settings::get_bool("txt.colors", true),
+                pairs: core::settings::get_bool("txt.pairs", true),
             },
             find: Find::default(),
             dialog: None,
@@ -391,24 +419,24 @@ impl App {
             }
             Cmd::Copy | Cmd::Cut => {
                 let b = &mut self.tabs[i].buf;
-                if !b.sel.is_empty() {
+                if b.any_selected() {
                     ctx.copy_text(b.selected());
                     if c == Cmd::Cut && editable {
-                        b.replace(b.sel.range(), "", buffer::Kind::Other);
+                        b.cut();
                     }
                 }
             }
             Cmd::Paste => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
             Cmd::SelectAll => {
                 let b = &mut self.tabs[i].buf;
-                b.sel = Sel { anchor: 0, head: b.text().len_chars() };
+                b.select(Sel { anchor: 0, head: b.text().len_chars() });
             }
             Cmd::Find | Cmd::Replace => {
                 let b = &self.tabs[i].buf;
                 let r = b.sel.range();
                 self.find.origin = r.start;
                 if !r.is_empty() && r.len() < 200 && b.text().char_to_line(r.start) == b.text().char_to_line(r.end) {
-                    self.find.q.text = b.selected();
+                    self.find.q.text = b.text().slice(r.clone()).to_string();
                 }
                 self.find.open = true;
                 self.find.replace = c == Cmd::Replace && editable;
@@ -432,10 +460,83 @@ impl App {
             Cmd::NextTab => self.cur = (i + 1) % self.tabs.len(),
             Cmd::PrevTab => self.cur = (i + self.tabs.len() - 1) % self.tabs.len(),
             Cmd::Options => self.options_open = true,
-            Cmd::Undo | Cmd::Redo => {}
+            Cmd::Comment if editable => {
+                let t = &mut self.tabs[i];
+                if t.lang.is_some_and(|l| t.buf.comment(l.line, l.block)) {
+                    t.view.reveal = true;
+                } else {
+                    self.toasts.info(match t.lang {
+                        None => "Escolha a linguagem no rodapé para usar comentários.".to_string(),
+                        Some(l) => format!("{} não tem comentários.", l.name),
+                    });
+                }
+            }
+            Cmd::Format | Cmd::Compact if editable => self.format(c == Cmd::Compact),
+            Cmd::Fold | Cmd::Unfold => {
+                let t = &mut self.tabs[i];
+                t.view.fold_here(&mut t.buf, c == Cmd::Fold);
+            }
+            Cmd::FoldAll | Cmd::UnfoldAll => {
+                let t = &mut self.tabs[i];
+                t.view.fold_all(&mut t.buf, c == Cmd::FoldAll);
+            }
+            Cmd::AddNext => {
+                let t = &mut self.tabs[i];
+                if t.buf.add_next() {
+                    t.view.reveal = true;
+                } else if !t.buf.sel.is_empty() {
+                    self.toasts.info("Não há outra igual.");
+                }
+            }
+            Cmd::AddAll => {
+                let n = self.tabs[i].buf.add_all();
+                if n > 1 {
+                    self.toasts.info(format!("{} ao mesmo tempo. Esc volta a um cursor.", plural(n, "seleção", "seleções")));
+                }
+            }
+            Cmd::Undo | Cmd::Redo | Cmd::Comment | Cmd::Format | Cmd::Compact => {}
         }
         if self.cur != i {
             self.show_tab = true;
+        }
+    }
+
+    /// JSON ou XML em ordem, ou numa linha só.
+    fn format(&mut self, compact: bool) {
+        let t = &mut self.tabs[self.cur];
+        let text = t.buf.text().to_string();
+        let json = match t.lang.map(|l| l.id) {
+            Some("json") => true,
+            Some("xml") => false,
+            None if text.trim_start().starts_with(['{', '[']) => true,
+            None if text.trim_start().starts_with('<') => false,
+            _ => return self.toasts.info("Formatar funciona com JSON e XML."),
+        };
+        // um texto comum com JSON dentro passa a ser JSON
+        if t.lang.is_none() {
+            t.set_lang(lang::by_id(if json { "json" } else { "xml" }));
+        }
+        let unit = (!compact).then_some(t.buf.style.unit.as_str());
+        match if json { format::json(&text, unit) } else { format::xml(&text, unit) } {
+            Ok(new) => {
+                let new = buffer::with_eol(&new, t.buf.eol);
+                if new == text {
+                    return self.toasts.info(if compact { "Já está compacto." } else { "Já está formatado." });
+                }
+                // o cursor fica junto do mesmo caractere
+                let n = text.chars().take(t.buf.sel.head).filter(|c| !c.is_whitespace()).count();
+                let at = new.chars().enumerate().filter(|(_, c)| !c.is_whitespace()).nth(n).map_or(new.chars().count(), |(i, _)| i);
+                t.buf.replace_all(ropey::Rope::from_str(&new), Sel::at(at));
+                t.view.reveal = true;
+            }
+            Err(e) => {
+                let r = t.buf.text();
+                let at = r.byte_to_char(e.at);
+                let line = r.char_to_line(at) + 1;
+                t.buf.select(Sel::at(at));
+                t.view.reveal = true;
+                self.toasts.warning(format!("Linha {}: {}.", thousands(line), e.why));
+            }
         }
     }
 
@@ -456,8 +557,7 @@ impl App {
         let t = &mut self.tabs[self.cur];
         let r = t.buf.text();
         let (a, b) = (r.byte_to_char(h.start), r.byte_to_char(h.end));
-        t.buf.move_to(b, false);
-        t.buf.sel.anchor = a;
+        t.buf.select(Sel { anchor: a, head: b });
         t.view.reveal = true;
     }
 
@@ -538,6 +638,11 @@ impl App {
                     s.store(&ctx, r.id);
                 }
             }
+            // Tab vai direto para "Substituir por"
+            if r.has_focus() && self.find.replace && editable {
+                ctx.memory_mut(|m| m.set_focus_lock_filter(r.id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
+                self.find.down = ui.input(|i| i.key_pressed(Key::Tab) && !i.modifiers.any());
+            }
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 step = Some(ui.input(|i| i.modifiers.shift));
                 r.request_focus();
@@ -579,6 +684,9 @@ impl App {
         if self.find.replace && editable {
             ui.horizontal(|ui| {
                 let r = panel::field(ui, &p, &mut self.find.with, "substituir", "Substituir por", 280.0);
+                if std::mem::take(&mut self.find.down) {
+                    r.request_focus();
+                }
                 if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     one = true;
                     r.request_focus();
@@ -781,9 +889,6 @@ impl App {
                                 let hover = resp.contains_pointer();
                                 let fill = if on { p.layer } else { theme::state_layer(p.text, if hover { 0.07 } else { 0.0 }) };
                                 ui.painter().rect_filled(r, CornerRadius::same(12), fill);
-                                if on {
-                                    ui.painter().rect_stroke(r, CornerRadius::same(12), Stroke::new(1.0_f32, p.outline_soft), egui::StrokeKind::Inside);
-                                }
                                 ui.painter().galley(pos2(r.left() + 14.0, r.center().y - g.size().y / 2.0), g, p.text);
                                 let x = Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), vec2(24.0, 24.0));
                                 let xr = ui.interact(x, resp.id.with("x"), Sense::click()).on_hover_text("Fechar aba (Ctrl+W)");
@@ -829,7 +934,9 @@ impl App {
         let ctx = ui.ctx().clone();
         let mut cmd = None;
         let t = &self.tabs[self.cur];
-        let (edit, some, disk) = (t.lock.is_none(), !t.buf.sel.is_empty(), t.path.is_some());
+        let (edit, some, disk) = (t.lock.is_none(), t.buf.any_selected(), t.path.is_some());
+        let (fold, comment) = (t.view.can_fold(), edit && t.lang.is_some_and(|l| !l.line.is_empty() || l.block.is_some()));
+        let data = edit && t.lang.is_none_or(|l| matches!(l.id, "json" | "xml"));
         let (undo, redo) = (edit && t.buf.can_undo(), edit && t.buf.can_redo());
         let mut item = |ui: &mut Ui, icon: &str, label: &str, key: &str, on: bool, c: Cmd| {
             let b = egui::Button::new(RichText::new(format!("{icon}   {label}"))).shortcut_text(RichText::new(key).font(font(12.0))).frame(false).min_size(vec2(270.0, 32.0));
@@ -864,6 +971,20 @@ impl App {
             item(ui, icons::REPLACE, "Substituir…", "Ctrl+H", edit, Cmd::Replace);
             item(ui, icons::LIST_NUMBERS, "Ir para a linha…", "Ctrl+G", true, Cmd::GoTo);
         });
+        menu(ui, "Código", |ui| {
+            let none = "\u{2003}";
+            item(ui, none, "Comentar ou descomentar", "Ctrl+;", comment, Cmd::Comment);
+            item(ui, none, "Formatar JSON ou XML", "Alt+Shift+F", data, Cmd::Format);
+            item(ui, none, "Compactar JSON ou XML", "", data, Cmd::Compact);
+            ui.separator();
+            item(ui, none, "Selecionar próxima igual", "Ctrl+D", true, Cmd::AddNext);
+            item(ui, none, "Selecionar todas iguais", "Ctrl+Shift+L", true, Cmd::AddAll);
+            ui.separator();
+            item(ui, icons::CARET_RIGHT, "Dobrar bloco", "Ctrl+Shift+[", fold, Cmd::Fold);
+            item(ui, icons::CARET_DOWN, "Abrir bloco", "Ctrl+Shift+]", fold, Cmd::Unfold);
+            item(ui, none, "Dobrar tudo", "", fold, Cmd::FoldAll);
+            item(ui, none, "Abrir tudo", "", fold, Cmd::UnfoldAll);
+        });
         let mark = |on: bool| if on { icons::CHECK } else { "\u{2003}" };
         menu(ui, "Exibir", |ui| {
             item(ui, mark(self.prefs.wrap), "Quebrar linhas na janela", "", true, Cmd::Wrap);
@@ -888,7 +1009,7 @@ impl App {
     fn status(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let p = theme::palette(&ctx);
-        let (mut eol, mut format, mut reopen) = (None, None, None);
+        let (mut eol, mut format, mut reopen, mut lang, mut unit) = (None, None, None, None, None);
         let t = &self.tabs[self.cur];
         let edit = t.lock.is_none();
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -900,8 +1021,8 @@ impl App {
             ui.add_space(8.0);
             ui.label(small(format!("Linha {}, coluna {}", thousands(l + 1), thousands(t.buf.sel.head - r.line_to_char(l) + 1))));
             ui.label(small("·".into()));
-            let n = t.buf.sel.range().len();
-            ui.label(small(if n > 0 { format!("{} de {}", plural(n, "selecionado", "selecionados"), thousands(r.len_chars())) } else { plural(r.len_chars(), "caractere", "caracteres") }));
+            let n: usize = t.buf.sels().iter().map(|s| s.range().len()).sum();
+            ui.label(small(if t.buf.many() { plural(t.buf.others().len() + 1, "cursor", "cursores") } else if n > 0 { format!("{} de {}", plural(n, "selecionado", "selecionados"), thousands(r.len_chars())) } else { plural(r.len_chars(), "caractere", "caracteres") }));
             ui.label(small("·".into()));
             ui.label(small(plural(r.len_lines(), "linha", "linhas")));
         }
@@ -938,6 +1059,30 @@ impl App {
                     }
                 }
             });
+            let u = t.buf.style.unit.as_str();
+            let name = if u == "\t" { "Tabulação".to_string() } else { format!("{} espaços", u.len()) };
+            menu_small(ui, &name, "Recuo da tecla Tab", |ui| {
+                for (n, label) in [(0, "Tabulação"), (2, "2 espaços"), (4, "4 espaços"), (8, "8 espaços")] {
+                    if choice(ui, if n == 0 { u == "\t" } else { u != "\t" && u.len() == n }, label, edit) {
+                        unit = Some(n);
+                    }
+                }
+            });
+            menu_small(ui, t.lang.map_or("Texto", |l| l.name), "Linguagem", |ui| {
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    if choice(ui, t.lang.is_none(), "Texto", true) {
+                        lang = Some(None);
+                    }
+                    let mut all: Vec<_> = lang::LANGS.iter().collect();
+                    // a atual primeiro: a lista rola e ela poderia ficar fora de vista
+                    all.sort_by_key(|l| (t.lang.is_none_or(|x| x.id != l.id), l.name.to_lowercase()));
+                    for l in all {
+                        if choice(ui, t.lang.is_some_and(|x| x.id == l.id), l.name, true) {
+                            lang = Some(Some(l));
+                        }
+                    }
+                });
+            });
             if self.prefs.size != SIZE {
                 ui.label(small(format!("{:.0}%", self.prefs.size / SIZE * 100.0)));
             }
@@ -949,6 +1094,12 @@ impl App {
         }
         if let Some(f) = format {
             t.format = f;
+        }
+        if let Some(l) = lang {
+            t.set_lang(l);
+        }
+        if let Some(n) = unit {
+            t.set_unit(n);
         }
         if let Some(e) = reopen {
             t.reload(&ctx, e);
@@ -1012,6 +1163,7 @@ impl App {
             ui.centered_and_justified(|ui| ui.label(RichText::new(msg).color(p.text_muted)));
             return;
         }
+        t.prepare(self.prefs.pairs);
         let look = view::Look {
             text: p.text,
             muted: theme::mix(p.layer, p.text_muted, 0.75),
@@ -1020,6 +1172,8 @@ impl App {
             hit: theme::mix(p.layer, p.tertiary, 0.30),
             current: theme::mix(p.layer, p.text, 0.045),
             caret: p.primary,
+            pair: theme::mix(p.layer, p.primary, if p.dark { 0.30 } else { 0.20 }),
+            code: self.prefs.colors.then(|| code_colors(&p)),
             size: self.prefs.size,
             wrap: self.prefs.wrap,
             numbers: self.prefs.numbers,
@@ -1318,6 +1472,7 @@ impl App {
             }
         });
         let (mut wrap, mut numbers, mut size) = (self.prefs.wrap, self.prefs.numbers, self.prefs.size);
+        let (mut colors, mut pairs) = (self.prefs.colors, self.prefs.pairs);
         let (mut set, mut settings) = (None, false);
         options::show(ctx, &mut open, assoc::APP, |ui| {
             let head = |ui: &mut Ui, s: &str| {
@@ -1332,6 +1487,14 @@ impl App {
                 widgets::switch(ui, &mut numbers);
             });
             options::option_row(ui, "Tamanho da letra", "Também com Ctrl e a roda do mouse", |ui| stepper(ui, &mut size, 1.0, SIZES, ""));
+            ui.add_space(10.0);
+            head(ui, "Código");
+            options::option_row(ui, "Cores por linguagem", "Reconhece pelo nome do arquivo; dá para trocar no rodapé", |ui| {
+                widgets::switch(ui, &mut colors);
+            });
+            options::option_row(ui, "Fechar pares automaticamente", "Parênteses, colchetes, chaves e aspas", |ui| {
+                widgets::switch(ui, &mut pairs);
+            });
             ui.add_space(10.0);
             head(ui, "Arquivos de texto");
             match st {
@@ -1360,6 +1523,11 @@ impl App {
         }
         if numbers != self.prefs.numbers {
             self.run(ctx, Cmd::Numbers);
+        }
+        if (colors, pairs) != (self.prefs.colors, self.prefs.pairs) {
+            (self.prefs.colors, self.prefs.pairs) = (colors, pairs);
+            let _ = core::settings::set_bool("txt.colors", colors);
+            let _ = core::settings::set_bool("txt.pairs", pairs);
         }
         if size != self.prefs.size {
             self.zoom(size);
@@ -1453,6 +1621,23 @@ fn stepper(ui: &mut Ui, v: &mut f32, by: f32, range: std::ops::RangeInclusive<f3
     });
 }
 
+/// Tons 40 (claro) e 80 (escuro) do Material, puxados de leve para a cor do tema.
+fn code_colors(p: &theme::Palette) -> [Color32; lang::CLASSES] {
+    use lang::Class::*;
+    let tone = |light: u32, dark: u32| {
+        let c = if p.dark { dark } else { light };
+        theme::mix(Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8), p.primary, 0.08)
+    };
+    let (green, teal, orange, violet) = (tone(0x2E6A1C, 0x9CD67D), tone(0x00696E, 0x4FD8D8), tone(0x8F4700, 0xFFB77C), tone(0x7A43A8, 0xCB9CFF));
+    let (blue, red, pink, olive) = (tone(0x00609E, 0x84BDFF), tone(0xB3261E, 0xFFB4AB), tone(0x9A3A66, 0xFFB0CC), tone(0x675F00, 0xD7C863));
+    let mut v = [p.text; lang::CLASSES];
+    for (k, c) in [(Comment, theme::mix(p.layer, p.text_muted, 0.78)), (Keyword, violet), (Type, teal), (Text, green), (Number, orange), (Pre, pink), (Func, blue), (Tag, blue), (Attr, olive), (Var, orange), (Head, violet), (Add, green), (Del, red), (Error, red), (Strong, pink), (Em, teal)] {
+        v[k as usize] = c;
+    }
+    v[Op as usize] = theme::mix(p.text, p.text_muted, 0.5);
+    v
+}
+
 /// Devolve `true` se pediram para fechar (Esc ou clique fora).
 fn modal(ctx: &egui::Context, width: f32, add: impl FnOnce(&mut Ui)) -> bool {
     egui::Modal::new(egui::Id::new("fitxt-dialogo"))
@@ -1536,6 +1721,10 @@ impl soft::SoftApp for App {
         }
         if self.dialog.is_none() && !self.options_open {
             let cmds: Vec<Cmd> = ctx.input_mut(|i| KEYS.iter().filter(|k| i.consume_shortcut(&KeyboardShortcut::new(k.0, k.1))).map(|k| k.2).collect());
+            // Alt+Shift+F também chega como a letra "F"
+            if !cmds.is_empty() {
+                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+            }
             for c in cmds {
                 self.run(ctx, c);
             }
@@ -1572,7 +1761,7 @@ impl soft::SoftApp for App {
         }
         egui::TopBottomPanel::bottom("rodape").exact_height(32.0).show_separator_line(false).frame(clear.inner_margin(m(8, 8, 0, 4))).show(ctx, |ui| ui.horizontal_centered(|ui| self.status(ui)));
         egui::CentralPanel::default().frame(clear.inner_margin(m(10, 10, 0, 2))).show(ctx, |ui| {
-            egui::Frame::new().fill(p.layer).stroke(Stroke::new(1.0_f32, p.outline_soft)).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+            egui::Frame::new().fill(p.layer).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 self.page(ui);
             });

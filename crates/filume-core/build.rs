@@ -13,7 +13,7 @@ fn main() {
         "faltam as bibliotecas do motor de compressão: rode tools/build_deps.sh <pasta>"
     );
 
-    let sources = ["common", "filetype", "registry", "storage", "image", "pdf", "naps2", "deskew", "escl", "http", "winchrome", "winassoc", "print", "compress", "compress_fonts", "merge", "split", "protect", "redact", "compare", "edit", "edit_fonts", "extract", "clipboard", "video", "speech", "download", "ffapi", "vsplit", "vcompress", "vedit", "mconvert", "sandbox", "ai", "upscale", "matte", "faces", "scan", "scan_wia"];
+    let sources = ["common", "filetype", "registry", "storage", "image", "pdf", "naps2", "deskew", "escl", "http", "winchrome", "winassoc", "print", "compress", "compress_fonts", "merge", "split", "protect", "redact", "compare", "edit", "edit_fonts", "extract", "clipboard", "video", "speech", "download", "ffapi", "vsplit", "vcompress", "vedit", "mconvert", "sandbox", "ai", "upscale", "matte", "faces", "scan", "scan_wia", "lexer"];
     let mut build = cc::Build::new();
     build
         .cpp(true)
@@ -21,6 +21,8 @@ fn main() {
         .define("FL_VERSION", format!("\"{}\"", std::env::var("CARGO_PKG_VERSION").unwrap()).as_str())
         .include(root.join("include"))
         .include(root.join("third_party/stb"))
+        .include(root.join("third_party/lexilla/include"))
+        .include(root.join("third_party/lexilla/lexlib"))
         .include(root.join("third_party/pdfium"))
         .include(root.join("third_party/mpv"))
         // só os cabeçalhos: o whisper.cpp é carregado em tempo de execução (tools/build_whisper.sh)
@@ -42,6 +44,23 @@ fn main() {
         println!("cargo:rerun-if-changed={}", root.join("src").join(h).display());
     }
 
+    // cores de código do FiTXT; só entra nos executáveis que usam fl_lex_*
+    let lexilla = root.join("third_party/lexilla");
+    println!("cargo:rerun-if-changed={}", lexilla.display());
+    let compile_lexilla = || {
+        let mut b = cc::Build::new();
+        b.cpp(true).std("c++20").warnings(false).opt_level(2).cpp_link_stdlib(None);
+        // Sci_Position.h usa intptr_t sem incluir o cabeçalho
+        b.flag("-include").flag("cstdint");
+        b.include(lexilla.join("include")).include(lexilla.join("lexlib"));
+        for d in ["lexlib", "lexers"] {
+            let mut v: Vec<_> = std::fs::read_dir(lexilla.join(d)).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "cxx")).collect();
+            v.sort();
+            b.files(v);
+        }
+        b.compile("lexilla");
+    };
+
     let link_deps = || {
         println!("cargo:rustc-link-search=native={}", deps.join("lib").display());
         for l in ["qpdf", "harfbuzz", "jpeg", "z"] {
@@ -56,6 +75,7 @@ fn main() {
         // Runtime C++ estático: o executável não depende de DLLs do MinGW.
         build.cpp_link_stdlib(None);
         build.compile("filume_core");
+        compile_lexilla();
         link_deps();
         let cxx = std::env::var("CXX_x86_64_pc_windows_gnu").unwrap_or_else(|_| "x86_64-w64-mingw32-g++".into());
         for lib in ["libstdc++.a", "libwinpthread.a"] {
@@ -75,12 +95,14 @@ fn main() {
         }
     } else if windows {
         build.compile("filume_core");
+        compile_lexilla();
         link_deps();
         for l in ["windowscodecs", "ole32", "oleaut32", "shell32", "user32", "dwmapi", "ws2_32", "advapi32", "winspool", "gdi32", "winhttp"] {
             println!("cargo:rustc-link-lib=dylib={l}");
         }
     } else {
         build.compile("filume_core");
+        compile_lexilla();
         link_deps();
         println!("cargo:rustc-link-lib=dylib=dl");
         println!("cargo:rustc-link-lib=dylib=pthread");

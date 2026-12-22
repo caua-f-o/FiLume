@@ -109,6 +109,7 @@ mkdir -p "$STAGE/fonts"
 cp "$ROOT"/dist-extra/fonts/*.ttf "$STAGE/fonts/"
 cp "$ROOT"/dist-extra/fonts/LICENCA-*.txt "$STAGE/licenses/"
 cp core/third_party/pdfium/LICENSE "$STAGE/licenses/PDFium-LICENSE.txt"
+cp core/third_party/lexilla/License.txt "$STAGE/licenses/Lexilla-LICENSE.txt"
 cp "$NAPS2_DIR/App/license.txt" "$STAGE/licenses/NAPS2-LICENSE.txt" 2>/dev/null || true
 cp tools/licenses/* "$STAGE/licenses/" 2>/dev/null || true
 cp LICENSE "$STAGE/licenses/FiLume-LICENCA-GPL-3.0.txt"

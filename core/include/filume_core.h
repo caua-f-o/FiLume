@@ -1223,6 +1223,25 @@ int fl_matte_refine(const uint8_t* rgba, int32_t w, int32_t h, uint8_t* alpha, i
 int fl_matte_foreground(const uint8_t* rgba, int32_t w, int32_t h, const uint8_t* alpha, uint8_t* out);
 void fl_matte_release(void);
 
+/* ------------------------------------------------------------ cores de código
+ * Analisadores da Lexilla sobre uma cópia do texto em UTF-8. Uma linha por
+ * quebra (LF, CR ou CRLF). Uso por uma thread de cada vez. */
+typedef struct FlLex FlLex;
+/* NULL se o analisador não existe. */
+FlLex* fl_lex_new(const char* lexer);
+void fl_lex_free(FlLex* x);
+void fl_lex_set(FlLex* x, const char* key, const char* value);
+void fl_lex_words(FlLex* x, int32_t list, const char* words);
+/* Troca del bytes a partir de at. 0 ok · < 0 sem memória. */
+int fl_lex_edit(FlLex* x, size_t at, size_t del, const char* ins, size_t n);
+/* Analisa até o byte until, gastando no máximo cerca de budget bytes. Devolve
+ * até onde os estilos valem. */
+size_t fl_lex_run(FlLex* x, size_t until, size_t budget);
+/* Um estilo por byte e um nível de dobra (SC_FOLDLEVEL*) por linha; valem até
+ * a próxima edição. */
+const uint8_t* fl_lex_styles(const FlLex* x, size_t* n);
+const int32_t* fl_lex_levels(const FlLex* x, size_t* n);
+
 #ifdef __cplusplus
 }
 #endif

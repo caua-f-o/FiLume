@@ -1193,3 +1193,19 @@ extern "C" {
     ) -> c_int;
     pub fn fl_faces_release();
 }
+
+#[repr(C)]
+pub struct FlLex {
+    _private: [u8; 0],
+}
+
+extern "C" {
+    pub fn fl_lex_new(lexer: *const c_char) -> *mut FlLex;
+    pub fn fl_lex_free(x: *mut FlLex);
+    pub fn fl_lex_set(x: *mut FlLex, key: *const c_char, value: *const c_char);
+    pub fn fl_lex_words(x: *mut FlLex, list: i32, words: *const c_char);
+    pub fn fl_lex_edit(x: *mut FlLex, at: usize, del: usize, ins: *const c_char, n: usize) -> c_int;
+    pub fn fl_lex_run(x: *mut FlLex, until: usize, budget: usize) -> usize;
+    pub fn fl_lex_styles(x: *const FlLex, n: *mut usize) -> *const u8;
+    pub fn fl_lex_levels(x: *const FlLex, n: *mut usize) -> *const i32;
+}

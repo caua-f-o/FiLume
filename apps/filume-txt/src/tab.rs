@@ -3,6 +3,8 @@
 use crate::buffer::{Buffer, Sel};
 use crate::doc::Loader;
 use crate::draft::Draft;
+use crate::hl::{self, Highlighter};
+use crate::lang::{self, Lang};
 use crate::save::{self, Format, Stamp};
 use crate::view::View;
 use encoding_rs::Encoding;
@@ -41,11 +43,19 @@ pub struct Tab {
     pub recovered: bool,
     /// Já entrou na lista de recentes da central.
     pub recent: bool,
+    pub lang: Option<&'static Lang>,
+    /// A pessoa escolheu a linguagem ou o recuo; não detectar mais.
+    lang_set: bool,
+    unit_set: bool,
 }
 
 pub enum Saved {
     Done,
     Failed(save::Error),
+}
+
+fn unit(n: usize) -> String {
+    if n == 0 { "\t".into() } else { " ".repeat(n) }
 }
 
 pub fn file_name(p: &Path) -> String {
@@ -73,6 +83,9 @@ impl Tab {
             old_draft: None,
             recovered: false,
             recent: false,
+            lang: None,
+            lang_set: false,
+            unit_set: false,
         }
     }
 
@@ -90,12 +103,13 @@ impl Tab {
         t.buf = Buffer::new(d.text);
         t.buf.eol = d.eol;
         t.buf.mark_unsaved();
-        t.buf.sel = Sel::at(d.caret.min(t.buf.text().len_chars()));
+        t.buf.select(Sel::at(d.caret));
         t.view.reveal = true;
         (t.format, t.saved_format) = (d.format, d.format);
         t.disk = d.disk;
         t.old_draft = Some(file);
         t.recovered = true;
+        t.detect();
         t
     }
 
@@ -133,9 +147,11 @@ impl Tab {
             return true;
         }
         let sel = self.buf.sel;
+        let style = std::mem::take(&mut self.buf.style);
         self.buf = Buffer::new(d.text);
-        let max = self.buf.text().len_chars();
-        self.buf.sel = Sel { anchor: sel.anchor.min(max), head: sel.head.min(max) };
+        self.buf.style = style;
+        self.buf.select(sel);
+        self.detect();
         (self.format, self.saved_format) = (d.format, d.format);
         if d.stamp.is_some() {
             self.disk = d.stamp;
@@ -152,6 +168,46 @@ impl Tab {
             };
         }
         true
+    }
+
+    /// Linguagem e recuo a partir do nome e do conteúdo.
+    fn detect(&mut self) {
+        if !self.lang_set {
+            self.lang = lang::detect(&self.name, self.buf.text());
+        }
+        self.restyle();
+    }
+
+    pub fn set_lang(&mut self, l: Option<&'static Lang>) {
+        (self.lang, self.lang_set) = (l, true);
+        self.restyle();
+    }
+
+    /// Recuo escolhido: 0 é tabulação.
+    pub fn set_unit(&mut self, n: usize) {
+        self.unit_set = true;
+        self.buf.style.unit = unit(n);
+    }
+
+    fn restyle(&mut self) {
+        if !self.unit_set {
+            // texto comum: Tab é tabulação, como no Bloco de Notas
+            let n = self.lang.map_or(0, |l| if l.id == "make" { 0 } else { lang::indent_of(self.buf.text()).unwrap_or(l.indent) });
+            self.buf.style.unit = unit(n);
+        }
+        let st = &mut self.buf.style;
+        st.code = self.lang.is_some();
+        st.quotes = self.lang.map_or("", |l| l.quotes);
+        st.colon = self.lang.is_some_and(|l| l.colon);
+    }
+
+    /// Antes de desenhar: liga ou desliga as cores conforme a linguagem.
+    pub fn prepare(&mut self, pairs: bool) {
+        self.buf.style.pairs = pairs && self.lang.is_some();
+        let want = self.lang.filter(|_| self.buf.text().len_bytes() <= hl::MAX);
+        if want.map(|l| l.id) != self.view.hl.as_ref().map(|h| h.lang.id) {
+            self.view.hl = want.and_then(Highlighter::new);
+        }
     }
 
     pub fn dirty(&self) -> bool {
@@ -182,12 +238,16 @@ impl Tab {
         let s = self.saving.take()?;
         Some(match r {
             Ok(stamp) => {
-                self.name = file_name(&s.path);
+                let name = file_name(&s.path);
+                let renamed = std::mem::replace(&mut self.name, name) != self.name;
                 self.path = Some(s.path);
                 self.disk = Some(stamp);
                 self.saved_format = s.format;
                 self.buf.mark_saved(s.rev);
                 (self.outside, self.recovered) = (None, false);
+                if renamed {
+                    self.detect();
+                }
                 Saved::Done
             }
             Err(e) => {

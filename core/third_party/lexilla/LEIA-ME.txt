@@ -1,0 +1,4 @@
+Lexilla 5.6.0 (https://www.scintilla.org/Lexilla.html), a biblioteca de
+analisadores de código do Scintilla e do Notepad++. Licença em License.txt.
+Só os analisadores usados pelo FiTXT (ver core/src/lexer.cpp), sem alterações.
+include/: cabeçalhos da Lexilla e do Scintilla (mesma licença).
