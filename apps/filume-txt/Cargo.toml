@@ -13,22 +13,22 @@ path = "src/main.rs"
 # De propósito sem filume-core nem filume-ui: o executável precisa abrir rápido
 # e não pode carregar PDFium, conversores e motores de mídia.
 [dependencies]
-eframe = { version = "=0.33.0", default-features = false, features = ["glow", "wgpu", "accesskit", "x11"] }
+# OpenGL (comparação da T0)
+eframe = { version = "=0.33.0", default-features = false, features = ["glow", "accesskit", "x11"] }
+# janela sem placa de vídeo
+egui-winit = { version = "=0.33.0", default-features = false, features = ["accesskit", "clipboard", "links", "x11"] }
+winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
+accesskit_winit = { version = "0.29", default-features = false }
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen"] }
 egui = { version = "=0.33.0", default-features = false }
 ropey = { version = "1.6", default-features = false, features = ["cr_lines", "simd"] }
 encoding_rs = "0.8"
 chardetng = "1"
 rfd.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-wgpu = { version = "=27.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
-
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61"
 features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"]
-
-[target.'cfg(not(windows))'.dependencies]
-wgpu = { version = "=27.0.1", default-features = false, features = ["std", "parking_lot", "vulkan", "gles", "wgsl"] }
 
 [build-dependencies]
 embed-resource = "3"

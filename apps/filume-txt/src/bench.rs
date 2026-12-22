@@ -78,13 +78,13 @@ impl Drop for Bench {
 }
 
 pub fn modes() -> &'static [&'static str] {
-    if cfg!(windows) { &["opengl", "dx12", "gdi"] } else { &["opengl", "dx12"] }
+    if cfg!(windows) { &["opengl", "cpu", "gdi"] } else { &["opengl", "cpu"] }
 }
 
 pub fn mode_name(m: &str) -> &'static str {
     match m {
         "opengl" => "OpenGL",
-        "dx12" => "DirectX 12",
+        "cpu" => "Processador",
         _ => "Janela pura do Windows",
     }
 }
@@ -263,8 +263,9 @@ impl State {
         rows(&self.big, |s| [s.shown, s.full, s.frame, s.frame_max])
     }
     pub fn report(&self) -> String {
-        let mut o = format!("FiTXT {} · medida de abertura (T0)\nSistema: {}\n", env!("CARGO_PKG_VERSION"), crate::system());
+        let mut o = format!("FiTXT {} · medida de abertura (T0b)\nSistema: {}\n", env!("CARGO_PKG_VERSION"), crate::system());
         let mut gpus: Vec<String> = self.small.iter().filter(|s| !s.gpu.is_empty()).map(|s| format!("{}: {}", mode_name(&s.mode), s.gpu)).collect();
+        gpus.extend(self.big.iter().map(|s| format!("{}: {}", mode_name(&s.mode), s.gpu)));
         gpus.sort();
         gpus.dedup();
         for g in gpus {
@@ -294,7 +295,7 @@ mod tests {
 
     #[test]
     fn sample_round_trip_and_median() {
-        let s = Sample { mode: "dx12".into(), main: 1.5, ready: 20.0, shown: 33.25, full: 0.0, frame: 1.0, frame_max: 2.0, gpu: "GPU X".into() };
+        let s = Sample { mode: "cpu".into(), main: 1.5, ready: 20.0, shown: 33.25, full: 0.0, frame: 1.0, frame_max: 2.0, gpu: "GPU X".into() };
         assert_eq!(Sample::decode(&s.encode()), Some(s));
         assert_eq!(Sample::decode("qualquer coisa"), None);
         assert_eq!(median(&mut [3.0, 1.0, 2.0]), 2.0);

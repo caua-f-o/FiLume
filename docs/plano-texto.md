@@ -121,4 +121,23 @@ Medido no Linux com placa simulada (não vale como número do Windows):
 | OpenGL | 71 ms | 97 ms | 268 ms | 1,6 ms |
 | wgpu (Vulkan) | 93 ms | 112 ms | 244 ms | 2,2 ms |
 
-A decidir com os números do Windows: qual modo de desenho fica (sem o outro o executável diminui) e se vale mostrar o texto por GDI enquanto a placa de vídeo inicia.
+### Medido no Windows (Intel UHD Graphics, 12 núcleos lógicos, duas rodadas)
+
+| Arquivo de 100 KB, programa fechado | Janela pronta | Texto na tela | Pior caso |
+|---|---|---|---|
+| OpenGL | 267 a 333 ms | 362 a 401 ms | 410 a 467 ms |
+| DirectX 12 | 955 a 1713 ms | 1082 a 1842 ms | 1446 a 4130 ms |
+| Janela pura (GDI) | 60 a 80 ms | 90 a 106 ms | 133 a 143 ms |
+
+Com 200 MB (OpenGL): começo em 376 a 448 ms, tudo em 491 a 531 ms, 1,2 a 1,4 ms por quadro. Um arquivo de exemplo foi aberto em 2232 ms (a confirmar: primeira abertura após reiniciar) e outro em 30 ms (compatível com a janela já aberta).
+
+Conclusões:
+- ler e mostrar o texto não pesa; pesa iniciar a placa de vídeo;
+- DirectX 12 está descartado para o FiTXT;
+- nem o OpenGL cumpre a meta de 300 ms.
+
+### T0b: desenho pelo processador
+
+`raster.rs` desenha a saída da egui sem placa de vídeo e `soft.rs` substitui o eframe (winit + egui-winit + softbuffer). Mesma egui, mesmos componentes. Executável de 5 MB. No Linux: 17 ms até o texto na tela contra 69 ms do OpenGL, imagem igual (diferença máxima de 2 em 255). Falta medir no Windows; se confirmar, vira o modo único e o eframe sai.
+
+A avaliar depois: os outros apps usam DirectX 12 e podem ter o mesmo atraso na abertura.

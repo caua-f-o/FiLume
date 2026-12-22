@@ -7,6 +7,8 @@
 mod bench;
 mod clock;
 mod doc;
+mod raster;
+mod soft;
 #[cfg(windows)]
 mod floor;
 mod view;
@@ -19,17 +21,17 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Mode {
     OpenGl,
-    Dx12,
+    Cpu,
 }
 
 impl Mode {
     fn key(self) -> &'static str {
-        if self == Mode::OpenGl { "opengl" } else { "dx12" }
+        if self == Mode::OpenGl { "opengl" } else { "cpu" }
     }
     fn parse(s: &str) -> Option<Mode> {
         match s.trim() {
             "opengl" => Some(Mode::OpenGl),
-            "dx12" => Some(Mode::Dx12),
+            "cpu" => Some(Mode::Cpu),
             _ => None,
         }
     }
@@ -240,11 +242,18 @@ impl App {
                 self.probe_frames.push(c as f64 * 1e3);
             }
             let n = self.probe_frames.len();
+            if n == 1 {
+                // o pior caso para o processador é a tela cheia
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
             if n < 91 {
                 self.view.line = (n * 7919 % 97) as f64 / 97.0 * d.text.len_lines() as f64;
                 return;
             }
-            let mut v = self.probe_frames.split_off(1);
+            // os primeiros quadros são da troca de tamanho
+            let mut v = self.probe_frames.split_off(10);
+            let size = ctx.content_rect().size() * ctx.pixels_per_point();
+            s.gpu = format!("rolagem medida em {:.0}x{:.0} pixels", size.x, size.y);
             // da abertura do programa: o arquivo começa a ser lido logo no início
             s.full = ms(self.main_at + d.full_in);
             s.frame = bench::median(&mut v);
@@ -281,9 +290,9 @@ impl App {
 
     fn mode_choice(&mut self, ui: &mut egui::Ui) -> Option<Mode> {
         let id = egui::Id::new("proximo-modo");
-        let mut next = ui.data(|d| d.get_temp::<bool>(id)).map_or(self.mode, |gl| if gl { Mode::OpenGl } else { Mode::Dx12 });
+        let mut next = ui.data(|d| d.get_temp::<bool>(id)).map_or(self.mode, |gl| if gl { Mode::OpenGl } else { Mode::Cpu });
         let old = next;
-        ui.selectable_value(&mut next, Mode::Dx12, "DirectX 12");
+        ui.selectable_value(&mut next, Mode::Cpu, "Processador");
         ui.selectable_value(&mut next, Mode::OpenGl, "OpenGL");
         ui.label("Próxima abertura:");
         (next != old).then(|| {
@@ -398,18 +407,31 @@ impl App {
 
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        soft::SoftApp::close(self);
+    }
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        soft::SoftApp::ui(self, ctx, frame.info().cpu_usage);
+    }
+}
+
+impl soft::SoftApp for App {
+    fn close(&mut self) {
         if let Some(b) = self.bench.take() {
             b.stop();
         }
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn clear(&self, ctx: &egui::Context) -> Color32 {
+        colors(ctx.style().visuals.dark_mode).bg
+    }
+
+    fn ui(&mut self, ctx: &egui::Context, cpu: Option<f32>) {
         self.track(ctx);
         if let Some(d) = self.loader.as_ref().and_then(|l| l.take()) {
             self.doc = Some(d);
         }
         if let Some(big) = self.probe {
-            self.run_probe(ctx, big, frame.info().cpu_usage);
+            self.run_probe(ctx, big, cpu);
         }
         if let Some(p) = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone())) {
             self.open(p, ctx);
@@ -458,7 +480,7 @@ fn main() {
         .as_deref()
         .and_then(Mode::parse)
         .or_else(|| Mode::parse(&std::fs::read_to_string(side_file(MODE_FILE)?).ok()?))
-        .unwrap_or(Mode::OpenGl);
+        .unwrap_or(Mode::Cpu);
 
     // arquivo e fontes são lidos enquanto o sistema cria a janela
     let loader = file.clone().map(doc::Loader::start);
@@ -469,7 +491,7 @@ fn main() {
         let retry = probe.is_none() && std::env::var_os("FITXT_RETRY").is_none();
         if retry {
             append_log(&format!("{} falhou: {e}\n", mode.key()));
-            let other = if mode == Mode::OpenGl { Mode::Dx12 } else { Mode::OpenGl };
+            let other = if mode == Mode::OpenGl { Mode::Cpu } else { Mode::OpenGl };
             if let Ok(exe) = std::env::current_exe() {
                 let _ = std::process::Command::new(exe).args(file).env("FITXT_MODE", other.key()).env("FITXT_RETRY", "1").spawn();
             }
@@ -484,68 +506,51 @@ fn main() {
 
 fn run(mode: Mode, main_at: Duration, probe: Option<bool>, loader: Option<doc::Loader>, fonts: std::thread::JoinHandle<Fonts>) -> Result<(), String> {
     let title = loader.as_ref().and_then(|l| l.path.file_name().map(|n| format!("{} · FiTXT", n.to_string_lossy()))).unwrap_or_else(|| "FiTXT".into());
-    #[allow(unused_mut)]
-    let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(&title).with_app_id("filume-txt").with_inner_size([1100.0, 760.0]).with_min_inner_size([560.0, 360.0]),
-        renderer: if mode == Mode::OpenGl { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu },
-        centered: true,
-        ..Default::default()
-    };
-    #[cfg(windows)]
-    {
-        // só DirectX 12 e placa integrada, como nos outros apps (filume-ui)
-        use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
-        let mut setup = WgpuSetupCreateNew::default();
-        setup.instance_descriptor.backends = wgpu::Backends::DX12;
-        setup.power_preference = wgpu::PowerPreference::LowPower;
-        options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
-    }
+    let viewport = egui::ViewportBuilder::default().with_title(&title).with_app_id("filume-txt").with_inner_size([1100.0, 760.0]).with_min_inner_size([560.0, 360.0]);
     let started = std::cell::Cell::new(false);
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        eframe::run_native(
-            &title,
-            options,
-            Box::new(|cc| {
-                started.set(true);
-                let ready_at = clock::elapsed();
-                install_fonts(&cc.egui_ctx, fonts.join().unwrap_or_default());
-                if let Some(l) = &loader {
-                    l.attach(&cc.egui_ctx);
-                }
-                Ok(Box::new(App {
-                    mode,
-                    gpu: gpu_name(cc),
-                    main_at,
-                    ready_at,
-                    shown_at: None,
-                    drawn: None,
-                    loader,
-                    opened_at: Instant::now(),
-                    warm: None,
-                    warm_open: false,
-                    doc: None,
-                    view: Default::default(),
-                    bench: None,
-                    bench_open: false,
-                    bench_logged: false,
-                    probe,
-                    probe_frames: Vec::new(),
-                }))
-            }),
-        )
+    let make = |ctx: &egui::Context, gpu: String| {
+        started.set(true);
+        let ready_at = clock::elapsed();
+        install_fonts(ctx, fonts.join().unwrap_or_default());
+        if let Some(l) = &loader {
+            l.attach(ctx);
+        }
+        App {
+            mode,
+            gpu,
+            main_at,
+            ready_at,
+            shown_at: None,
+            drawn: None,
+            loader,
+            opened_at: Instant::now(),
+            warm: None,
+            warm_open: false,
+            doc: None,
+            view: Default::default(),
+            bench: None,
+            bench_open: false,
+            bench_logged: false,
+            probe,
+            probe_frames: Vec::new(),
+        }
+    };
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match mode {
+        Mode::Cpu => soft::run(viewport, |ctx| make(ctx, "sem placa de vídeo".into())),
+        Mode::OpenGl => {
+            let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, centered: true, ..Default::default() };
+            eframe::run_native(&title, options, Box::new(|cc| Ok(Box::new(make(&cc.egui_ctx, gpu_name(cc)))))).map_err(|e| e.to_string())
+        }
     }));
     match r {
         Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => Err(e.to_string()),
+        Ok(Err(e)) => Err(e),
         Err(p) if started.get() => std::panic::resume_unwind(p),
         Err(_) => Err("a placa de vídeo não aceitou este modo".into()),
     }
 }
 
 fn gpu_name(cc: &eframe::CreationContext<'_>) -> String {
-    if let Some(s) = &cc.wgpu_render_state {
-        return s.adapter.get_info().name;
-    }
     if let Some(gl) = &cc.gl {
         use eframe::glow::HasContext;
         // SAFETY: contexto OpenGL atual, na linha de execução que o criou.
