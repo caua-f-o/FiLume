@@ -1,0 +1,112 @@
+# Plano: arquivos de texto (TXT, Markdown, código, dados, logs)
+
+Situação: a central já reconhece esses tipos (`FL_KIND_TEXT`) e reserva o app "FiLume Texto" (nome provisório). Nada está implementado.
+
+## Decisão
+
+**Um app só para tudo que é texto puro**, separado dos demais. O motor é o mesmo para uma nota, um log ou um código; muda só o que se liga em volta. Separar "notas", "Markdown" e "código" em três apps triplicaria executáveis, associações e manutenção sem abrir nada mais rápido. O que garante a velocidade é não carregar nada antes de precisar.
+
+O app é próprio (não vai dentro da central nem do FiPDF) para não carregar PDFium, conversores e motores de mídia ao abrir um TXT.
+
+### O que abre onde
+
+| Tipo | Onde | Observação |
+|---|---|---|
+| TXT, LOG, NFO, sem extensão com texto | App de texto | Log: acompanhar o fim do arquivo |
+| Markdown | App de texto | Código, leitura ou lado a lado |
+| Código (C, C++, Rust, Python, JS, Java, SQL...) | App de texto | Cores, dobra, recuo, comentar |
+| JSON, XML, YAML, TOML, INI, CSS, HTML | App de texto | Formatar e validar JSON/XML; HTML tem "Abrir no navegador" |
+| BAT, PS1, REG, VBS | App de texto, só por "Abrir com" | Nunca vira padrão: o duplo clique do Windows executa esses arquivos |
+| SRT, VTT, ASS | App de texto, como opção | FiPlay e FiMotion continuam cuidando da legenda no vídeo |
+| CSV, TSV | Futuro app de planilhas | Até ele existir: app de texto, com tabela só de leitura |
+| DOCX, ODT, RTF | Futuro app de documentos | Têm formatação; não são texto puro |
+| SVG | FiIMG | "Abrir como texto" disponível |
+
+### Fora do escopo
+
+Terminal, depurador, extensões, Git e servidores de linguagem (LSP). Isso é uma IDE e contraria a abertura rápida.
+
+## Uma janela, em duas camadas
+
+1. **Janela leve** (duplo clique no Explorador): texto já editável, busca, salvar. Só isso é carregado.
+2. **Recursos sob demanda**, no mesmo processo: abas, pasta lateral, Markdown em leitura, tabela CSV, comparar. Cada um inicia quando é usado pela primeira vez.
+
+Com o app já aberto, o próximo arquivo vira uma aba da janela existente (mesma técnica de instância única do FiTo). Sem processo residente nem início com o Windows.
+
+## O que usar
+
+Medido nesta máquina (Linux, 4 núcleos, compilação otimizada; arquivo de código: `main.rs` do FiPDF, 129 KB e 2.796 linhas):
+
+| Colorizador | 60 primeiras linhas | Arquivo todo | Linguagens |
+|---|---|---|---|
+| **Lexilla 5.6.0** (C++) | 0,05 ms | 2 ms (10 MB: 175 ms) | 139 analisadores num só pacote |
+| tree-sitter (Rust/C) | analisa o arquivo todo | 16 ms (1,6 ms por tecla) | uma gramática por linguagem |
+| syntect (Rust) | 31 ms | 263 ms | pacote padrão |
+
+| Etapa, log de 200 MB e 3,1 milhões de linhas | Tempo |
+|---|---|
+| Ler do disco (já em cache) | 83 ms |
+| Achar todas as linhas | 62 ms |
+| Validar UTF-8 | 29 ms |
+| Montar a estrutura de edição (ropey) | 154 ms |
+| 10.000 inserções no meio | 1,3 ms |
+
+Escolhas:
+
+- **Texto em memória: ropey** (MIT/Apache-2.0). Editar no meio de um arquivo enorme custa o mesmo que num pequeno; desfazer guarda só as diferenças.
+- **Cores: Lexilla** (licença permissiva, a do Notepad++), compilada no núcleo C++. O teste com todos os analisadores deu 2,4 MB. Recomeça de qualquer linha guardando um estado por linha, então colore primeiro o que está na tela.
+- **Área de edição: própria, em egui**, desenhando só as linhas visíveis. O `TextEdit` do egui monta o texto inteiro, o que não serve para arquivos grandes. O controle Scintilla pronto foi descartado: é uma janela nativa do Windows que não segue o nosso tema e não dá para testar aqui.
+- **Codificação: encoding_rs + chardetng** (UTF-8, UTF-16, Windows-1252...). Salvar mantém codificação, BOM e tipo de quebra de linha do original.
+- **Markdown: pulldown-cmark**, que o FiTo já usa (1 MB em 21 ms), com desenho nativo. Sem navegador embutido e sem baixar imagens da internet sozinho.
+- **Busca: regex + memchr**, em segundo plano. **Comparar: similar**. **Vigiar alterações externas: notify**.
+- **Corretor ortográfico (pt-BR): spellbook** (MPL-2.0) com dicionário em módulo opcional. A licença do dicionário precisa ser conferida antes.
+
+## Metas de abertura
+
+| Caso | Meta |
+|---|---|
+| TXT ou código de até 1 MB, app fechado | janela com texto em até 300 ms |
+| Mesmo caso, app já aberto | até 50 ms |
+| 200 MB | começo visível em até 300 ms; resto carrega em segundo plano |
+| Acima de 1 GB | somente leitura, por partes, sem carregar tudo |
+| Digitar e rolar | quadro em até 16 ms em qualquer tamanho editável |
+
+São metas, não medidas: o tempo de abrir a janela no Windows ainda é desconhecido e é a parte que mais pesa. Por isso a T0 vem antes.
+
+Como chegar lá:
+- arquivo lido em paralelo com a criação da janela, em blocos;
+- cores, contagem e Markdown só depois do primeiro quadro;
+- sem PDFium, FFmpeg nem o compositor wgpu no executável (os apps atuais têm de 22 a 36 MB). Isso exige compilar o app separado, com recursos próprios do eframe;
+- fontes de outros alfabetos carregadas só se o texto pedir;
+- linhas gigantes (JSON numa linha só) desenhadas em trechos.
+
+## Segurança dos dados
+
+- Gravação em arquivo temporário seguida de troca; o original nunca fica pela metade.
+- Rascunho recuperável após queda de energia ou travamento.
+- Aviso se o arquivo mudou fora do app; nunca sobrescrever em silêncio.
+- Arquivo com bytes inválidos ou binário abre só para leitura, para não corromper ao salvar.
+- Nada é executado ao abrir.
+
+## Fases
+
+- **T0, prova de velocidade:** janela mínima que abre e rola um TXT e mostra o tempo de abertura. O autor roda no Windows; o número confirma ou corrige as metas.
+- **T1, bloco de notas:** edição, desfazer, localizar/substituir, codificações, salvar seguro, abas, rascunho, impressão, central e associação.
+- **T2, código:** cores, números de linha, dobra, pares, recuo, comentar, vários cursores, formatar JSON/XML.
+- **T3, Markdown:** leitura e lado a lado, tabelas, listas de tarefas, sumário; exportar PDF/DOCX/HTML pelo FiTo.
+- **T4, arquivos grandes e dados:** modo por partes, acompanhar log, filtrar linhas, tabela CSV de leitura.
+- **T5, extras:** pasta lateral, buscar na pasta, comparar, corretor.
+
+Cada fase termina com testes, LEIA-ME e pacote. T0 e T1 já formam um app utilizável.
+
+## Riscos
+
+- **egui não molda escritas complexas**: árabe, hebraico, devanágari e emoji colorido podem aparecer errados. O arquivo salva intacto; é só a exibição.
+- **Editor próprio dá trabalho nos detalhes**: seleção, acentos (IME), leitor de tela. T1 é a fase mais longa.
+- **Windows**: nada pode ser medido aqui; depende dos testes do autor.
+
+## A decidir
+
+1. Nome definitivo do app.
+2. CSV: aceitar a tabela de leitura até existir o app de planilhas?
+3. Arquivo novo em aba da janela aberta (recomendado) ou em janela própria?
