@@ -198,6 +198,8 @@ fn pdf_str(b: &[u8], out: &mut Vec<u8>) {
 struct Page {
     content: Vec<u8>,
     links: Vec<([f32; 4], String)>,
+    /// Imagens usadas, por índice em `Writer::pics`.
+    pics: Vec<usize>,
 }
 
 struct Writer {
@@ -205,6 +207,7 @@ struct Writer {
     y: f32,
     missing: usize,
     landscape: bool,
+    pics: Vec<Vec<u8>>,
 }
 
 impl Writer {
@@ -226,7 +229,7 @@ impl Writer {
         self.w() - 2.0 * MARGIN
     }
     fn new_page(&mut self) {
-        self.pages.push(Page { content: Vec::new(), links: Vec::new() });
+        self.pages.push(Page { content: Vec::new(), links: Vec::new(), pics: Vec::new() });
         self.y = self.h() - MARGIN;
     }
     fn at_top(&self) -> bool {
@@ -410,7 +413,7 @@ pub struct PdfLayout {
 /// Monta o PDF. Devolve os bytes, o número de páginas e quantos caracteres
 /// viraram "?".
 pub fn render(doc: &Doc, layout: PdfLayout) -> crate::Result<(Vec<u8>, usize, usize)> {
-    let mut wr = Writer { pages: Vec::new(), y: 0.0, missing: 0, landscape: layout.landscape };
+    let mut wr = Writer { pages: Vec::new(), y: 0.0, missing: 0, landscape: layout.landscape, pics: Vec::new() };
     wr.new_page();
     let body = 11.0;
     let mut prev_item = false;
@@ -483,6 +486,26 @@ pub fn render(doc: &Doc, layout: PdfLayout) -> crate::Result<(Vec<u8>, usize, us
                 let size = if layout.table_size > 0.0 { layout.table_size } else { 9.5 };
                 table(&mut wr, rows, *header, size);
             }
+            Block::Image(p) => {
+                let room = (wr.h() - 2.0 * MARGIN) * 0.9;
+                let (w, h) = p.fit(avail, room);
+                let Some(o) = image_object(p) else {
+                    wr.para(&[Span { italic: true, ..Span::plain(&format!("[imagem: {}]", p.alt)) }], MARGIN, avail, body, false, 0.1, 1.4);
+                    continue;
+                };
+                let n = wr.pics.iter().position(|x| *x == o).unwrap_or_else(|| {
+                    wr.pics.push(o);
+                    wr.pics.len() - 1
+                });
+                wr.ensure(h);
+                let y = wr.y - h;
+                let g = wr.page();
+                let _ = write!(g.content, "q {w:.2} 0 0 {h:.2} {MARGIN:.2} {y:.2} cm /I{n} Do Q\n");
+                if !g.pics.contains(&n) {
+                    g.pics.push(n);
+                }
+                wr.y -= h + body * 0.8;
+            }
             Block::Rule => {
                 wr.ensure(body);
                 wr.y -= body * 0.4;
@@ -498,6 +521,28 @@ pub fn render(doc: &Doc, layout: PdfLayout) -> crate::Result<(Vec<u8>, usize, us
     }
     let pages = wr.pages.len();
     Ok((assemble(&wr, &doc.title), pages, wr.missing))
+}
+
+/// Imagem como objeto do PDF: JPEG entra como está; PNG, com a transparência
+/// sobre branco.
+fn image_object(p: &super::doc::Picture) -> Option<Vec<u8>> {
+    let (w, h) = (p.w, p.h);
+    let color = p.jpeg.then(|| image::ImageReader::with_format(std::io::Cursor::new(&p.data), image::ImageFormat::Jpeg).into_decoder().ok().map(|d| image::ImageDecoder::color_type(&d))).flatten();
+    let (space, filter, data) = match color {
+        Some(image::ColorType::Rgb8) => ("DeviceRGB", "DCTDecode", p.data.clone()),
+        Some(image::ColorType::L8) => ("DeviceGray", "DCTDecode", p.data.clone()),
+        _ => {
+            let i = image::load_from_memory(&p.data).ok()?.into_rgba8();
+            let rgb: Vec<u8> = i.pixels().flat_map(|q| [0, 1, 2].map(|c| ((q[c] as u32 * q[3] as u32 + 255 * (255 - q[3] as u32) + 127) / 255) as u8)).collect();
+            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(&rgb).ok()?;
+            ("DeviceRGB", "FlateDecode", z.finish().ok()?)
+        }
+    };
+    let mut o = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /{space} /BitsPerComponent 8 /Filter /{filter} /Length {} >>\nstream\n", data.len()).into_bytes();
+    o.extend_from_slice(&data);
+    o.extend_from_slice(b"\nendstream");
+    Some(o)
 }
 
 fn utf16_hex(s: &str) -> String {
@@ -545,11 +590,13 @@ fn assemble(wr: &Writer, title: &str) -> Vec<u8> {
                 String::from_utf8_lossy(&u)
             );
         }
+        let pics: String = p.pics.iter().map(|k| format!("/I{k} {} 0 R ", 9 + 2 * n + k)).collect();
+        let pics = if pics.is_empty() { pics } else { format!(" /XObject << {pics}>>") };
         let annots = if annots.is_empty() { String::new() } else { format!(" /Annots [{annots}]") };
         obj(
             &mut out,
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R /F5 8 0 R >> >> /Contents {} 0 R{annots} >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R /F5 8 0 R >>{pics} >> /Contents {} 0 R{annots} >>",
                 page_obj(i) + 1
             )
             .as_bytes(),
@@ -561,6 +608,9 @@ fn assemble(wr: &Writer, title: &str) -> Vec<u8> {
         body.extend_from_slice(&data);
         body.extend_from_slice(b"\nendstream");
         obj(&mut out, &body);
+    }
+    for p in &wr.pics {
+        obj(&mut out, p);
     }
     let xref = out.len();
     let _ = write!(out, "xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1);

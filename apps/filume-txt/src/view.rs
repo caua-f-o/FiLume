@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const TAB: usize = 4;
-const BAR: f32 = 14.0;
+pub const BAR: f32 = 14.0;
 /// Linha maior que isto é tratada em trechos: uma célula por caractere.
 const GIANT: usize = 4096;
 
@@ -89,6 +89,10 @@ pub struct View {
     pills: Vec<(Rect, usize)>,
     pair: Option<(PairKey, Option<(usize, usize)>)>,
     late: bool,
+    /// Faixas da linha do alto, se o fim está à vista e a fração pedida por `go_line`.
+    top_rows: usize,
+    at_end: bool,
+    go: Option<f64>,
     checked: u64,
 }
 
@@ -293,7 +297,7 @@ fn paint_colors(p: &Painter, text: &Rope, line: &Line, r: usize, from: usize, co
 
 /// Classe de cada caractere da faixa, já decidindo o que é nome de função
 /// (vem antes de parêntese) e nome de tipo (começa com maiúscula).
-fn row_classes(hl: &Highlighter, text: &Rope, r: Range<usize>) -> Vec<Class> {
+pub fn row_classes(hl: &Highlighter, text: &Rope, r: Range<usize>) -> Vec<Class> {
     let slice = text.slice(r.clone());
     let base = text.char_to_byte(r.start);
     let bytes: Vec<Class> = hl.classes(base..base + slice.len_bytes()).collect();
@@ -422,6 +426,18 @@ impl View {
         if let Some(h) = &mut self.hl {
             h.run(0, Duration::from_secs(5));
         }
+    }
+
+    /// Linha (com fração) no alto da tela, e se o fim do texto está à vista.
+    pub fn line(&self) -> (f64, bool) {
+        (self.top as f64 + (self.sub / self.top_rows.max(1) as f64).min(0.999), self.at_end)
+    }
+    pub fn go_line(&mut self, l: f64) {
+        self.top = l.max(0.0) as usize;
+        self.go = Some(l.max(0.0).fract());
+    }
+    pub fn go_end(&mut self) {
+        (self.top, self.go) = (usize::MAX / 2, None);
     }
 
     pub fn can_fold(&self) -> bool {
@@ -592,6 +608,8 @@ impl View {
                 let whole = (text.line_to_char(l), grid.after(&text, l));
                 if in_gutter || resp.triple_clicked() {
                     self.drag = Drag::Line(whole.0, whole.1);
+                    // já no aperto: um clique rápido solta no mesmo quadro
+                    buf.select(Sel { anchor: whole.0, head: whole.1 });
                 } else {
                     self.drag = Drag::Char;
                     buf.move_to(q, shift);
@@ -695,6 +713,9 @@ impl View {
             self.folds.borrow_mut().show(text.char_to_line(buf.sel.head));
         }
         let (seen, end_line) = grid.visible(&text);
+        if let Some(f) = self.go.take().filter(|_| self.top <= end_line) {
+            self.sub = f * grid.count(&text, self.top) as f64;
+        }
         if self.top > end_line {
             (self.top, self.sub) = (end_line, 0.0);
         } else if self.folds.borrow().hides(self.top) {
@@ -731,7 +752,8 @@ impl View {
         }
         let part = |(l, s): (usize, f64)| if l >= lines { seen as f64 } else { grid.folds.borrow().index(l) as f64 + s / grid.count(&text, l) as f64 };
         let max_v = part(max);
-        if let Some(v) = self.bar(ui, true, rect, part((self.top, self.sub)), max_v, seen as f64 - max_v, look) {
+        let (end, tint) = (if look.wrap { 0.0 } else { BAR }, (look.muted, look.thumb));
+        if let Some(v) = bar(ui, &mut self.grab, true, rect, part((self.top, self.sub)), max_v, seen as f64 - max_v, end, tint) {
             self.top = grid.folds.borrow().line(v.floor() as usize).min(end_line);
             self.sub = v.fract() * grid.count(&text, self.top) as f64;
         }
@@ -739,8 +761,10 @@ impl View {
             (self.top, self.sub) = max;
             self.scroll(&grid, &text, 0.0);
         }
+        self.at_end = (self.top, self.sub) >= max && max_v > 0.0;
+        self.top_rows = grid.count(&text, self.top);
         let max_col = if look.wrap { 0.0 } else { (self.widest as f64 + 4.0 - cols).max(0.0) };
-        if let Some(v) = self.bar(ui, false, rect, self.col, max_col, cols, look) {
+        if let Some(v) = bar(ui, &mut self.grab, false, rect, self.col, max_col, cols, end, tint) {
             self.col = v;
         }
         self.col = self.col.clamp(0.0, max_col);
@@ -1068,41 +1092,42 @@ impl View {
         buf.set_sels(v, n);
     }
 
-    /// Barra de rolagem; devolve a posição pedida pelo mouse.
-    #[allow(clippy::too_many_arguments)]
-    fn bar(&mut self, ui: &mut Ui, vertical: bool, rect: Rect, at: f64, max: f64, page: f64, look: &Look) -> Option<f64> {
-        if max <= 0.0 {
-            return None;
-        }
-        let end = if look.wrap { 0.0 } else { BAR };
-        let track = if vertical {
-            Rect::from_min_max(pos2(rect.right() - BAR, rect.top()), pos2(rect.right(), rect.bottom() - end))
-        } else {
-            Rect::from_min_max(pos2(rect.left(), rect.bottom() - BAR), pos2(rect.right() - BAR, rect.bottom()))
-        };
-        let (len, start) = if vertical { (track.height(), track.top()) } else { (track.width(), track.left()) };
-        let size = ((page / (max + page)) as f32 * len).max(32.0).min(len);
-        let r = ui.interact(track, ui.id().with(("barra", vertical)), Sense::click_and_drag()).on_hover_cursor(CursorIcon::Default);
-        let mut head = start + (at.clamp(0.0, max) / max) as f32 * (len - size);
-        let mut out = None;
-        if let Some(m) = r.interact_pointer_pos().filter(|_| r.is_pointer_button_down_on()) {
-            let m = if vertical { m.y } else { m.x };
-            if ui.input(|i| i.pointer.any_pressed()) {
-                self.grab = if m >= head && m <= head + size { m - head } else { size / 2.0 };
-            }
-            head = (m - self.grab).clamp(start, start + len - size);
-            out = Some(((head - start) / (len - size).max(1.0)) as f64 * max);
-        }
-        let active = r.hovered() || r.is_pointer_button_down_on();
-        let pad = if active { 3.0 } else { 5.0 };
-        let thumb = if vertical {
-            Rect::from_min_size(pos2(track.left(), head), Vec2::new(BAR, size)).shrink2(vec2(pad, 2.0))
-        } else {
-            Rect::from_min_size(pos2(head, track.top()), Vec2::new(size, BAR)).shrink2(vec2(2.0, pad))
-        };
-        ui.painter().rect_filled(thumb, 4.0, if active { look.muted } else { look.thumb });
-        out
+}
+
+/// Barra de rolagem; devolve a posição pedida pelo mouse. `end` é o canto
+/// reservado à outra barra.
+#[allow(clippy::too_many_arguments)]
+pub fn bar(ui: &mut Ui, grab: &mut f32, vertical: bool, rect: Rect, at: f64, max: f64, page: f64, end: f32, colors: (Color32, Color32)) -> Option<f64> {
+    if max <= 0.0 {
+        return None;
     }
+    let track = if vertical {
+        Rect::from_min_max(pos2(rect.right() - BAR, rect.top()), pos2(rect.right(), rect.bottom() - end))
+    } else {
+        Rect::from_min_max(pos2(rect.left(), rect.bottom() - BAR), pos2(rect.right() - BAR, rect.bottom()))
+    };
+    let (len, start) = if vertical { (track.height(), track.top()) } else { (track.width(), track.left()) };
+    let size = ((page / (max + page)) as f32 * len).max(32.0).min(len);
+    let r = ui.interact(track, ui.id().with(("barra", vertical)), Sense::click_and_drag()).on_hover_cursor(CursorIcon::Default);
+    let mut head = start + (at.clamp(0.0, max) / max) as f32 * (len - size);
+    let mut out = None;
+    if let Some(m) = r.interact_pointer_pos().filter(|_| r.is_pointer_button_down_on()) {
+        let m = if vertical { m.y } else { m.x };
+        if ui.input(|i| i.pointer.any_pressed()) {
+            *grab = if m >= head && m <= head + size { m - head } else { size / 2.0 };
+        }
+        head = (m - *grab).clamp(start, start + len - size);
+        out = Some(((head - start) / (len - size).max(1.0)) as f64 * max);
+    }
+    let active = r.hovered() || r.is_pointer_button_down_on();
+    let pad = if active { 3.0 } else { 5.0 };
+    let thumb = if vertical {
+        Rect::from_min_size(pos2(track.left(), head), Vec2::new(BAR, size)).shrink2(vec2(pad, 2.0))
+    } else {
+        Rect::from_min_size(pos2(head, track.top()), Vec2::new(size, BAR)).shrink2(vec2(2.0, pad))
+    };
+    ui.painter().rect_filled(thumb, 4.0, if active { colors.0 } else { colors.1 });
+    out
 }
 
 #[cfg(test)]
@@ -1250,6 +1275,11 @@ mod tests {
         assert_eq!(r.buf.sel.range(), 0..16);
         r.drag(pos2(200.0, 5.0), pos2(200.0, 28.0));
         assert_eq!(r.buf.sel.range(), 7..15);
+        // clique tão rápido que aperta e solta no mesmo quadro
+        let p = pos2(5.0, 28.0);
+        let b = |pressed| Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        r.run(vec![Event::PointerMoved(p), b(true), b(false)]);
+        assert_eq!(r.buf.sel.range(), 8..16);
     }
 
     fn press(key: Key, modifiers: egui::Modifiers) -> Event {

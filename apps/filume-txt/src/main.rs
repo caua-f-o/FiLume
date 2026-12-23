@@ -10,12 +10,15 @@ mod buffer;
 mod clock;
 mod doc;
 mod draft;
+mod export;
 mod fonts;
 mod format;
 mod hl;
 mod lang;
+mod md;
 mod print;
 mod raster;
+mod read;
 mod save;
 mod search;
 mod soft;
@@ -31,7 +34,7 @@ use save::{Format, Stamp};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tab::{Saved, Tab};
+use tab::{Mode, Saved, Tab};
 
 const APP_ID: &str = "filume.text";
 const SIZES: std::ops::RangeInclusive<f32> = 8.0..=48.0;
@@ -91,6 +94,10 @@ enum Cmd {
     UnfoldAll,
     AddNext,
     AddAll,
+    Read,
+    Split,
+    Toc,
+    Export(&'static str),
 }
 
 const CTRL: Modifiers = Modifiers::COMMAND;
@@ -109,6 +116,8 @@ const KEYS: &[(Modifiers, Key, Cmd)] = &[
     (CTRL_SHIFT, Key::CloseBracket, Cmd::Unfold),
     (CTRL_SHIFT, Key::CloseCurlyBracket, Cmd::Unfold),
     (ALT_SHIFT, Key::F, Cmd::Format),
+    (CTRL_SHIFT, Key::E, Cmd::Split),
+    (CTRL, Key::E, Cmd::Read),
     (CTRL, Key::D, Cmd::AddNext),
     (CTRL, Key::Semicolon, Cmd::Comment),
     (CTRL, Key::Slash, Cmd::Comment),
@@ -140,6 +149,10 @@ enum Dialog {
     Reload(u64),
     GoTo(String),
     Print(Box<PrintDlg>),
+    /// Exportação pronta: o arquivo e o que ficou de fora.
+    Exported(PathBuf, Vec<String>),
+    /// O FiTo não está instalado.
+    NeedFito,
 }
 
 struct PrintDlg {
@@ -149,6 +162,7 @@ struct PrintDlg {
     preview: print::Preview,
     page: usize,
     job: Option<print::Progress>,
+    paper: print::Paper,
 }
 
 #[derive(Default)]
@@ -171,6 +185,10 @@ struct Prefs {
     numbers: bool,
     colors: bool,
     pairs: bool,
+    /// Como abrir um Markdown, se o sumário aparece e a fatia do editor.
+    md: Mode,
+    toc: bool,
+    split: f32,
 }
 
 struct App {
@@ -194,6 +212,7 @@ struct App {
     check_at: Instant,
     checked: Arc<Mutex<Option<Vec<(u64, Option<Stamp>)>>>>,
     denied_at: f64,
+    exports: Vec<export::Job>,
     title: String,
     show_tab: bool,
     timed: bool,
@@ -217,6 +236,13 @@ impl App {
                 numbers: core::settings::get_bool("txt.numbers", true),
                 colors: core::settings::get_bool("txt.colors", true),
                 pairs: core::settings::get_bool("txt.pairs", true),
+                md: match get("txt.md").as_deref() {
+                    Some("codigo") => Mode::Code,
+                    Some("lado") => Mode::Split,
+                    _ => Mode::Read,
+                },
+                toc: core::settings::get_bool("txt.md.toc", true),
+                split: 0.5,
             },
             find: Find::default(),
             dialog: None,
@@ -232,6 +258,7 @@ impl App {
             check_at: Instant::now(),
             checked: Arc::default(),
             denied_at: -10.0,
+            exports: vec![],
             title: String::new(),
             show_tab: true,
             timed: std::env::var_os("FITXT_TEMPO").is_none(),
@@ -390,9 +417,26 @@ impl App {
         }
     }
 
+    /// Só a leitura está à vista: localizar e copiar valem para ela.
+    fn reading(&self) -> bool {
+        self.tabs[self.cur].mode() == Mode::Read
+    }
+
+    fn set_mode(&mut self, m: Mode) {
+        let t = &mut self.tabs[self.cur];
+        if !t.is_md() {
+            return self.toasts.info("A leitura é para Markdown. Escolha a linguagem no rodapé.");
+        }
+        if t.buf.text().len_bytes() > md::MAX {
+            return self.toasts.info("Este arquivo é grande demais para a leitura (mais de 16 MB).");
+        }
+        t.set_mode(m);
+    }
+
     fn run(&mut self, ctx: &egui::Context, c: Cmd) {
         let i = self.cur;
-        let editable = self.tabs[i].lock.is_none();
+        let read = self.reading();
+        let editable = self.tabs[i].lock.is_none() && !read;
         match c {
             Cmd::New => self.blank(),
             Cmd::Open => self.pick_open(ctx),
@@ -412,11 +456,20 @@ impl App {
             }
             Cmd::Print => self.open_print(),
             Cmd::Close => self.close(ctx, i),
-            Cmd::Undo | Cmd::Redo if editable => {
+            Cmd::Undo | Cmd::Redo if self.tabs[i].lock.is_none() => {
                 let t = &mut self.tabs[i];
                 if c == Cmd::Undo { t.buf.undo() } else { t.buf.redo() };
                 t.view.reveal = true;
             }
+            Cmd::Copy if self.tabs[i].in_reader && !self.tabs[i].reader.sel.is_empty() => ctx.copy_text(self.tabs[i].reader.selected()),
+            Cmd::SelectAll if read => self.tabs[i].reader.select_all(),
+            Cmd::Read => self.set_mode(if read { Mode::Code } else { Mode::Read }),
+            Cmd::Split => self.set_mode(if self.tabs[i].mode() == Mode::Split { Mode::Code } else { Mode::Split }),
+            Cmd::Toc => {
+                self.prefs.toc = !self.prefs.toc;
+                let _ = core::settings::set_bool("txt.md.toc", self.prefs.toc);
+            }
+            Cmd::Export(f) => self.export(ctx, f),
             Cmd::Copy | Cmd::Cut => {
                 let b = &mut self.tabs[i].buf;
                 if b.any_selected() {
@@ -432,11 +485,11 @@ impl App {
                 b.select(Sel { anchor: 0, head: b.text().len_chars() });
             }
             Cmd::Find | Cmd::Replace => {
-                let b = &self.tabs[i].buf;
-                let r = b.sel.range();
+                let (r, t) = (self.found(), self.hay().1);
+                let one = (!r.is_empty() && r.len() < 200 && t.char_to_line(r.start) == t.char_to_line(r.end)).then(|| t.slice(r.clone()).to_string());
                 self.find.origin = r.start;
-                if !r.is_empty() && r.len() < 200 && b.text().char_to_line(r.start) == b.text().char_to_line(r.end) {
-                    self.find.q.text = b.text().slice(r.clone()).to_string();
+                if let Some(s) = one {
+                    self.find.q.text = s;
                 }
                 self.find.open = true;
                 self.find.replace = c == Cmd::Replace && editable;
@@ -472,6 +525,7 @@ impl App {
                 }
             }
             Cmd::Format | Cmd::Compact if editable => self.format(c == Cmd::Compact),
+            Cmd::Fold | Cmd::Unfold | Cmd::FoldAll | Cmd::UnfoldAll | Cmd::AddNext | Cmd::AddAll if read => {}
             Cmd::Fold | Cmd::Unfold => {
                 let t = &mut self.tabs[i];
                 t.view.fold_here(&mut t.buf, c == Cmd::Fold);
@@ -547,16 +601,33 @@ impl App {
 
     // -------------------------------------------------------- localizar
 
+    /// Texto em que se procura: o arquivo ou, na leitura, o que ela mostra.
+    fn hay(&self) -> (u64, &ropey::Rope) {
+        let t = &self.tabs[self.cur];
+        if self.reading() { (t.reader.rev() | 1 << 63, &t.reader.page().plain) } else { (t.buf.rev(), t.buf.text()) }
+    }
+
+    fn found(&self) -> std::ops::Range<usize> {
+        let t = &self.tabs[self.cur];
+        if self.reading() { t.reader.sel.clone() } else { t.buf.sel.range() }
+    }
+
     fn refind(&mut self, ctx: &egui::Context) {
         let t = &self.tabs[self.cur];
-        self.find.finder.update(ctx, t.id, t.buf.rev(), t.buf.text(), &self.find.q);
+        // emprestado aqui, e não por `hay`, para poder mexer no buscador
+        let (rev, text) = if self.reading() { (t.reader.rev() | 1 << 63, &t.reader.page().plain) } else { (t.buf.rev(), t.buf.text()) };
+        self.find.finder.update(ctx, t.id, rev, text, &self.find.q);
     }
 
     fn select_hit(&mut self, n: usize) {
         let h = self.find.finder.hits[n].clone();
-        let t = &mut self.tabs[self.cur];
-        let r = t.buf.text();
+        let r = self.hay().1;
         let (a, b) = (r.byte_to_char(h.start), r.byte_to_char(h.end));
+        let read = self.reading();
+        let t = &mut self.tabs[self.cur];
+        if read {
+            return t.reader.reveal(a..b);
+        }
         t.buf.select(Sel { anchor: a, head: b });
         t.view.reveal = true;
     }
@@ -570,9 +641,8 @@ impl App {
         if hits.is_empty() {
             return;
         }
-        let b = &self.tabs[self.cur].buf;
-        let s = b.sel.range();
-        let (a, e) = (b.text().char_to_byte(s.start), b.text().char_to_byte(s.end));
+        let (s, t) = (self.found(), self.hay().1);
+        let (a, e) = (t.char_to_byte(s.start), t.char_to_byte(s.end));
         let n = if back {
             hits.partition_point(|h| h.end <= a).checked_sub(1).unwrap_or(hits.len() - 1)
         } else {
@@ -585,14 +655,13 @@ impl App {
 
     /// Ocorrência que está selecionada agora.
     fn current_hit(&self) -> Option<usize> {
-        let b = &self.tabs[self.cur].buf;
-        let s = b.sel.range();
+        let (s, t) = (self.found(), self.hay().1);
         if s.is_empty() {
             return None;
         }
-        let a = b.text().char_to_byte(s.start);
+        let a = t.char_to_byte(s.start);
         let n = self.find.finder.hits.partition_point(|h| h.start < a);
-        self.find.finder.hits.get(n).filter(|h| h.start == a && h.end == b.text().char_to_byte(s.end)).map(|_| n)
+        self.find.finder.hits.get(n).filter(|h| h.start == a && h.end == t.char_to_byte(s.end)).map(|_| n)
     }
 
     fn replace_one(&mut self, ctx: &egui::Context) {
@@ -626,7 +695,7 @@ impl App {
         let p = theme::palette(&ctx);
         let (mut step, mut close, mut one, mut all) = (None, false, false, false);
         let before = self.find.q.clone();
-        let editable = self.tabs[self.cur].lock.is_none();
+        let editable = self.tabs[self.cur].lock.is_none() && !self.reading();
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         ui.horizontal(|ui| {
             let r = panel::field(ui, &p, &mut self.find.q.text, "localizar", "Localizar", 280.0);
@@ -743,12 +812,19 @@ impl App {
                 }
             }
         }
+        self.exported(ctx);
         for p in instance::take() {
             self.open(ctx, p);
         }
         for i in (0..self.tabs.len()).rev() {
-            if self.tabs[i].poll_load() && i == self.cur {
-                ctx.request_repaint();
+            if self.tabs[i].poll_load() {
+                let t = &mut self.tabs[i];
+                if t.mode.is_none() && t.is_md() && t.buf.text().len_chars() > 0 {
+                    t.set_mode(self.prefs.md);
+                }
+                if i == self.cur {
+                    ctx.request_repaint();
+                }
             }
             let t = &mut self.tabs[i];
             if t.error.is_none() && !t.loading() && t.disk.is_some() && !std::mem::replace(&mut t.recent, true) {
@@ -932,12 +1008,14 @@ impl App {
 
     fn menus(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let mut cmd = None;
+        let (mut cmd, mut go) = (None, None);
         let t = &self.tabs[self.cur];
-        let (edit, some, disk) = (t.lock.is_none(), t.buf.any_selected(), t.path.is_some());
-        let (fold, comment) = (t.view.can_fold(), edit && t.lang.is_some_and(|l| !l.line.is_empty() || l.block.is_some()));
+        let (mode, md) = (t.mode(), t.is_md());
+        let write = t.lock.is_none();
+        let (edit, some, disk) = (write && mode != Mode::Read, if t.in_reader && mode != Mode::Code { !t.reader.sel.is_empty() } else { t.buf.any_selected() }, t.path.is_some());
+        let (fold, comment) = (t.view.can_fold() && mode != Mode::Read, edit && t.lang.is_some_and(|l| !l.line.is_empty() || l.block.is_some()));
         let data = edit && t.lang.is_none_or(|l| matches!(l.id, "json" | "xml"));
-        let (undo, redo) = (edit && t.buf.can_undo(), edit && t.buf.can_redo());
+        let (undo, redo) = (write && t.buf.can_undo(), write && t.buf.can_redo());
         let mut item = |ui: &mut Ui, icon: &str, label: &str, key: &str, on: bool, c: Cmd| {
             let b = egui::Button::new(RichText::new(format!("{icon}   {label}"))).shortcut_text(RichText::new(key).font(font(12.0))).frame(false).min_size(vec2(270.0, 32.0));
             if ui.add_enabled(on, b).clicked() {
@@ -950,11 +1028,17 @@ impl App {
             item(ui, icons::PLUS, "Novo", "Ctrl+N", true, Cmd::New);
             item(ui, icons::FOLDER_OPEN, "Abrir…", "Ctrl+O", true, Cmd::Open);
             ui.separator();
-            item(ui, icons::FLOPPY_DISK, "Salvar", "Ctrl+S", edit, Cmd::Save);
-            item(ui, icons::FILE_EXPORT, "Salvar como…", "Ctrl+Shift+S", edit, Cmd::SaveAs);
+            item(ui, icons::FLOPPY_DISK, "Salvar", "Ctrl+S", write, Cmd::Save);
+            item(ui, icons::FILE_EXPORT, "Salvar como…", "Ctrl+Shift+S", write, Cmd::SaveAs);
             item(ui, icons::CHECKS, "Salvar tudo", "", true, Cmd::SaveAll);
             item(ui, icons::ARROWS_CLOCKWISE, "Recarregar do disco", "", disk, Cmd::Reload);
             ui.separator();
+            if md {
+                item(ui, icons::FILE_PDF, "Exportar em PDF…", "", t.error.is_none(), Cmd::Export("pdf"));
+                item(ui, icons::FILE_DOC, "Exportar para o Word…", "", t.error.is_none(), Cmd::Export("docx"));
+                item(ui, icons::WORLD, "Exportar em HTML…", "", t.error.is_none(), Cmd::Export("html"));
+                ui.separator();
+            }
             item(ui, icons::PRINTER, "Imprimir…", "Ctrl+P", true, Cmd::Print);
             item(ui, icons::X, "Fechar aba", "Ctrl+W", true, Cmd::Close);
         });
@@ -977,8 +1061,8 @@ impl App {
             item(ui, none, "Formatar JSON ou XML", "Alt+Shift+F", data, Cmd::Format);
             item(ui, none, "Compactar JSON ou XML", "", data, Cmd::Compact);
             ui.separator();
-            item(ui, none, "Selecionar próxima igual", "Ctrl+D", true, Cmd::AddNext);
-            item(ui, none, "Selecionar todas iguais", "Ctrl+Shift+L", true, Cmd::AddAll);
+            item(ui, none, "Selecionar próxima igual", "Ctrl+D", mode != Mode::Read, Cmd::AddNext);
+            item(ui, none, "Selecionar todas iguais", "Ctrl+Shift+L", mode != Mode::Read, Cmd::AddAll);
             ui.separator();
             item(ui, icons::CARET_RIGHT, "Dobrar bloco", "Ctrl+Shift+[", fold, Cmd::Fold);
             item(ui, icons::CARET_DOWN, "Abrir bloco", "Ctrl+Shift+]", fold, Cmd::Unfold);
@@ -987,6 +1071,12 @@ impl App {
         });
         let mark = |on: bool| if on { icons::CHECK } else { "\u{2003}" };
         menu(ui, "Exibir", |ui| {
+            if md {
+                item(ui, mark(mode == Mode::Read), "Leitura", "Ctrl+E", true, Cmd::Read);
+                item(ui, mark(mode == Mode::Split), "Lado a lado", "Ctrl+Shift+E", true, Cmd::Split);
+                item(ui, mark(self.prefs.toc), "Sumário", "", mode != Mode::Code, Cmd::Toc);
+                ui.separator();
+            }
             item(ui, mark(self.prefs.wrap), "Quebrar linhas na janela", "", true, Cmd::Wrap);
             item(ui, mark(self.prefs.numbers), "Números de linha", "", true, Cmd::Numbers);
             ui.separator();
@@ -1000,7 +1090,22 @@ impl App {
                     cmd = Some(c);
                 }
             }
+            if md {
+                ui.add_space(6.0);
+                let mut m = mode;
+                let v = vec![(Mode::Code, Some(icons::FILE_CODE), "", "Código"), (Mode::Split, Some(icons::LAYOUT_COLUMNS), "", "Lado a lado (Ctrl+Shift+E)"), (Mode::Read, Some(icons::BOOK_OPEN), "", "Leitura (Ctrl+E)")];
+                ui.scope(|ui| widgets::segmented_ex(ui, &mut m, v, 32.0, true));
+                if m != mode {
+                    go = Some(m);
+                }
+                if mode != Mode::Code && widgets::icon_button_sized(ui, icons::LIST_BULLETS, "Sumário", 34.0, self.prefs.toc.then_some(theme::palette(&ctx).primary)).clicked() {
+                    cmd = Some(Cmd::Toc);
+                }
+            }
         });
+        if let Some(m) = go {
+            self.set_mode(m);
+        }
         if let Some(c) = cmd {
             self.run(&ctx, c);
         }
@@ -1015,7 +1120,15 @@ impl App {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.spacing_mut().interact_size.y = 24.0;
         let small = |s: String| RichText::new(s).font(font(12.5)).color(p.text_muted);
-        if t.error.is_none() {
+        if t.mode() == Mode::Read {
+            ui.add_space(8.0);
+            let g = t.reader.page();
+            ui.label(small(if t.reader.sel.is_empty() { plural(g.words, "palavra", "palavras") } else { plural(t.reader.sel.len(), "caractere selecionado", "caracteres selecionados") }));
+            if g.words >= 200 {
+                ui.label(small("·".into()));
+                ui.label(small(format!("{} min de leitura", (g.words as f32 / 220.0).ceil())));
+            }
+        } else if t.error.is_none() {
             let r = t.buf.text();
             let l = r.char_to_line(t.buf.sel.head);
             ui.add_space(8.0);
@@ -1180,7 +1293,8 @@ impl App {
             read_only: t.lock.is_some(),
             active: idle,
         };
-        let r = ui.push_id(t.id, |ui| t.view.show(ui, &mut t.buf, &hits, &look)).inner;
+        let r = self.panes(ui, &p, &look, &hits);
+        let t = &self.tabs[self.cur];
         if r.denied {
             let now = ctx.input(|i| i.time);
             if now - self.denied_at > 4.0 {
@@ -1197,6 +1311,215 @@ impl App {
             let ms = clock::elapsed().as_secs_f64() * 1e3;
             if let Some(p) = std::env::var_os("FITXT_TEMPO") {
                 let _ = std::fs::write(p, format!("{ms:.1}\n"));
+            }
+        }
+    }
+
+    /// Editor, leitura e sumário, conforme o modo.
+    fn panes(&mut self, ui: &mut Ui, p: &theme::Palette, look: &view::Look, hits: &[std::ops::Range<usize>]) -> view::Reply {
+        let ctx = ui.ctx().clone();
+        let t = &mut self.tabs[self.cur];
+        let mode = t.mode();
+        let id = t.id;
+        if mode == Mode::Code {
+            return ui.push_id(id, |ui| t.view.show(ui, &mut t.buf, hits, look)).inner;
+        }
+        t.reader.sync(&ctx, t.buf.text(), t.buf.rev());
+        if let Some(a) = t.anchor.take_if(|_| t.reader.ready()) {
+            if let Some(i) = t.reader.page().anchors.get(&a) {
+                t.reader.go_leaf(*i);
+            }
+        }
+        let mut rect = ui.available_rect_before_wrap();
+        ui.advance_cursor_after_rect(rect);
+        let pane = |ui: &mut Ui, name: &str, r: Rect| {
+            let mut c = ui.new_child(egui::UiBuilder::new().id_salt((name, id)).max_rect(r).layout(Layout::top_down(Align::Min)));
+            c.set_clip_rect(r.intersect(ui.clip_rect()));
+            c
+        };
+        // o sumário cede a vez numa janela estreita
+        if self.prefs.toc && rect.width() > if mode == Mode::Split { 820.0 } else { 600.0 } {
+            let w = (rect.width() * 0.22).clamp(170.0, 260.0);
+            let mut c = pane(ui, "sumario", Rect::from_min_size(rect.min, vec2(w, rect.height())));
+            if let Some(i) = toc(&mut c, p, &t.reader) {
+                let leaf = t.reader.page().heads[i].leaf;
+                let line = t.reader.page().leaves[leaf].line;
+                t.reader.go_leaf(leaf);
+                t.view.go_line(line as f64);
+                t.sync = Some((line as f64, true));
+                ctx.request_repaint();
+            }
+            rect.min.x += w + 8.0;
+        }
+        let mut reply = view::Reply::default();
+        let mut moved = None;
+        if mode == Mode::Split {
+            let gap = 12.0;
+            let w = ((rect.width() - gap) * self.prefs.split).round();
+            let bar = Rect::from_min_size(rect.min + vec2(w, 0.0), vec2(gap, rect.height()));
+            let r = ui.interact(bar, ui.id().with("divisa"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            if let (true, Some(m)) = (r.dragged(), r.interact_pointer_pos()) {
+                self.prefs.split = ((m.x - rect.left() - gap / 2.0) / (rect.width() - gap)).clamp(0.2, 0.8);
+            }
+            if r.double_clicked() {
+                self.prefs.split = 0.5;
+            }
+            let on = r.hovered() || r.dragged();
+            ui.painter().rect_filled(Rect::from_center_size(bar.center(), vec2(if on { 4.0 } else { 2.0 }, if on { 48.0 } else { 32.0 })), 2.0, if on { p.primary } else { p.outline_soft });
+            let left = Rect::from_min_max(rect.min, pos2(bar.left(), rect.bottom()));
+            let mut c = pane(ui, "texto", left);
+            reply = t.view.show(&mut c, &mut t.buf, hits, look);
+            if ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|m| left.contains(m))) {
+                t.in_reader = false;
+            }
+            let (l, end) = t.view.line();
+            moved = Some((l, end));
+            rect.min.x = bar.right();
+            // o que acabou de ser digitado já aparece neste quadro
+            t.reader.sync(&ctx, t.buf.text(), t.buf.rev());
+            let ours = t.sync.is_some_and(|s| s.1);
+            if t.sync.is_none_or(|s| s.0 != l) && !ours {
+                if end { t.reader.go_end() } else { t.reader.go_line(l) }
+            }
+        }
+        let ink = read::Ink::screen(p, look.code, look.size);
+        let mut c = pane(ui, "leitura", rect);
+        if !t.reader.ready() {
+            c.centered_and_justified(|ui| ui.label(RichText::new("Montando a leitura…").color(p.text_muted)));
+            return reply;
+        }
+        let read = mode == Mode::Read;
+        let dir = t.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
+        let r = t.reader.show(&mut c, dir.as_deref(), if read { hits } else { &[] }, [look.sel, look.hit, look.thumb, look.muted], &ink, look.active, read);
+        t.in_reader |= read || r.touched;
+        if let Some((l, _)) = moved {
+            t.sync = Some((l, false));
+            if r.touched {
+                let (n, end) = t.reader.line();
+                if end { t.view.go_end() } else { t.view.go_line(n) }
+                t.sync = Some((l, true));
+                ctx.request_repaint();
+            }
+        }
+        if r.zoom > 0.0 {
+            reply.zoom = r.zoom;
+        }
+        if r.copied {
+            self.toasts.success("Código copiado.");
+        }
+        if let Some((at, on)) = r.task {
+            if let Some(l) = t.lock {
+                self.toasts.info(l);
+            } else {
+                t.check_task(at, on);
+            }
+        }
+        if let Some(u) = r.link {
+            self.follow(&ctx, &u);
+        }
+        // o editor não está na tela para cuidar destes
+        if read && look.active {
+            let (redo, undo) = ctx.input_mut(|i| (i.consume_key(CTRL_SHIFT, Key::Z) || i.consume_key(CTRL, Key::Y), i.consume_key(CTRL, Key::Z)));
+            if undo || redo {
+                self.run(&ctx, if undo { Cmd::Undo } else { Cmd::Redo });
+                ctx.request_repaint();
+            }
+        }
+        reply
+    }
+
+    /// Link clicado na leitura. Nada é executado: páginas vão para o navegador
+    /// e arquivos só abrem no app do FiLume que cuida do tipo deles.
+    fn follow(&mut self, ctx: &egui::Context, link: &str) {
+        let fail = |a: &mut App, s: String| a.toasts.warning(s);
+        if let Some(a) = link.strip_prefix('#') {
+            let a = read::decode(a).unwrap_or_default();
+            let t = &mut self.tabs[self.cur];
+            let page = t.reader.page().clone();
+            match page.anchors.get(&a).or_else(|| page.anchors.get(&a.to_lowercase())) {
+                Some(i) => {
+                    t.reader.go_leaf(*i);
+                    t.view.go_line(page.leaves[*i].line as f64);
+                    ctx.request_repaint();
+                }
+                None => fail(self, format!("Não há a seção \"{a}\" neste documento.")),
+            }
+            return;
+        }
+        if let Some(u) = core::convert::doc::safe_url(link) {
+            if let Err(e) = core::shell::open(Path::new(&u)) {
+                fail(self, format!("Não foi possível abrir o endereço: {e}"));
+            }
+            return;
+        }
+        let dir = self.tabs[self.cur].path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
+        let Some(p) = read::local(dir.as_deref(), link) else {
+            return fail(self, format!("Por segurança, este endereço não é aberto: {}", link.chars().take(120).collect::<String>()));
+        };
+        let name = tab::file_name(&p);
+        if !p.is_file() {
+            return fail(self, format!("Não foi encontrado: {}", p.display()));
+        }
+        let info = match core::detect(&p) {
+            Ok(i) => i,
+            Err(e) => return fail(self, format!("Não foi possível abrir {name}: {e}")),
+        };
+        if info.kind == core::Kind::Text {
+            self.open(ctx, p);
+            self.tabs[self.cur].anchor = link.split_once('#').and_then(|a| read::decode(a.1));
+            return;
+        }
+        match core::route(&info).target() {
+            Some(a) => {
+                if let Err(e) = core::launch_app(&a.id, &[p]) {
+                    fail(self, format!("Não foi possível abrir {name}: {e}"));
+                }
+            }
+            None => fail(self, format!("Nenhum app do FiLume abre {name}. O arquivo está em {}", p.parent().unwrap_or(&p).display())),
+        }
+    }
+
+    fn export(&mut self, ctx: &egui::Context, target: &'static str) {
+        let t = &self.tabs[self.cur];
+        if t.loading() || t.error.is_some() {
+            return;
+        }
+        let Some(exe) = export::converter() else {
+            self.dialog = Some(Dialog::NeedFito);
+            return;
+        };
+        let stem = Path::new(&t.name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| t.name.clone());
+        let to = std::env::var_os("FITXT_EXPORTAR").map(PathBuf::from).or_else(|| {
+            let mut d = rfd::FileDialog::new().set_title("Exportar").set_file_name(format!("{stem}.{target}")).add_filter(target.to_uppercase(), &[target]);
+            if let Some(p) = t.path.as_ref().and_then(|p| p.parent()) {
+                d = d.set_directory(p);
+            }
+            d.save_file()
+        });
+        if let Some(to) = to {
+            let dir = t.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
+            self.toasts.info(format!("Exportando {}…", tab::file_name(&to)));
+            self.exports.push(export::Job::start(ctx, exe, t.buf.text().clone(), dir, target, to));
+        }
+    }
+
+    fn exported(&mut self, _ctx: &egui::Context) {
+        let mut i = 0;
+        while i < self.exports.len() {
+            let Some(r) = self.exports[i].take() else {
+                i += 1;
+                continue;
+            };
+            let j = self.exports.remove(i);
+            match r {
+                Ok(notes) => {
+                    if self.dialog.is_none() {
+                        self.dialog = Some(Dialog::Exported(j.to, notes));
+                    } else {
+                        self.toasts.success(format!("{} está pronto.", tab::file_name(&j.to)));
+                    }
+                }
+                Err(e) => self.toasts.error(format!("Não foi possível exportar: {e}")),
             }
         }
     }
@@ -1301,11 +1624,40 @@ impl App {
                         let at = t.buf.text().line_to_char(n.clamp(1, total) - 1);
                         t.buf.move_to(at, false);
                         t.view.reveal = true;
+                        t.reader.go_line((n.clamp(1, total) - 1) as f64);
                     }
                     _ if close || m => {}
                     _ => self.dialog = Some(Dialog::GoTo(s)),
                 }
             }
+            Dialog::Exported(ref to, ref notes) => {
+                let mut text = format!("\"{}\" está em {}.", tab::file_name(to), to.parent().unwrap_or(to).display());
+                for n in notes {
+                    text += &format!("\n{n}");
+                }
+                let r = ask_ex(ctx, icons::CHECK_CIRCLE, "Exportado", &text, "Abrir", Some("Mostrar na pasta"), "Fechar");
+                let r = match r {
+                    Answer::Yes => core::shell::open(to),
+                    Answer::Other => core::shell::reveal(to),
+                    Answer::No => Ok(()),
+                    Answer::Wait => {
+                        self.dialog = Some(d);
+                        Ok(())
+                    }
+                };
+                if let Err(e) = r {
+                    self.toasts.error(format!("Não foi possível abrir: {e}"));
+                }
+            }
+            Dialog::NeedFito => match ask(ctx, icons::FILE_EXPORT, "Falta o FiTo", "Quem gera PDF, Word e HTML é o FiTo, o conversor do FiLume, que não está instalado. Dá para instalar pela central, em Apps.", "Abrir a central", None) {
+                Answer::Yes => {
+                    if let Err(e) = export::open_hub() {
+                        self.toasts.error(e);
+                    }
+                }
+                Answer::Wait => self.dialog = Some(d),
+                _ => {}
+            },
             Dialog::Print(mut d) => {
                 if !self.print_dialog(ctx, &mut d) {
                     self.dialog = Some(Dialog::Print(d));
@@ -1319,6 +1671,8 @@ impl App {
         if t.error.is_some() || t.loading() {
             return;
         }
+        // na leitura sai o que está na tela; nos outros modos, o texto do arquivo
+        let paper = if t.mode() == Mode::Read && t.reader.ready() { print::Paper::Page(t.reader.page().clone(), t.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf)) } else { print::Paper::Text(t.buf.text().clone()) };
         let printers = core::print::printers();
         let num = |k: &str| core::settings::get(k).and_then(|s| s.parse::<f32>().ok());
         let o = print::Opts {
@@ -1328,7 +1682,7 @@ impl App {
             header: core::settings::get_bool("txt.print.header", true),
             ..Default::default()
         };
-        self.dialog = Some(Dialog::Print(Box::new(PrintDlg { tab: t.id, o, printers, preview: Default::default(), page: 0, job: None })));
+        self.dialog = Some(Dialog::Print(Box::new(PrintDlg { tab: t.id, o, printers, preview: Default::default(), page: 0, job: None, paper })));
     }
 
     /// `true` quando terminou.
@@ -1356,7 +1710,7 @@ impl App {
             });
             return false;
         }
-        d.preview.update(ctx, t.buf.text(), &t.name, &d.o, d.page);
+        d.preview.update(ctx, &d.paper, &t.name, &d.o, d.page);
         let (mut go, mut close) = (false, false);
         let total = d.preview.pages;
         let range = total.map(|n| print::parse_range(&d.o.range, n));
@@ -1447,7 +1801,7 @@ impl App {
                 let _ = core::settings::set(k, &v);
             }
             d.preview.stop();
-            d.job = Some(print::start(ctx.clone(), t.buf.text().clone(), t.name.clone(), d.o.clone()));
+            d.job = Some(print::start(ctx.clone(), d.paper.clone(), t.name.clone(), d.o.clone()));
         }
         if close || esc {
             d.preview.stop();
@@ -1473,6 +1827,7 @@ impl App {
         });
         let (mut wrap, mut numbers, mut size) = (self.prefs.wrap, self.prefs.numbers, self.prefs.size);
         let (mut colors, mut pairs) = (self.prefs.colors, self.prefs.pairs);
+        let mut md = self.prefs.md;
         let (mut set, mut settings) = (None, false);
         options::show(ctx, &mut open, assoc::APP, |ui| {
             let head = |ui: &mut Ui, s: &str| {
@@ -1494,6 +1849,11 @@ impl App {
             });
             options::option_row(ui, "Fechar pares automaticamente", "Parênteses, colchetes, chaves e aspas", |ui| {
                 widgets::switch(ui, &mut pairs);
+            });
+            ui.add_space(10.0);
+            head(ui, "Markdown");
+            options::option_row(ui, "Abrir em", "Ctrl+E alterna entre código e leitura", |ui| {
+                widgets::segmented_ex(ui, &mut md, vec![(Mode::Code, None, "Código", ""), (Mode::Split, None, "Lado a lado", ""), (Mode::Read, None, "Leitura", "")], 34.0, true);
             });
             ui.add_space(10.0);
             head(ui, "Arquivos de texto");
@@ -1528,6 +1888,10 @@ impl App {
             (self.prefs.colors, self.prefs.pairs) = (colors, pairs);
             let _ = core::settings::set_bool("txt.colors", colors);
             let _ = core::settings::set_bool("txt.pairs", pairs);
+        }
+        if md != self.prefs.md {
+            self.prefs.md = md;
+            let _ = core::settings::set("txt.md", ["codigo", "lado", "leitura"][md as usize]);
         }
         if size != self.prefs.size {
             self.zoom(size);
@@ -1638,6 +2002,63 @@ fn code_colors(p: &theme::Palette) -> [Color32; lang::CLASSES] {
     v
 }
 
+/// Títulos do documento; devolve o que foi clicado.
+fn toc(ui: &mut Ui, p: &theme::Palette, r: &read::Reader) -> Option<usize> {
+    let heads = &r.page().heads;
+    let now = r.section();
+    let base = heads.iter().map(|h| h.level).min().unwrap_or(1);
+    let mut out = None;
+    ui.add_space(8.0);
+    ui.label(RichText::new("Sumário").font(font_semibold(13.0)).color(p.text_muted));
+    ui.add_space(4.0);
+    if heads.is_empty() {
+        ui.label(RichText::new("Este texto não tem títulos.").font(font(13.0)).color(p.text_muted));
+        return None;
+    }
+    let row = 30.0;
+    let area = egui::ScrollArea::vertical().id_salt("sumario").auto_shrink([false, false]);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // acompanha a leitura sem brigar com quem está rolando o sumário
+    let key = ui.id().with("secao");
+    let last = ui.data(|d| d.get_temp::<Option<usize>>(key)).flatten();
+    let follow = last != now;
+    ui.data_mut(|d| d.insert_temp(key, now));
+    area.show_viewport(ui, |ui, seen| {
+        ui.set_height(row * heads.len() as f32);
+        let o = ui.min_rect().min;
+        let w = ui.available_width() - 4.0;
+        if let (true, Some(n)) = (follow, now) {
+            let y = n as f32 * row;
+            if y < seen.top() || y + row > seen.bottom() {
+                ui.scroll_to_rect(Rect::from_min_size(o + vec2(0.0, y - row), vec2(w, 3.0 * row)), None);
+            }
+        }
+        let (a, b) = ((seen.top() / row) as usize, (seen.bottom() / row).ceil() as usize);
+        for i in a..b.min(heads.len()) {
+            let h = &heads[i];
+            let q = Rect::from_min_size(o + vec2(0.0, i as f32 * row), vec2(w, row));
+            let resp = ui.interact(q, ui.id().with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let on = now == Some(i);
+            let fill = if on { p.secondary_container } else { theme::state_layer(p.text, if resp.hovered() { 0.07 } else { 0.0 }) };
+            ui.painter().rect_filled(q.shrink2(vec2(0.0, 1.0)), CornerRadius::same(10), fill);
+            let x = 10.0 + (h.level - base).min(4) as f32 * 12.0;
+            let color = if on { p.on_secondary_container } else if h.level == base { p.text } else { p.text_muted };
+            let mut job = egui::text::LayoutJob::simple_singleline(h.text.clone(), if on || h.level == base { font_semibold(13.0) } else { font(13.0) }, color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((w - x - 8.0).max(20.0));
+            let g = ui.painter().layout_job(job);
+            ui.painter().galley(pos2(q.left() + x, q.center().y - g.size().y / 2.0), g.clone(), color);
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, &h.text));
+            if resp.clicked() {
+                out = Some(i);
+            }
+            if g.elided {
+                resp.on_hover_text(&h.text);
+            }
+        }
+    });
+    out
+}
+
 /// Devolve `true` se pediram para fechar (Esc ou clique fora).
 fn modal(ctx: &egui::Context, width: f32, add: impl FnOnce(&mut Ui)) -> bool {
     egui::Modal::new(egui::Id::new("fitxt-dialogo"))
@@ -1658,6 +2079,10 @@ enum Answer {
 }
 
 fn ask(ctx: &egui::Context, icon: &str, title: &str, text: &str, yes: &str, other: Option<&str>) -> Answer {
+    ask_ex(ctx, icon, title, text, yes, other, "Cancelar")
+}
+
+fn ask_ex(ctx: &egui::Context, icon: &str, title: &str, text: &str, yes: &str, other: Option<&str>, no: &str) -> Answer {
     let p = theme::palette(ctx);
     let mut a = Answer::Wait;
     let esc = modal(ctx, 460.0, |ui| {
@@ -1669,7 +2094,7 @@ fn ask(ctx: &egui::Context, icon: &str, title: &str, text: &str, yes: &str, othe
             if other.is_some_and(|o| widgets::button(ui, BtnKind::Outlined, None, o).clicked()) {
                 a = Answer::Other;
             }
-            if widgets::button(ui, BtnKind::Text, None, "Cancelar").clicked() {
+            if widgets::button(ui, BtnKind::Text, None, no).clicked() {
                 a = Answer::No;
             }
         });
@@ -1733,9 +2158,9 @@ impl soft::SoftApp for App {
             self.refind(ctx);
             if let (Some(from), false) = (self.find.jump, self.find.finder.busy) {
                 self.find.jump = None;
-                let hits = &self.find.finder.hits;
+                    let hits = self.find.finder.hits.clone();
                 if !hits.is_empty() {
-                    let t = self.tabs[self.cur].buf.text();
+                    let t = self.hay().1;
                     let b = t.char_to_byte(from.min(t.len_chars()));
                     let n = hits.partition_point(|h| h.start < b);
                     let n = if n == hits.len() { 0 } else { n };

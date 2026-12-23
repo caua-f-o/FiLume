@@ -1,7 +1,8 @@
 //! Documento de texto simples (títulos, parágrafos, listas, citações, código,
 //! tabelas e links) usado para converter Markdown, TXT e HTML entre si e para
-//! DOCX, RTF e PDF. Nada é buscado fora do arquivo: imagens e links viram texto
-//! ou endereços, sem acesso à rede nem a outros arquivos.
+//! DOCX, RTF e PDF. Nada é buscado fora do arquivo: só entram as imagens que já
+//! estão dentro dele (`data:`); as outras viram o texto alternativo, sem acesso
+//! à rede nem a outros arquivos.
 
 use std::fmt::Write as _;
 
@@ -24,8 +25,46 @@ impl Span {
     }
 }
 
+/// Imagem embutida no texto (PNG ou JPEG já conferido).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub data: Vec<u8>,
+    pub jpeg: bool,
+    pub w: u32,
+    pub h: u32,
+    pub alt: String,
+}
+
+impl Picture {
+    /// De um endereço `data:image/png;base64,…`.
+    pub fn from_uri(uri: &str, alt: &str) -> Option<Picture> {
+        let (head, b64) = uri.trim().strip_prefix("data:")?.split_once(',')?;
+        if !head.to_ascii_lowercase().ends_with(";base64") || b64.len() > 96 << 20 {
+            return None;
+        }
+        let data = super::ebook::base64_decode(b64)?;
+        let jpeg = data.starts_with(&[0xff, 0xd8]);
+        if !jpeg && !data.starts_with(b"\x89PNG") {
+            return None;
+        }
+        let f = if jpeg { image::ImageFormat::Jpeg } else { image::ImageFormat::Png };
+        let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&data), f).into_dimensions().ok()?;
+        (w > 0 && h > 0 && w as u64 * h as u64 <= 120_000_000).then(|| Picture { data, jpeg, w, h, alt: alt.trim().to_string() })
+    }
+    pub fn uri(&self) -> String {
+        format!("data:image/{};base64,{}", if self.jpeg { "jpeg" } else { "png" }, super::ebook::base64_encode(&self.data))
+    }
+    /// Tamanho em pontos (96 pixels por polegada) que cabe em `w` × `h`.
+    pub fn fit(&self, w: f32, h: f32) -> (f32, f32) {
+        let (a, b) = (self.w as f32 * 0.75, self.h as f32 * 0.75);
+        let k = (w / a).min(h / b).min(1.0);
+        (a * k, b * k)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
+    Image(Picture),
     Heading(u8, Vec<Span>),
     Para(Vec<Span>),
     /// Item de lista. `list` identifica a lista (para recomeçar a numeração);
@@ -43,8 +82,10 @@ pub enum Block {
 pub struct Doc {
     pub title: String,
     pub blocks: Vec<Block>,
-    /// Coisas que não puderam ser levadas (imagens, HTML embutido...).
+    /// Coisas que não puderam ser levadas (imagens...).
     pub notes: Vec<String>,
+    /// Imagens que viraram texto.
+    pub lost: usize,
 }
 
 pub fn spans_text(spans: &[Span]) -> String {
@@ -118,7 +159,7 @@ pub fn from_txt(text: &str, title: &str) -> Doc {
         }
     }
     flush(&mut para, &mut blocks);
-    Doc { title: title.to_string(), blocks, notes: Vec::new() }
+    Doc { title: title.to_string(), blocks, notes: Vec::new(), lost: 0 }
 }
 
 #[derive(Default)]
@@ -149,7 +190,7 @@ impl Inline {
 /// Markdown (CommonMark com tabelas, riscado e listas de tarefas).
 pub fn from_markdown(text: &str, title: &str) -> Doc {
     use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_FOOTNOTES | Options::ENABLE_GFM | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
     let mut doc = Doc { title: title.to_string(), ..Default::default() };
     let mut inl = Inline::default();
     // listas abertas: (ordenada, próximo número)
@@ -162,7 +203,20 @@ pub fn from_markdown(text: &str, title: &str) -> Doc {
     let mut code: Option<String> = None;
     let mut table: Option<(Vec<Vec<Vec<Span>>>, Vec<Vec<Span>>)> = None;
     let mut images = 0usize;
-    let mut html = 0usize;
+    let mut html: Option<String> = None;
+    let mut meta = false;
+    // imagem aberta: endereço e onde começa o texto alternativo
+    let mut image: Option<(String, usize)> = None;
+    // notas de rodapé vão para o fim, na ordem em que são citadas
+    let mut notes: Vec<String> = Vec::new();
+    let mut note: Option<(String, usize)> = None;
+    let mut ends: Vec<(String, Vec<Block>)> = Vec::new();
+    let mark = |notes: &mut Vec<String>, n: &str| {
+        notes.iter().position(|x| x == n).unwrap_or_else(|| {
+            notes.push(n.to_string());
+            notes.len() - 1
+        }) + 1
+    };
 
     fn flush_item(doc: &mut Doc, inl: &mut Inline, lists: &mut [(bool, u64)], list_id: u32, task: &mut Option<bool>) {
         let spans = inl.take();
@@ -177,7 +231,27 @@ pub fn from_markdown(text: &str, title: &str) -> Doc {
         match ev {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => heading = Some(level as u8),
-                Tag::BlockQuote(_) => quote += 1,
+                Tag::BlockQuote(k) => {
+                    use pulldown_cmark::BlockQuoteKind as K;
+                    if item_open {
+                        flush_item(&mut doc, &mut inl, &mut lists, list_id, &mut task);
+                        item_open = false;
+                    }
+                    quote += 1;
+                    let name = k.map(|k| match k {
+                        K::Note => "Nota",
+                        K::Tip => "Dica",
+                        K::Important => "Importante",
+                        K::Warning => "Atenção",
+                        K::Caution => "Cuidado",
+                    });
+                    if let Some(n) = name {
+                        doc.blocks.push(Block::Quote(vec![Span { bold: true, ..Span::plain(n) }]));
+                    }
+                }
+                Tag::MetadataBlock(_) => meta = true,
+                Tag::HtmlBlock => html = Some(String::new()),
+                Tag::FootnoteDefinition(n) => note = Some((n.to_string(), doc.blocks.len())),
                 Tag::CodeBlock(k) => {
                     let _ = matches!(k, CodeBlockKind::Fenced(_));
                     code = Some(String::new());
@@ -204,11 +278,7 @@ pub fn from_markdown(text: &str, title: &str) -> Doc {
                 Tag::Strong => inl.bold += 1,
                 Tag::Strikethrough => inl.strike += 1,
                 Tag::Link { dest_url, .. } => inl.links.push(safe_url(&dest_url)),
-                Tag::Image { .. } => {
-                    images += 1;
-                    inl.italic += 1;
-                    inl.push("[imagem: ", false);
-                }
+                Tag::Image { dest_url, .. } => image = Some((dest_url.to_string(), inl.spans.len())),
                 _ => {}
             },
             Event::End(tag) => match tag {
@@ -266,11 +336,55 @@ pub fn from_markdown(text: &str, title: &str) -> Doc {
                     inl.links.pop();
                 }
                 TagEnd::Image => {
-                    inl.push("]", false);
-                    inl.italic = inl.italic.saturating_sub(1);
+                    if let Some((src, at)) = image.take() {
+                        let alt = spans_text(&inl.spans.split_off(at.min(inl.spans.len())));
+                        match Picture::from_uri(&src, &alt).filter(|_| table.is_none() && heading.is_none()) {
+                            Some(p) => {
+                                // a imagem fica sozinha; o texto antes dela sai primeiro
+                                if item_open {
+                                    flush_item(&mut doc, &mut inl, &mut lists, list_id, &mut task);
+                                    item_open = false;
+                                } else {
+                                    let s = inl.take();
+                                    if !s.is_empty() {
+                                        doc.blocks.push(if quote > 0 { Block::Quote(s) } else { Block::Para(s) });
+                                    }
+                                }
+                                doc.blocks.push(Block::Image(p));
+                            }
+                            None => {
+                                images += 1;
+                                inl.italic += 1;
+                                inl.push(&format!("[imagem: {}]", alt.trim()), false);
+                                inl.italic -= 1;
+                            }
+                        }
+                    }
+                }
+                TagEnd::MetadataBlock(_) => meta = false,
+                TagEnd::HtmlBlock => {
+                    if let Some(h) = html.take() {
+                        let part = from_html(&h, "");
+                        images += part.lost;
+                        // as listas do trecho não podem se misturar com as de fora
+                        let base = list_id;
+                        for mut b in part.blocks {
+                            if let Block::Item { list, .. } = &mut b {
+                                *list += base;
+                                list_id = list_id.max(*list);
+                            }
+                            doc.blocks.push(b);
+                        }
+                    }
+                }
+                TagEnd::FootnoteDefinition => {
+                    if let Some((n, at)) = note.take() {
+                        ends.push((n, doc.blocks.split_off(at.min(doc.blocks.len()))));
+                    }
                 }
                 _ => {}
             },
+            Event::Text(_) if meta => {}
             Event::Text(t) => {
                 if let Some(c) = code.as_mut() {
                     c.push_str(&t);
@@ -283,7 +397,45 @@ pub fn from_markdown(text: &str, title: &str) -> Doc {
             Event::HardBreak => inl.push("\n", false),
             Event::Rule => doc.blocks.push(Block::Rule),
             Event::TaskListMarker(done) => task = Some(done),
-            Event::Html(_) | Event::InlineHtml(_) => html += 1,
+            Event::Html(t) => {
+                if let Some(h) = html.as_mut() {
+                    h.push_str(&t);
+                }
+            }
+            Event::InlineHtml(t) => {
+                let tag = t.trim_start_matches('<');
+                let close = tag.starts_with('/');
+                let tag = tag.trim_start_matches('/');
+                let name: String = tag.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+                let step = |n: &mut u32| *n = if close { n.saturating_sub(1) } else { *n + 1 };
+                match name.as_str() {
+                    "br" => inl.push("\n", false),
+                    "b" | "strong" => step(&mut inl.bold),
+                    "i" | "em" => step(&mut inl.italic),
+                    "s" | "del" | "strike" => step(&mut inl.strike),
+                    "img" => {
+                        let alt = attr(tag, "alt").unwrap_or_default();
+                        match attr(tag, "src").and_then(|s| Picture::from_uri(&s, &alt)).filter(|_| table.is_none() && heading.is_none() && !item_open) {
+                            Some(p) => {
+                                let s = inl.take();
+                                if !s.is_empty() {
+                                    doc.blocks.push(if quote > 0 { Block::Quote(s) } else { Block::Para(s) });
+                                }
+                                doc.blocks.push(Block::Image(p));
+                            }
+                            None => {
+                                images += 1;
+                                inl.push(&format!("[imagem: {}]", alt.trim()), false);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Event::FootnoteReference(n) => {
+                let k = mark(&mut notes, &n);
+                inl.push(&format!("[{k}]"), false);
+            }
             _ => {}
         }
     }
@@ -293,15 +445,26 @@ pub fn from_markdown(text: &str, title: &str) -> Doc {
     if images > 0 {
         doc.notes.push(format!("{images} imagem(ns) viraram o texto alternativo (imagens de fora do arquivo não são buscadas)."));
     }
-    if html > 0 {
-        doc.notes.push("Trechos de HTML dentro do Markdown ficaram de fora.".into());
+    // definição citada de dentro de outra nota também conta
+    let mut ends: Vec<_> = ends.into_iter().map(|(n, b)| (mark(&mut notes, &n), b)).collect();
+    ends.sort_by_key(|e| e.0);
+    if !ends.is_empty() {
+        doc.blocks.push(Block::Rule);
+    }
+    for (k, mut b) in ends {
+        let tag = Span::plain(&format!("[{k}] "));
+        match b.first_mut() {
+            Some(Block::Para(s)) => s.insert(0, tag),
+            _ => b.insert(0, Block::Para(vec![tag])),
+        }
+        doc.blocks.extend(b);
     }
     doc
 }
 
 // ------------------------------------------------------------------ HTML
 
-pub(crate) fn entity(name: &str) -> Option<char> {
+pub fn entity(name: &str) -> Option<char> {
     if let Some(n) = name.strip_prefix('#') {
         let v = if let Some(h) = n.strip_prefix(['x', 'X']) { u32::from_str_radix(h, 16).ok()? } else { n.parse().ok()? };
         return char::from_u32(v).filter(|c| *c != '\0');
@@ -566,6 +729,13 @@ pub fn from_html(src: &str, title: &str) -> Doc {
             ("a", true) => {
                 inl.links.pop();
             }
+            ("img", _) if tables.is_empty() && !in_item && heading.is_none() && attr(body, "src").is_some_and(|s| s.trim_start().starts_with("data:image/")) => {
+                flush(&mut doc, &mut inl, &mut heading, quote, &mut lists, list_id, &mut in_item, &mut tables);
+                match Picture::from_uri(&attr(body, "src").unwrap_or_default(), &attr(body, "alt").unwrap_or_default()) {
+                    Some(p) => doc.blocks.push(Block::Image(p)),
+                    None => images += 1,
+                }
+            }
             ("img", _) => {
                 images += 1;
                 if let Some(alt) = attr(body, "alt").filter(|a| !a.trim().is_empty()) {
@@ -650,6 +820,7 @@ pub fn from_html(src: &str, title: &str) -> Doc {
     if !t.is_empty() {
         doc.title = t;
     }
+    doc.lost = images;
     if images > 0 {
         doc.notes.push(format!("{images} imagem(ns) da página ficaram de fora (só o texto alternativo foi mantido)."));
     }
@@ -707,6 +878,9 @@ pub fn to_txt(doc: &Doc) -> String {
                     out.push('\n');
                 }
                 out.push('\n');
+            }
+            Block::Image(p) => {
+                let _ = write!(out, "[imagem: {}]\n\n", p.alt);
             }
             Block::Rule => out += "----------\n\n",
             Block::PageBreak => out.push('\u{c}'),
@@ -828,6 +1002,11 @@ pub fn to_markdown(doc: &Doc) -> String {
                 }
                 out.push('\n');
             }
+            Block::Image(p) => {
+                out += "![";
+                md_escape(&p.alt, &mut out);
+                let _ = write!(out, "]({})\n\n", p.uri());
+            }
             Block::Rule | Block::PageBreak => out += "---\n\n",
         }
     }
@@ -929,6 +1108,9 @@ pub fn to_html(doc: &Doc) -> String {
                 }
                 body.push_str("</table>\n");
             }
+            Block::Image(p) => {
+                let _ = writeln!(body, "<p><img src=\"{}\" alt=\"{}\"></p>", p.uri(), html_escape(&p.alt));
+            }
             Block::Rule => body.push_str("<hr>\n"),
             Block::PageBreak => body.push_str("<div style=\"break-after:page\"></div>\n"),
             Block::Item { .. } => {}
@@ -936,7 +1118,7 @@ pub fn to_html(doc: &Doc) -> String {
     }
     close_all(&mut open, &mut body);
     format!(
-        "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{font-family:Segoe UI,Helvetica,Arial,sans-serif;max-width:52em;margin:2em auto;padding:0 1em;line-height:1.5;color:#222}}\ntable{{border-collapse:collapse}}td,th{{border:1px solid #bbb;padding:.3em .6em;text-align:left;vertical-align:top}}th{{background:#f0f0f0}}\npre{{background:#f4f4f4;padding:.8em;overflow:auto}}code{{font-family:Consolas,monospace}}\nblockquote{{border-left:4px solid #ccc;margin-left:0;padding-left:1em;color:#555}}\n</style>\n</head>\n<body>\n{body}</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\nbody{{font-family:Segoe UI,Helvetica,Arial,sans-serif;max-width:52em;margin:2em auto;padding:0 1em;line-height:1.5;color:#222}}\ntable{{border-collapse:collapse}}img{{max-width:100%;height:auto}}td,th{{border:1px solid #bbb;padding:.3em .6em;text-align:left;vertical-align:top}}th{{background:#f0f0f0}}\npre{{background:#f4f4f4;padding:.8em;overflow:auto}}code{{font-family:Consolas,monospace}}\nblockquote{{border-left:4px solid #ccc;margin-left:0;padding-left:1em;color:#555}}\n</style>\n</head>\n<body>\n{body}</body>\n</html>\n",
         html_escape(&doc.title)
     )
 }
@@ -1055,6 +1237,14 @@ pub fn to_rtf(doc: &Doc) -> String {
                     o.push_str("\\row\n");
                 }
                 o.push_str("\\pard\\plain\\sa120\\par\n");
+            }
+            Block::Image(p) => {
+                let (w, h) = p.fit(480.0, 680.0);
+                let _ = write!(o, "\\pard\\plain\\sa120{{\\pict\\{}\\picw{}\\pich{}\\picwgoal{}\\pichgoal{}\n", if p.jpeg { "jpegblip" } else { "pngblip" }, p.w, p.h, (w * 20.0) as i32, (h * 20.0) as i32);
+                for (i, b) in p.data.iter().enumerate() {
+                    let _ = write!(o, "{b:02x}{}", if i % 64 == 63 { "\n" } else { "" });
+                }
+                o.push_str("}\\par\n");
             }
             Block::Rule => o.push_str("\\pard\\plain\\brdrb\\brdrs\\brdrw10\\brsp20\\sa120\\par\n"),
             Block::PageBreak => o.push_str("\\pard\\plain\\page\n"),
@@ -1226,8 +1416,17 @@ pub fn to_docx(doc: &Doc) -> crate::Result<Vec<u8>> {
         }
     }
     let mut body = String::new();
+    let mut pics: Vec<&Picture> = Vec::new();
     for b in &doc.blocks {
         match b {
+            Block::Image(p) => {
+                pics.push(p);
+                let n = pics.len();
+                // 1 ponto = 12700 EMU
+                let (w, h) = p.fit(481.0, 680.0);
+                let (w, h, alt) = ((w * 12700.0) as i64, (h * 12700.0) as i64, xml_escape(&p.alt));
+                let _ = write!(body, "<w:p><w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{w}\" cy=\"{h}\"/><wp:docPr id=\"{n}\" name=\"Imagem {n}\" descr=\"{alt}\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"Imagem {n}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:embed=\"rIdI{n}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>");
+            }
             Block::Heading(l, s) => body += &docx_para(Some(&format!("Heading{}", l.clamp(&1, &6))), "", s, &mut ctx, false),
             Block::Para(s) => body += &docx_para(None, "", s, &mut ctx, false),
             Block::Item { list, depth, task, spans, .. } => {
@@ -1284,13 +1483,17 @@ pub fn to_docx(doc: &Doc) -> crate::Result<Vec<u8>> {
     for (i, u) in ctx.links.iter().enumerate() {
         let _ = write!(rels, "<Relationship Id=\"rIdL{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{}\" TargetMode=\"External\"/>", i + 1, xml_escape(u));
     }
+    let media: Vec<String> = pics.iter().enumerate().map(|(i, p)| format!("media/imagem{}.{}", i + 1, if p.jpeg { "jpeg" } else { "png" })).collect();
+    for (i, m) in media.iter().enumerate() {
+        let _ = write!(rels, "<Relationship Id=\"rIdI{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{m}\"/>", i + 1);
+    }
     rels.push_str("</Relationships>");
     let core = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:creator>FiLume</dc:creator></cp:coreProperties>",
         xml_escape(&doc.title)
     );
     let files: Vec<(&str, String)> = vec![
-        ("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/><Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/><Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>".into()),
+        ("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/><Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/><Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/><Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/></Types>".into()),
         ("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/></Relationships>".into()),
         ("docProps/core.xml", core),
         ("word/document.xml", document),
@@ -1298,7 +1501,10 @@ pub fn to_docx(doc: &Doc) -> crate::Result<Vec<u8>> {
         ("word/numbering.xml", docx_numbering(&ctx)),
         ("word/_rels/document.xml.rels", rels),
     ];
-    zip_files(&files.iter().map(|(n, d)| (*n, d.as_bytes())).collect::<Vec<_>>(), None)
+    let media: Vec<String> = media.iter().map(|m| format!("word/{m}")).collect();
+    let mut files: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
+    files.extend(media.iter().zip(&pics).map(|(m, p)| (m.as_str(), p.data.as_slice())));
+    zip_files(&files, None)
 }
 
 /// Pacote ZIP (DOCX, ODS...). `stored_first`: arquivo gravado primeiro e sem
@@ -1370,6 +1576,35 @@ mod tests {
         // volta: Markdown → modelo → Markdown → modelo dá o mesmo
         let again = from_markdown(&to_markdown(&d), "t");
         assert_eq!(again.blocks, d.blocks);
+    }
+
+    #[test]
+    fn markdown_extras() {
+        let png = {
+            let mut v = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(1200, 400, image::Rgba([200, 0, 0, 128])).write_to(&mut v, image::ImageFormat::Png).unwrap();
+            Picture { data: v.into_inner(), jpeg: false, w: 1200, h: 400, alt: "Foto (1)".into() }
+        };
+        let u = png.uri();
+        let src = format!("---\ntitulo: x\n---\n\n# T\n\nantes ![Foto (1)]({u}) depois[^b]\n\n> [!WARNING]\n> não\n\n<div align=center>\n<img src=\"{u}\" alt=\"Foto (1)\"> <b>x</b>\n<ul><li>i</li></ul></div>\n\n- a<br>b\n\n[^b]: a nota\n\n![fora](x.png) ![ruim](data:image/png;base64,AAAA)\n");
+        let d = from_markdown(&src, "t");
+        let kind: Vec<String> = d.blocks.iter().map(|b| match b {
+            Block::Image(p) => { assert_eq!(p, &png); "IMG".into() }
+            Block::Heading(_, s) => format!("H {}", spans_text(s)),
+            Block::Para(s) => spans_text(s),
+            Block::Quote(s) => format!("> {}", spans_text(s)),
+            Block::Item { list, spans, .. } => format!("{list}- {}", spans_text(spans)),
+            Block::Rule => "---".into(),
+            b => format!("{b:?}"),
+        }).collect();
+        assert_eq!(kind, ["H T", "antes", "IMG", "depois[1]", "> Atenção", "> não", "IMG", "x", "1- i", "2- a\nb", "[imagem: fora] [imagem: ruim]", "---", "[1] a nota"]);
+        assert!(d.notes.iter().any(|n| n.starts_with("2 imagem")));
+        assert!(to_html(&d).matches(&u).count() == 2 && to_rtf(&d).contains("\\pngblip"));
+        assert!(from_markdown(&to_markdown(&d), "t").blocks.contains(&Block::Image(png.clone())));
+        check_package(&to_docx(&d).unwrap(), &["word/document.xml", "word/media/imagem1.png", "word/media/imagem2.png"]).unwrap();
+        let (pdf, pages, _) = super::super::textpdf::render(&d, Default::default()).unwrap();
+        assert_eq!(pages, 1);
+        assert_eq!(pdf.windows(15).filter(|w| w == b"/Subtype /Image").count(), 1, "repetida, entra uma vez só");
     }
 
     #[test]

@@ -898,8 +898,8 @@ use super::{archive, doc, ebook, sheet, textpdf};
 /// Lê TXT, Markdown ou HTML.
 fn read_text_doc(path: &Path) -> Result<doc::Doc> {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    if size > 64 << 20 {
-        return Err("O arquivo de texto é grande demais para converter (mais de 64 MB).".into());
+    if size > 160 << 20 {
+        return Err("O arquivo de texto é grande demais para converter (mais de 160 MB).".into());
     }
     let data = std::fs::read(path).map_err(|e| format!("Não foi possível ler o arquivo: {e}"))?;
     let text = decode_text(&data);

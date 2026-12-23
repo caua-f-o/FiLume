@@ -309,6 +309,26 @@ pub fn by_id(id: &str) -> Option<&'static Lang> {
     LANGS.iter().find(|l| l.id == id)
 }
 
+/// Pelo nome escrito num bloco de código do Markdown: "rust", "c++", "sh"…
+pub fn by_name(n: &str) -> Option<&'static Lang> {
+    let n = n.trim().to_lowercase();
+    let n = match n.as_str() {
+        "" | "text" | "txt" => return None,
+        "javascript" | "jsonc" | "node" => "js",
+        "typescript" => "ts",
+        "bash" | "zsh" | "console" | "terminal" => "shell",
+        "c#" | "csharp" => "cs",
+        "c++" => "cpp",
+        "golang" => "go",
+        "powershell" | "pwsh" => "ps1",
+        "batch" | "cmd" | "dos" => "bat",
+        "patch" => "diff",
+        "markdown" => "md",
+        o => o,
+    };
+    by_id(n).or_else(|| LANGS.iter().find(|l| l.name.to_lowercase() == n || l.files.contains(&n)))
+}
+
 /// Pelo nome do arquivo e, na falta, pela primeira linha.
 pub fn detect(name: &str, text: &Rope) -> Option<&'static Lang> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase());

@@ -1484,6 +1484,8 @@ dependencies = [
  "encoding_rs",
  "filume-core",
  "filume-ui",
+ "image",
+ "pulldown-cmark",
  "raw-window-handle",
  "regex",
  "rfd",

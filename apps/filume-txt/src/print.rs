@@ -1,14 +1,20 @@
 //! Impressão: a mesma diagramação da tela (linhas, quebra e células) numa folha,
 //! desenhada na resolução da impressora e entregue ao spooler pelo núcleo.
 
+use crate::md::{Body, Page};
 use crate::raster::Raster;
+use crate::read::{self, Ink, Laid};
 use crate::view::{paint_row, Cells, Line};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect};
 use filume_core::print as pr;
 use ropey::Rope;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// Resolução das folhas mandadas à impressora.
+const DPI: i32 = 300;
 const MM: f32 = 72.0 / 25.4;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -44,6 +50,22 @@ impl Opts {
     }
 }
 
+/// O que vai para o papel: o texto do arquivo ou a leitura do Markdown.
+#[derive(Clone)]
+pub enum Paper {
+    Text(Rope),
+    Page(Arc<Page>, Option<PathBuf>),
+}
+
+impl Paper {
+    fn rope(&self) -> &Rope {
+        match self {
+            Paper::Text(t) => t,
+            Paper::Page(p, _) => &p.plain,
+        }
+    }
+}
+
 /// Páginas pedidas, de 1 a `n`. `None` se o texto não fizer sentido.
 pub fn parse_range(s: &str, n: usize) -> Option<Vec<usize>> {
     if s.trim().is_empty() {
@@ -73,13 +95,15 @@ pub struct Press {
     cells: Cells,
     cw: f32,
     row: f32,
+    /// Imagens do documento: textura e tamanho natural.
+    pics: HashMap<String, Option<(egui::TextureHandle, egui::Vec2)>>,
 }
 
 impl Press {
     pub fn new(opts: Opts, dpi: f32) -> Press {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::current());
-        let mut p = Press { ctx, raster: Raster::default(), ppp: dpi / 72.0, opts, cells: Cells::default(), cw: 1.0, row: 1.0 };
+        let mut p = Press { ctx, raster: Raster::default(), ppp: dpi / 72.0, opts, cells: Cells::default(), cw: 1.0, row: 1.0, pics: HashMap::new() };
         // o primeiro quadro só mede a letra
         let font = p.font();
         let mut m = (1.0, 1.0);
@@ -102,15 +126,100 @@ impl Press {
         (((b.x / self.cw) as usize).max(8), ((b.y / self.row) as usize).max(1))
     }
     fn frame(&mut self, mut draw: impl FnMut(&egui::Context)) -> egui::FullOutput {
+        self.frame_with(|_, c| draw(c))
+    }
+    fn frame_with(&mut self, mut draw: impl FnMut(&mut Press, &egui::Context)) -> egui::FullOutput {
         let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.opts.sheet())), max_texture_side: Some(4096), ..Default::default() };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.ppp);
-        let out = self.ctx.run(input, |c| draw(c));
+        let ctx = self.ctx.clone();
+        let out = ctx.run(input, |c| draw(self, c));
         self.raster.update(&out.textures_delta);
         out
     }
 
+    /// Folha da leitura na largura do papel, e as alturas em que ela pode ser cortada.
+    fn lay(&mut self, g: &Page, dir: &Option<PathBuf>, i: usize) -> (Laid, Vec<f32>) {
+        let (leaf, body) = (&g.leaves[i], self.opts.body());
+        let mut size = None;
+        if let Body::Image { src, .. } = &leaf.body {
+            if !self.pics.contains_key(src) {
+                // uma folha tem poucas imagens; as antigas liberam memória
+                if self.pics.len() > 12 {
+                    self.pics.clear();
+                }
+                let px = (body.width() * self.ppp) as usize;
+                let t = read::local(dir.as_deref(), src).and_then(|p| read::picture(&p, px)).map(|(i, z)| (self.ctx.load_texture(src, i, egui::TextureOptions::LINEAR), z));
+                self.pics.insert(src.clone(), t);
+            }
+            // pixels a 96 por polegada, como nos navegadores, e nunca mais alta que a folha
+            size = self.pics[src].as_ref().map(|t| {
+                let z = t.1 * 0.75;
+                z * (body.width() / z.x).min(body.height() * 0.9 / z.y).min(1.0)
+            });
+        }
+        let l = read::lay(&self.ctx.layer_painter(egui::LayerId::background()), leaf, &Ink::paper(self.opts.size), body.width(), size);
+        let mut v = vec![0.0];
+        v.extend(l.breaks(leaf));
+        v.push(l.h);
+        (l, v)
+    }
+
+    /// Primeira (folha, corte) de cada página da leitura.
+    fn paginate_page(&mut self, g: &Page, dir: &Option<PathBuf>, cancel: &AtomicBool) -> Vec<(usize, usize)> {
+        let high = self.opts.body().height();
+        let (mut v, mut y) = (vec![(0, 0)], 0.0);
+        for i in 0..g.leaves.len() {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let (l, cuts) = self.lay(g, dir, i);
+            // título não fica sozinho no pé da página
+            let title = matches!(g.leaves[i].body, Body::Text { level: 1.., .. });
+            if title && y > 0.0 && y + l.h + self.opts.size * 4.0 > high {
+                v.push((i, 0));
+                y = 0.0;
+            }
+            for (k, w) in cuts.windows(2).enumerate() {
+                if y > 0.0 && y + w[1] - w[0] > high {
+                    v.push((i, k));
+                    y = 0.0;
+                }
+                // no alto da página o espaço de cima não conta
+                y += w[1] - if y == 0.0 && k == 0 { l.top() } else { w[0] };
+            }
+        }
+        v
+    }
+
+    fn draw_page(&mut self, g: &Page, dir: &Option<PathBuf>, at: (usize, usize), end: Option<(usize, usize)>) {
+        let body = self.opts.body();
+        let ink = Ink::paper(self.opts.size);
+        let (mut i, mut k, mut y) = (at.0, at.1, body.top());
+        while i < g.leaves.len() && end.is_none_or(|e| (i, k) < e) {
+            let (l, cuts) = self.lay(g, dir, i);
+            let from = if k == 0 && y == body.top() { l.top() } else { cuts[k] };
+            let to = match end {
+                Some(e) if e.0 == i => cuts[e.1],
+                _ => l.h,
+            };
+            let tex = if let Body::Image { src, .. } = &g.leaves[i].body { self.pics[src].as_ref().map(|t| &t.0) } else { None };
+            let clip = Rect::from_min_max(pos2(0.0, y), pos2(self.opts.sheet().x, y + to - from));
+            let p = self.ctx.layer_painter(egui::LayerId::background()).with_clip_rect(clip);
+            read::draw(&p, &g.leaves[i], if y > body.top() { i.checked_sub(1).map(|i| &g.leaves[i]) } else { None }, &l, &ink, pos2(body.left(), y - from), tex);
+            y += to - from;
+            (i, k) = (i + 1, 0);
+        }
+    }
+
+    pub fn paginate(&mut self, t: &Paper, cancel: &AtomicBool) -> Vec<(usize, usize)> {
+        match t {
+            Paper::Text(t) => self.paginate_text(t, cancel),
+            Paper::Page(g, dir) => self.paginate_page(g, dir, cancel),
+        }
+    }
+
     /// Primeira (linha, faixa) de cada página.
-    pub fn paginate(&self, t: &Rope, cancel: &AtomicBool) -> Vec<(usize, usize)> {
+    fn paginate_text(&self, t: &Rope, cancel: &AtomicBool) -> Vec<(usize, usize)> {
         let (cols, rows) = self.grid();
         let font = self.font();
         let w = |c: char| self.cells.of(&self.ctx, &font, c);
@@ -138,11 +247,13 @@ impl Press {
     }
 
     /// Página pronta, em 0xRRGGBB.
-    pub fn page(&mut self, t: &Rope, at: (usize, usize), title: &str, no: usize, total: usize) -> (usize, usize, Vec<u32>) {
+    pub fn page(&mut self, t: &Paper, pages: &[(usize, usize)], title: &str, no: usize) -> (usize, usize, Vec<u32>) {
+        let (at, total) = (pages[no - 1], pages.len());
         let (cols, rows) = self.grid();
         let (font, body, cw, row, header) = (self.font(), self.opts.body(), self.cw, self.row, self.opts.header);
         let cells = std::mem::take(&mut self.cells);
-        let out = self.frame(|ctx| {
+        let (doc, end) = (t.clone(), pages.get(no).copied());
+        let out = self.frame_with(|me, ctx| {
             let p = ctx.layer_painter(egui::LayerId::background());
             let w = |c: char| cells.of(ctx, &font, c);
             let ink = Color32::BLACK;
@@ -154,6 +265,10 @@ impl Press {
                 p.with_clip_rect(clip).text(pos2(body.left(), y), Align2::LEFT_CENTER, title, small, ink);
                 p.hline(body.x_range(), body.top() - 7.0, egui::Stroke::new(0.5_f32, Color32::from_gray(120)));
             }
+            let t = match &doc {
+                Paper::Text(t) => t,
+                Paper::Page(g, dir) => return me.draw_page(g, dir, at, end),
+            };
             let (mut l, mut r) = at;
             let mut y = body.top();
             for _ in 0..rows {
@@ -194,7 +309,7 @@ impl Progress {
 }
 
 /// Imprime em segundo plano.
-pub fn start(ctx: egui::Context, t: Rope, title: String, o: Opts) -> Progress {
+pub fn start(ctx: egui::Context, t: Paper, title: String, o: Opts) -> Progress {
     let p = Progress::default();
     let q = p.clone();
     std::thread::spawn(move || {
@@ -205,10 +320,10 @@ pub fn start(ctx: egui::Context, t: Rope, title: String, o: Opts) -> Progress {
     p
 }
 
-fn run(t: &Rope, title: &str, o: &Opts, prog: &Progress, ctx: &egui::Context) -> Result<usize, String> {
-    let dpi = 300;
+fn run(t: &Paper, title: &str, o: &Opts, prog: &Progress, ctx: &egui::Context) -> Result<usize, String> {
+    let dpi = DPI;
     let mut press = Press::new(o.clone(), dpi as f32);
-    press.fonts_for(t);
+    press.fonts_for(t.rope());
     let pages = press.paginate(t, &prog.1);
     let want = parse_range(&o.range, pages.len()).ok_or("Páginas inválidas")?;
     let s = pr::Settings { copies: o.copies, collate: 1, duplex: 0, color: 0, landscape: 0, paper: o.paper as i32, dpi };
@@ -220,7 +335,7 @@ fn run(t: &Rope, title: &str, o: &Opts, prog: &Progress, ctx: &egui::Context) ->
         }
         (prog.0.lock().unwrap().0, prog.0.lock().unwrap().1) = (i + 1, want.len());
         ctx.request_repaint();
-        let (w, h, px) = press.page(t, pages[n - 1], title, *n, pages.len());
+        let (w, h, px) = press.page(t, &pages, title, *n);
         let img = filume_core::Image::from_rgba(w as u32, h as u32, &rgba(&px))?;
         // toda folha sai em pé, como no FiPDF: o giro não depende do driver
         let img = if o.landscape { img.rotate(3)? } else { img };
@@ -261,7 +376,7 @@ pub struct Preview {
 }
 
 impl Preview {
-    pub fn update(&mut self, ctx: &egui::Context, t: &Rope, title: &str, o: &Opts, page: usize) {
+    pub fn update(&mut self, ctx: &egui::Context, t: &Paper, title: &str, o: &Opts, page: usize) {
         if let Some((n, pages, img)) = self.slot.lock().unwrap().take() {
             if n == self.serial {
                 self.pages = Some(pages);
@@ -288,16 +403,19 @@ impl Preview {
                 return;
             }
             // três pontos por ponto da tela em cada sentido; a média sai suave
-            let dpi = 3.0 * 72.0 * PREVIEW * ctx.pixels_per_point() / key.0.sheet().y;
+            let want = 72.0 * PREVIEW * ctx.pixels_per_point() / key.0.sheet().y;
+            // a leitura quebra as linhas conforme a resolução: a prévia usa a do papel
+            let page = matches!(t, Paper::Page(..));
+            let dpi = if page { DPI as f32 } else { 3.0 * want };
             let mut p = Press::new(key.0, dpi);
-            p.fonts_for(&t);
+            p.fonts_for(t.rope());
             let pages = p.paginate(&t, &cancel);
             if cancel.load(Ordering::Relaxed) {
                 return;
             }
             let i = key.1.min(pages.len() - 1);
-            let (w, h, px) = p.page(&t, pages[i], &title, i + 1, pages.len());
-            *slot.lock().unwrap() = Some((n, pages.len(), third(w, h, &px)));
+            let (w, h, px) = p.page(&t, &pages, &title, i + 1);
+            *slot.lock().unwrap() = Some((n, pages.len(), if page { read::shrink(w, h, &rgba(&px), (w as f32 * want / dpi) as usize) } else { third(w, h, &px) }));
             ctx.request_repaint();
         });
     }
@@ -353,7 +471,7 @@ mod tests {
         let t = Rope::from_str(&(0..200).map(|i| if i % 3 == 0 { format!("{line} {i}\r\n") } else { format!("{i}\r\n") }).collect::<String>());
         for landscape in [false, true] {
             let mut p = Press::new(Opts { landscape, ..Default::default() }, 100.0);
-            let pages = p.paginate(&t, &AtomicBool::new(false));
+            let pages = p.paginate_text(&t, &AtomicBool::new(false));
             assert!(pages.len() > 3);
             let c = covered(&p, &t, &pages);
             for w in c.windows(2) {
@@ -364,10 +482,10 @@ mod tests {
             // a prévia (outra resolução) tem de quebrar as páginas nos mesmos lugares
             for dpi in [88.0, 300.0] {
                 let q = Press::new(Opts { landscape, ..Default::default() }, dpi);
-                assert_eq!(q.paginate(&t, &AtomicBool::new(false)), pages, "{dpi}");
+                assert_eq!(q.paginate_text(&t, &AtomicBool::new(false)), pages, "{dpi}");
             }
             // desenho: margem limpa, texto dentro
-            let (w, h, px) = p.page(&t, pages[1], "título.txt", 2, pages.len());
+            let (w, h, px) = p.page(&Paper::Text(t.clone()), &pages, "título.txt", 2);
             assert_eq!(w > h, landscape);
             let m = (p.opts.margin * MM * p.ppp) as usize - 3;
             let dark = |x: usize, y: usize| px[y * w + x] & 255 < 128;
@@ -376,6 +494,45 @@ mod tests {
             assert!(px.iter().filter(|c| *c & 255 < 128).count() > 2000);
             if let Ok(d) = std::env::var("FITXT_PREVIA") {
                 filume_core::Image::from_rgba(w as u32, h as u32, &rgba(&px)).unwrap().save(std::path::Path::new(&format!("{d}/folha-{landscape}.png")), filume_core::ImageFormat::Png, 0).unwrap();
+            }
+        }
+    }
+
+    /// Cada faixa da leitura sai uma vez só, na ordem, e cabe na folha.
+    #[test]
+    fn reading_pages_cover_the_document() {
+        let s: String = (0..120).map(|i| match i % 6 {
+            0 => format!("## Título {i}\n\n"),
+            1 => format!("```rust\n{}```\n\n", "let x = 1;\n".repeat(i)),
+            2 => format!("| a | b |\n|--|--|\n{}\n", "| um | dois |\n".repeat(i % 30)),
+            3 => "> citação longa ".repeat(i) + "\n\n",
+            _ => format!("Texto {i} {}\n\n", "com muitas palavras ".repeat(i * 2)),
+        }).collect();
+        let g = Arc::new(crate::md::parse(&s));
+        for landscape in [false, true] {
+            let mut p = Press::new(Opts { landscape, ..Default::default() }, 100.0);
+            let doc = Paper::Page(g.clone(), None);
+            let pages = p.paginate(&doc, &AtomicBool::new(false));
+            assert!(pages.len() > 10 && pages.windows(2).all(|w| w[0] < w[1]));
+            let high = p.opts.body().height();
+            for (n, a) in pages.iter().enumerate() {
+                let end = pages.get(n + 1).copied().unwrap_or((g.leaves.len(), 0));
+                let (mut y, mut i, mut k) = (0.0, a.0, a.1);
+                while (i, k) < end {
+                    let (l, cuts) = p.lay(&g, &None, i);
+                    let to = if end.0 == i { cuts[end.1] } else { l.h };
+                    y += to - if y == 0.0 && k == 0 { l.top() } else { cuts[k] };
+                    (i, k) = (i + 1, 0);
+                }
+                assert!(y <= high + 0.5, "página {n}: {y} de {high}");
+                let title = |i: usize| matches!(g.leaves[i].body, Body::Text { level: 1.., .. });
+                assert!(end.1 > 0 || end.0 == g.leaves.len() || !title(end.0 - 1), "título sozinho no fim da página {n}");
+            }
+            let (w, h, px) = p.page(&doc, &pages, "a.md", 2);
+            let m = (p.opts.margin * MM * p.ppp) as usize - 3;
+            assert!((0..h).all(|y| (0..m).all(|x| px[y * w + x] & 255 > 128 && px[y * w + w - 1 - x] & 255 > 128)));
+            if let Ok(d) = std::env::var("FITXT_PREVIA") {
+                filume_core::Image::from_rgba(w as u32, h as u32, &rgba(&px)).unwrap().save(std::path::Path::new(&format!("{d}/leitura-{landscape}.png")), filume_core::ImageFormat::Png, 0).unwrap();
             }
         }
     }

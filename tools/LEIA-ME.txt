@@ -638,6 +638,20 @@ FITXT (TEXTOS, CÓDIGO E DADOS)
     * JSON e XML: Alt+Shift+F põe em ordem; "Compactar" deixa numa linha.
       Só espaços e quebras mudam. Se houver erro, o texto fica como está e o
       cursor vai até o lugar.
+  Markdown: abre pronto para ler. Ctrl+E alterna entre leitura e código, e
+    Ctrl+Shift+E mostra os dois lado a lado, rolando juntos. Os três botões no
+    alto fazem o mesmo; em Opções você escolhe em qual deles abrir.
+    * Tabelas, listas de tarefas, notas de rodapé, avisos do GitHub, código
+      com cores e imagens da pasta do documento. Clicar no quadradinho de uma
+      tarefa marca ou desmarca no próprio arquivo (Ctrl+Z desfaz).
+    * O sumário mostra os títulos e a seção em que você está.
+    * Localizar, selecionar, copiar e imprimir valem para o texto formatado.
+    * Exportar em PDF, Word ou HTML fica no menu Arquivo e usa o FiTo. Vai o
+      texto que está na tela, mesmo sem salvar, com as imagens dentro.
+    * Nada é buscado na internet: imagem de fora aparece só com o nome.
+      Páginas abrem no navegador quando você clica; arquivos abrem só no app
+      do FiLume que cuida deles, e programas nunca são executados. Endereços
+      de rede (\\servidor) são recusados.
   Codificação e fim de linha: aparecem no rodapé e são mantidos ao salvar
     (UTF-8, UTF-8 com BOM, UTF-16, ANSI; Windows, Unix ou Mac antigo).
     Clique neles para trocar. Se as letras aparecerem erradas, use "Reabrir
@@ -666,7 +680,9 @@ FITXT (TEXTOS, CÓDIGO E DADOS)
       letras nem inverter a direção; emoji aparece sem cor. O arquivo é
       salvo intacto.
     * CSS dentro de uma página HTML aparece sem cor.
-    * Leitura de Markdown e tabela para CSV ainda virão.
+    * Markdown: leitura até 16 MB; fórmulas ($x$) e diagramas aparecem como
+      código; imagens em PNG, JPEG, GIF (parado), WebP e BMP.
+    * Tabela para CSV ainda virá.
   O FiTXT não usa a placa de vídeo, para abrir mais rápido. Por isso o fundo
   da janela é sempre sólido, sem Mica nem Acrílico.
 
@@ -708,7 +724,9 @@ FITO (CONVERSOR DE ARQUIVOS)
                e salvas em UTF-8).
     Texto      Markdown, HTML e TXT para PDF, Word (DOCX), HTML, Markdown,
                RTF ou TXT. Títulos, negrito/itálico, listas (inclusive de
-               tarefas), citações, código, tabelas e links são mantidos.
+               tarefas), citações, código, tabelas e links são mantidos. Imagens
+               vão junto se já estiverem dentro do texto; pelo FiTXT, as
+               da pasta do documento também vão.
                O PDF usa as fontes padrão do PDF: letras fora do alfabeto
                latino (chinês, emojis) viram "?" e o aviso diz quantas;
                para mantê-las, converta para DOCX. TXT em ANSI antigo

@@ -5,11 +5,22 @@ use crate::doc::Loader;
 use crate::draft::Draft;
 use crate::hl::{self, Highlighter};
 use crate::lang::{self, Lang};
+use crate::md;
+use crate::read::Reader;
 use crate::save::{self, Format, Stamp};
 use crate::view::View;
 use encoding_rs::Encoding;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+
+/// Como um Markdown aparece.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Mode {
+    #[default]
+    Code,
+    Split,
+    Read,
+}
 
 pub struct Saving {
     path: PathBuf,
@@ -47,6 +58,15 @@ pub struct Tab {
     /// A pessoa escolheu a linguagem ou o recuo; não detectar mais.
     lang_set: bool,
     unit_set: bool,
+    /// Escolha para esta aba; o que vale é `mode()`.
+    pub mode: Option<Mode>,
+    pub reader: Reader,
+    /// Na divisão, a leitura foi a última área usada.
+    pub in_reader: bool,
+    /// Lado a lado: linha do editor no último quadro e se quem a mudou fomos nós.
+    pub sync: Option<(f64, bool)>,
+    /// Seção a abrir assim que a leitura estiver pronta.
+    pub anchor: Option<String>,
 }
 
 pub enum Saved {
@@ -86,6 +106,11 @@ impl Tab {
             lang: None,
             lang_set: false,
             unit_set: false,
+            mode: None,
+            reader: Reader::default(),
+            in_reader: false,
+            sync: None,
+            anchor: None,
         }
     }
 
@@ -111,6 +136,48 @@ impl Tab {
         t.recovered = true;
         t.detect();
         t
+    }
+
+    pub fn is_md(&self) -> bool {
+        self.lang.is_some_and(|l| l.id == "markdown")
+    }
+
+    pub fn mode(&self) -> Mode {
+        if self.is_md() && self.error.is_none() && self.buf.text().len_bytes() <= md::MAX { self.mode.unwrap_or_default() } else { Mode::Code }
+    }
+
+    /// Troca de modo sem perder o lugar no texto.
+    pub fn set_mode(&mut self, m: Mode) {
+        let old = self.mode();
+        self.mode = Some(m);
+        self.sync = None;
+        if m == old {
+            return;
+        }
+        self.in_reader = m == Mode::Read;
+        if old == Mode::Code {
+            let (l, end) = self.view.line();
+            if end { self.reader.go_end() } else { self.reader.go_line(l) }
+        } else if old == Mode::Read {
+            let (l, end) = self.reader.line();
+            if end { self.view.go_end() } else { self.view.go_line(l) }
+        }
+    }
+
+    /// Marca ou desmarca a tarefa cujo `[ ]` começa no byte `at`.
+    pub fn check_task(&mut self, at: usize, on: bool) -> bool {
+        let t = self.buf.text();
+        if self.lock.is_some() || self.reader.rev() != self.buf.rev() || at >= t.len_bytes() {
+            return false;
+        }
+        let c = t.byte_to_char(at) + 1;
+        if !matches!(t.get_char(c), Some(' ' | 'x' | 'X')) {
+            return false;
+        }
+        let sel = self.buf.sel;
+        self.buf.replace(c..c + 1, if on { "x" } else { " " }, crate::buffer::Kind::Other);
+        self.buf.select(sel);
+        true
     }
 
     /// Lê de novo do disco, com outra codificação se for pedida.

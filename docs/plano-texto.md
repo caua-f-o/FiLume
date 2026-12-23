@@ -95,7 +95,7 @@ Como chegar lá:
 - **T0, prova de velocidade:** janela mínima que abre e rola um TXT e mostra o tempo de abertura. O autor roda no Windows; o número confirma ou corrige as metas.
 - **T1, bloco de notas:** edição, desfazer, localizar/substituir, codificações, salvar seguro, abas, rascunho, impressão, central e associação.
 - **T2, código (feita):** cores, números de linha, dobra, pares, recuo, comentar, vários cursores, formatar JSON/XML.
-- **T3, Markdown:** leitura e lado a lado, tabelas, listas de tarefas, sumário; exportar PDF/DOCX/HTML pelo FiTo.
+- **T3, Markdown (feita):** leitura e lado a lado, tabelas, listas de tarefas, sumário; exportar PDF/DOCX/HTML pelo FiTo.
 - **T4, arquivos grandes e dados:** modo por partes, acompanhar log, filtrar linhas, tabela CSV de leitura.
 - **T5, extras:** pasta lateral, buscar na pasta, comparar, corretor.
 
@@ -168,3 +168,17 @@ Feita. Cores e dobras vêm da Lexilla 5.6.0 (`core/third_party/lexilla`, 27 anal
 - Barra de rolagem: arrastar a barra também iniciava seleção de texto. Corrigido, com teste (`scroll_bar_never_selects`).
 - Comparação com Geany e Mousepad, com os mesmos gestos: barra de rolagem idêntica em todos os casos; teclado ao acaso com o mesmo resultado que o Geany, fora a tecla Tab (ele converte o recuo de espaços existente em tabulação).
 - Medido no Linux: 100 KB na tela em 32 ms (TXT) e 35 ms (código), 30 MB de código em cerca de 60 ms; 6 a 8 ms de processador por tecla. No Windows ainda não foi medida.
+
+## T3: Markdown
+
+Feita. `md.rs` transforma o texto (pulldown-cmark 0.13, a mesma do FiTo) numa lista plana de folhas: parágrafo, trecho de código, linha de tabela, régua e imagem. `read.rs` diagrama só o que está na tela, com altura guardada por conteúdo; a posição é "folha + distância", então nada salta quando uma altura muda. Localizar, selecionar e copiar usam o texto corrido da página (`Page::plain`).
+
+- Modos por aba: código, lado a lado (rolagem sincronizada nos dois sentidos) e leitura. Até 256 KB a página é montada no próprio quadro; acima disso, em segundo plano; limite de 16 MB.
+- Segurança: nada vem da internet; `read::local` recusa caminhos de rede, esquemas e raízes; nenhum arquivo é executado, só abre no app do FiLume do tipo dele.
+- Exportar: `export.rs` chama o `FiTo.exe` instalado como trabalhador isolado. As imagens locais vão embutidas (`data:`), regravadas sem metadados, e o conversor continua sem ler outros arquivos.
+- FiTo: Markdown passou a levar imagens embutidas para PDF, DOCX, HTML, RTF e MD, e a entender notas de rodapé, avisos, metadados do início e HTML.
+- Impressão: na leitura sai a página formatada; cortes de página não partem linhas nem deixam título sozinho no pé.
+- Comparação com o cmark-gfm (o leitor do GitHub) em 1.406 arquivos `.md` de bibliotecas: mesmas palavras em 1.188, média de 99,9%. O que difere é a ordem das notas e o nome das imagens.
+- Bug da T2 achado aqui: um clique muito rápido no número da linha era ignorado (aperto e soltura no mesmo quadro). Corrigido, com teste.
+- Medido no Linux: abre em cerca de 25 ms, igual à T2 (o de 10 MB, em 46 ms, com a leitura montada logo depois); 30 a 85 ms de processador por tecla no lado a lado, incluindo o redesenho. No Windows ainda não foi medida.
+- Limites: fórmulas e diagramas aparecem como código; SVG aparece só com o nome.
