@@ -194,3 +194,16 @@ Feita.
 - Conferido na tela: tabela ordenada por número e por data e copiada igual ao leitor de CSV do Python (5.000 registros); acompanhar com acréscimo, recomeço e troca de arquivo; por partes, com limite reduzido, linha a linha contra o original.
 - Medido no Linux: 1,1 GB (16 milhões de linhas) na tela em 42 ms, com 68 MB de memória; filtrar esse arquivo leva cerca de 5 s (1,7 milhão de linhas, 302 MB de memória) e localizar, cerca de 2 s; CSV de um milhão de registros em 43 ms. No Windows ainda não foi medida.
 - Limites: sem edição, cores nem tabela acima de 1 GB; seleção até a janela carregada; imprimir um CSV imprime o texto.
+
+## T5: extras
+
+Feita.
+
+- `side.rs` e `grep.rs`: a pasta é listada só quando aberta; a busca usa de 2 a 6 linhas de execução e lê o texto não salvo das abas. Conferida com o `grep` em 43 mil arquivos (1 GB): as mesmas linhas, em 0,4 s com os arquivos já em memória.
+- `diff.rs`: imara-diff (Histogram para linhas, Myers para palavras) no lugar da similar prevista, por ser mais rápida em arquivos grandes. Mesmas contagens do `diff` em 300 mil linhas (23 MB), em 0,24 s. Só mostra, não mescla.
+- `spell.rs`: spellbook 0.4, com os dicionários VERO e SCOWL (`tools/fetch_spell.sh`, com soma conferida) no módulo `engine-spell`. Só as linhas da tela são conferidas; as sugestões saem em segundo plano, com as que soam parecido na frente.
+- A pasta aberta é relida a cada 3 s com a janela em foco, em vez de usar a `notify`: funciona igual em pastas de rede e não deixa nada rodando.
+- Testes: `FITXT_PASTA`, `FITXT_COMPARAR` e `FILUME_SPELL` respondem aos diálogos e apontam os dicionários; `FITXT_GREP` e `FITXT_DIFF` medem.
+- Corretor conferido com o Hunspell 1.7 e o mesmo dicionário em 16.535 palavras (6.549 erradas): respostas idênticas.
+- Medido no Linux: a abertura continua igual à da T4 (cerca de 44 ms; 1,1 GB em 39 ms, com 68 MB de memória). Comparar dois arquivos de 23 MB usa 144 MB.
+- No Windows ainda não foi testada.

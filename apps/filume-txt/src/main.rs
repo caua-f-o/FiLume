@@ -9,12 +9,14 @@ mod assoc;
 mod big;
 mod buffer;
 mod clock;
+mod diff;
 mod doc;
 mod draft;
 mod export;
 mod filter;
 mod fonts;
 mod format;
+mod grep;
 mod hl;
 mod lang;
 mod md;
@@ -23,7 +25,9 @@ mod raster;
 mod read;
 mod save;
 mod search;
+mod side;
 mod soft;
+mod spell;
 mod tab;
 mod table;
 mod tail;
@@ -36,9 +40,10 @@ use filume_ui::widgets::{self, BtnKind};
 use filume_ui::{chrome, icons, instance, options, panel, theme, theme::font, theme::font_semibold, Toasts};
 use save::{Format, Stamp};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tab::{Mode, Saved, Tab};
+use tab::{Jump, Mode, Saved, Tab};
 
 const APP_ID: &str = "filume.text";
 const SIZES: std::ops::RangeInclusive<f32> = 8.0..=48.0;
@@ -106,6 +111,15 @@ enum Cmd {
     Follow,
     /// Só as linhas (ou os registros) que contêm a busca.
     Only,
+    /// Mostrar ou esconder a pasta lateral.
+    Side,
+    OpenFolder,
+    FindIn,
+    Compare,
+    NextDiff,
+    PrevDiff,
+    /// Próxima palavra errada.
+    Spell,
 }
 
 const CTRL: Modifiers = Modifiers::COMMAND;
@@ -125,6 +139,11 @@ const KEYS: &[(Modifiers, Key, Cmd)] = &[
     (CTRL_SHIFT, Key::CloseCurlyBracket, Cmd::Unfold),
     (ALT_SHIFT, Key::F, Cmd::Format),
     (CTRL_SHIFT, Key::E, Cmd::Split),
+    (CTRL_SHIFT, Key::F, Cmd::FindIn),
+    (CTRL, Key::B, Cmd::Side),
+    (Modifiers::ALT, Key::ArrowDown, Cmd::NextDiff),
+    (Modifiers::ALT, Key::ArrowUp, Cmd::PrevDiff),
+    (Modifiers::NONE, Key::F7, Cmd::Spell),
     (CTRL, Key::E, Cmd::Read),
     (CTRL, Key::L, Cmd::Only),
     (CTRL, Key::D, Cmd::AddNext),
@@ -162,6 +181,15 @@ enum Dialog {
     Exported(PathBuf, Vec<String>),
     /// O FiTo não está instalado.
     NeedFito,
+    /// Com o que comparar esta aba.
+    Compare(u64),
+}
+
+/// O outro lado da comparação.
+enum Other {
+    Tab(u64),
+    Disk,
+    Pick,
 }
 
 struct PrintDlg {
@@ -207,9 +235,16 @@ struct Prefs {
     table: bool,
     toc: bool,
     split: f32,
+    /// Idioma do corretor; vazio é desligado.
+    spell: String,
 }
 
 struct App {
+    side: side::Side,
+    spell: Option<Rc<spell::Spell>>,
+    /// Download dos dicionários, e o idioma a ligar depois.
+    installer: filume_ui::modules_ui::Installer,
+    spell_next: String,
     tabs: Vec<Tab>,
     cur: usize,
     next_id: u64,
@@ -242,9 +277,13 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 impl App {
-    fn new(loaders: Vec<doc::Loader>, primary: bool) -> App {
+    fn new(loaders: Vec<doc::Loader>, folder: Option<PathBuf>, primary: bool) -> App {
         let get = core::settings::get;
         let mut a = App {
+            side: Default::default(),
+            spell: None,
+            installer: Default::default(),
+            spell_next: String::new(),
             tabs: vec![],
             cur: 0,
             next_id: 1,
@@ -262,6 +301,7 @@ impl App {
                 table: core::settings::get_bool("txt.csv.table", true),
                 toc: core::settings::get_bool("txt.md.toc", true),
                 split: 0.5,
+                spell: get("txt.spell").unwrap_or_default(),
             },
             find: Find::default(),
             dialog: None,
@@ -290,7 +330,235 @@ impl App {
             a.blank();
         }
         a.cur = a.tabs.len() - 1;
+        if let Some(d) = folder {
+            a.set_folder(d);
+        }
         a
+    }
+
+    fn set_folder(&mut self, d: PathBuf) {
+        let _ = core::settings::set("txt.folder", &d.to_string_lossy());
+        self.side.set_root(d);
+        self.side.open = true;
+    }
+
+    fn pick_folder(&mut self) {
+        let d = std::env::var_os("FITXT_PASTA").map(PathBuf::from).or_else(|| {
+            let mut d = rfd::FileDialog::new().set_title("Abrir pasta");
+            if let Some(p) = self.side.root.as_deref().or(self.tabs[self.cur].path.as_ref().and_then(|p| p.parent())) {
+                d = d.set_directory(p);
+            }
+            d.pick_folder()
+        });
+        if let Some(d) = d {
+            self.set_folder(d);
+        }
+    }
+
+    /// Mostra a pasta lateral, já com uma pasta: a do arquivo ou a última.
+    fn open_side(&mut self, page: side::Page) {
+        (self.side.open, self.side.page) = (true, page);
+        if self.side.root.is_none() {
+            match self.tabs[self.cur].path.clone() {
+                Some(p) => self.side.reveal(&p),
+                None => {
+                    if let Some(d) = core::settings::get("txt.folder").map(PathBuf::from).filter(|d| d.is_dir()) {
+                        self.side.set_root(d);
+                    }
+                }
+            }
+        }
+    }
+
+    fn side_panel(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let now = self.tabs[self.cur].path.clone();
+        let Some(a) = self.side.show(ui, now.as_deref()) else { return };
+        match a {
+            side::Act::Close => self.side.open = false,
+            side::Act::Pick => self.pick_folder(),
+            side::Act::Open(p) => {
+                self.open_any(&ctx, p);
+            }
+            side::Act::Hit(p, h) => {
+                self.open(&ctx, p);
+                self.arrive(Jump::Bytes(h.at..h.at + h.len));
+            }
+            side::Act::Compare(p) => {
+                let id = self.tabs[self.cur].id;
+                self.compare(&ctx, id, diff::Side::file(&ctx, tab::file_name(&p), p));
+            }
+            side::Act::Reveal(p) => {
+                if let Err(e) = core::shell::reveal(&p) {
+                    self.toasts.error(format!("Não foi possível mostrar na pasta: {e}"));
+                }
+            }
+            side::Act::Copy(p) => {
+                ctx.copy_text(p.display().to_string());
+                self.toasts.success("Caminho copiado.");
+            }
+            side::Act::Search => self.search_folder(&ctx),
+        }
+    }
+
+    fn search_folder(&mut self, ctx: &egui::Context) {
+        let Some(root) = self.side.scope.clone().or(self.side.root.clone()) else { return };
+        // com alterações por salvar, vale o que está na aba
+        let open = self.tabs.iter().filter(|t| t.dirty()).filter_map(|t| Some((t.path.clone()?, t.buf.text().clone()))).collect();
+        match grep::Search::start(ctx, &root, &self.side.names, &self.side.q, open) {
+            Ok(s) => self.side.begin(s),
+            Err(e) => self.side.error = Some(format!("Não dá para buscar: {e}.")),
+        }
+    }
+
+    /// Leva a aba atual a um lugar, já ou quando ela terminar de abrir.
+    fn arrive(&mut self, j: Jump) {
+        self.find.only = false;
+        let t = &mut self.tabs[self.cur];
+        t.filter = None;
+        t.jump = Some(j);
+        t.arrive();
+    }
+
+    /// Compara a aba (à direita) com outro texto (à esquerda).
+    fn compare(&mut self, ctx: &egui::Context, id: u64, other: diff::Side) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == id) else { return };
+        if t.compare.is_some() || t.untouched() {
+            return self.toasts.info("Abra primeiro o arquivo que vai ser comparado.");
+        }
+        if t.path.is_some() && other.tab.is_none() && t.path == other.path && !t.dirty() {
+            return self.toasts.info("É o mesmo arquivo, sem alterações.");
+        }
+        let c = diff::Compare::new(other, diff::Side::tab(t.id, t.name.clone(), t.path.clone()), Default::default());
+        let id = self.id();
+        self.tabs.push(Tab::compare(id, c));
+        self.cur = self.tabs.len() - 1;
+        self.show_tab = true;
+        ctx.request_repaint();
+    }
+
+    fn compare_with(&mut self, ctx: &egui::Context, id: u64, o: Other) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == id) else { return };
+        let side = match o {
+            Other::Tab(k) => {
+                let Some(t) = self.tabs.iter().find(|t| t.id == k) else { return };
+                diff::Side::tab(t.id, t.name.clone(), t.path.clone())
+            }
+            Other::Disk => {
+                let Some(p) = t.path.clone() else { return };
+                diff::Side::file(ctx, format!("{} (no disco)", t.name), p)
+            }
+            Other::Pick => {
+                let p = std::env::var_os("FITXT_COMPARAR").map(PathBuf::from).or_else(|| {
+                    let mut d = rfd::FileDialog::new().set_title("Comparar com");
+                    if let Some(p) = t.path.as_ref().and_then(|p| p.parent()) {
+                        d = d.set_directory(p);
+                    }
+                    d.pick_file()
+                });
+                let Some(p) = p else { return };
+                diff::Side::file(ctx, tab::file_name(&p), p)
+            }
+        };
+        self.compare(ctx, id, side);
+    }
+
+    /// Os lados que são abas acompanham o que se escreve nelas.
+    fn sync_compare(&mut self, ctx: &egui::Context) {
+        let Some(mut c) = self.tabs[self.cur].compare.take() else { return };
+        for s in &mut c.sides {
+            let Some(id) = s.tab else { continue };
+            match self.tabs.iter().find(|t| t.id == id) {
+                None => s.tab = None,
+                Some(t) if t.loading() => {}
+                Some(t) if t.big.is_some() || t.buf.text().len_bytes() > diff::MAX => s.error = Some(diff::TOO_BIG.into()),
+                Some(t) if t.error.is_some() => s.error = Some("não pôde ser aberto".into()),
+                Some(t) => {
+                    s.error = None;
+                    if s.rev == 0 || !s.text.is_instance(t.buf.text()) {
+                        s.text = t.buf.text().clone();
+                        s.rev += 1;
+                    }
+                }
+            }
+        }
+        c.sync(ctx);
+        self.tabs[self.cur].compare = Some(c);
+    }
+
+    // -------------------------------------------------------- corretor
+
+    fn set_spell(&mut self, ctx: &egui::Context, lang: &str) {
+        if !lang.is_empty() && !spell::available(lang) {
+            if self.installer.busy() {
+                return;
+            }
+            self.spell_next = lang.into();
+            self.toasts.info("Buscando os dicionários do corretor…");
+            return self.installer.request_module(ctx, spell::MODULE, "Corretor ortográfico");
+        }
+        self.prefs.spell = lang.into();
+        self.spell = None;
+        let _ = core::settings::set("txt.spell", lang);
+        ctx.request_repaint();
+    }
+
+    /// Carrega os dicionários só quando há um texto em que eles valem.
+    fn sync_spell(&mut self, ctx: &egui::Context) {
+        if !self.prefs.spell.is_empty() && self.spell.is_none() && self.tabs[self.cur].prose() {
+            if spell::available(&self.prefs.spell) {
+                self.spell = Some(Rc::new(spell::Spell::start(ctx, &self.prefs.spell)));
+            } else {
+                // o componente foi removido
+                self.prefs.spell.clear();
+            }
+        }
+        if let Some(e) = self.spell.as_ref().and_then(|s| s.poll()) {
+            self.toasts.error(format!("O corretor não pôde ser aberto: {e}"));
+        }
+        self.installer.show(ctx);
+        if let Some(f) = self.installer.poll() {
+            use filume_ui::modules_ui::Finished;
+            match f {
+                Finished::Done(_) => {
+                    let l = std::mem::take(&mut self.spell_next);
+                    if spell::available(&l) {
+                        self.set_spell(ctx, &l);
+                        self.toasts.success("Corretor ligado. O botão direito numa palavra sublinhada mostra as sugestões.");
+                    }
+                }
+                Finished::Cancelled => self.toasts.info("Download cancelado."),
+                Finished::Failed(e) => self.toasts.error(e),
+            }
+        }
+    }
+
+    fn next_misspelt(&mut self, ctx: &egui::Context) {
+        if self.prefs.spell.is_empty() {
+            return self.set_spell(ctx, "pt");
+        }
+        let t = &mut self.tabs[self.cur];
+        if !t.prose() || t.filter.is_some() || !matches!(t.mode(), Mode::Code | Mode::Split) {
+            return self.toasts.info("O corretor funciona em textos e em Markdown, no modo de edição.");
+        }
+        let Some(s) = self.spell.clone().filter(|s| s.ready()) else { return };
+        if let Some(h) = &mut t.view.hl {
+            h.sync(t.buf.text(), t.buf.rev());
+            h.run(t.buf.text().len_bytes(), Duration::from_millis(500));
+        }
+        let text = t.buf.text().clone();
+        match s.next(&text, t.buf.sel.range().end, &|c| t.view.is_code(&text, c)) {
+            spell::Next::At(r) => {
+                t.buf.select(Sel { anchor: r.start, head: r.end });
+                t.view.reveal = true;
+            }
+            spell::Next::Later(c) => {
+                t.buf.select(Sel::at(c));
+                t.view.reveal = true;
+                self.toasts.info("Nenhum erro até aqui. F7 continua a partir deste ponto.");
+            }
+            spell::Next::None => self.toasts.success("Nenhum erro encontrado."),
+        }
     }
 
     fn id(&mut self) -> u64 {
@@ -307,6 +575,9 @@ impl App {
     }
 
     fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if path.is_dir() {
+            return self.set_folder(std::path::absolute(&path).unwrap_or(path));
+        }
         self.show_tab = true;
         if let Some(i) = self.tabs.iter().position(|t| t.path.as_ref().is_some_and(|p| same_file(p, &path))) {
             self.cur = i;
@@ -480,13 +751,34 @@ impl App {
                 self.cur = i;
             }
             Cmd::Reload => {
-                if self.tabs[i].dirty() {
+                if let Some(c) = &mut self.tabs[i].compare {
+                    c.reload(ctx);
+                } else if self.tabs[i].dirty() {
                     self.dialog = Some(Dialog::Reload(self.tabs[i].id));
                 } else {
                     self.tabs[i].reload(ctx, None);
                 }
             }
+            Cmd::Print if self.tabs[i].compare.is_some() => self.toasts.info("A comparação não é impressa."),
             Cmd::Print => self.open_print(),
+            Cmd::Side if self.side.open => self.side.open = false,
+            Cmd::Side => self.open_side(self.side.page),
+            Cmd::OpenFolder => self.pick_folder(),
+            Cmd::FindIn => {
+                let (r, t) = (self.found(), self.hay().1);
+                if !r.is_empty() && r.len() < 200 && t.char_to_line(r.start) == t.char_to_line(r.end) {
+                    self.side.q.text = t.slice(r).to_string();
+                }
+                self.open_side(side::Page::Search);
+                self.side.focus = true;
+            }
+            Cmd::Compare => self.dialog = Some(Dialog::Compare(self.tabs[i].id)),
+            Cmd::NextDiff | Cmd::PrevDiff => {
+                if let Some(d) = &mut self.tabs[i].compare {
+                    d.step(c == Cmd::PrevDiff);
+                }
+            }
+            Cmd::Spell => self.next_misspelt(ctx),
             Cmd::Close => self.close(ctx, i),
             Cmd::Table => self.set_mode(if table { Mode::Code } else { Mode::Table }),
             Cmd::Read if table || !self.tabs[i].is_md() && self.tabs[i].can_table() => self.set_mode(if table { Mode::Code } else { Mode::Table }),
@@ -528,6 +820,13 @@ impl App {
                 let _ = core::settings::set_bool("txt.md.toc", self.prefs.toc);
             }
             Cmd::Export(f) => self.export(ctx, f),
+            Cmd::Copy if self.tabs[i].compare.is_some() => {
+                let c = self.tabs[i].compare.as_ref().unwrap();
+                let s = c.nums(c.on).copied(&c.sides[c.on].buf);
+                if !s.is_empty() {
+                    ctx.copy_text(s);
+                }
+            }
             Cmd::Copy | Cmd::Cut => {
                 let b = self.tabs[i].shown();
                 if b.any_selected() {
@@ -586,7 +885,7 @@ impl App {
                 }
             }
             Cmd::Format | Cmd::Compact if editable => self.format(c == Cmd::Compact),
-            Cmd::Fold | Cmd::Unfold | Cmd::FoldAll | Cmd::UnfoldAll | Cmd::AddNext | Cmd::AddAll if read || table || self.tabs[i].filter.is_some() => {}
+            Cmd::Fold | Cmd::Unfold | Cmd::FoldAll | Cmd::UnfoldAll | Cmd::AddNext | Cmd::AddAll if read || table || self.tabs[i].filter.is_some() || self.tabs[i].compare.is_some() => {}
             Cmd::Fold | Cmd::Unfold => {
                 let t = &mut self.tabs[i];
                 t.view.fold_here(&mut t.buf, c == Cmd::Fold);
@@ -725,9 +1024,13 @@ impl App {
         }
         t.table.reveal(h.start);
         t.shown().select(Sel { anchor: a, head: b });
-        match &mut t.filter {
-            Some(f) => f.view.reveal = true,
-            None => t.view.reveal = true,
+        match (&mut t.filter, &mut t.compare) {
+            (_, Some(c)) => {
+                let on = c.on;
+                c.sides[on].view.reveal = true;
+            }
+            (Some(f), _) => f.view.reveal = true,
+            _ => t.view.reveal = true,
         }
     }
 
@@ -986,6 +1289,9 @@ impl App {
             }
             match self.tabs[i].poll_save() {
                 Some(Saved::Done) => {
+                    if let Some(s) = &self.spell {
+                        s.refresh();
+                    }
                     if self.tabs[i].then_close && !self.tabs[i].dirty() {
                         self.drop_tab(ctx, i);
                     }
@@ -1166,6 +1472,7 @@ impl App {
         let write = t.lock.is_none();
         let (csv, table, filtered) = (t.is_csv(), t.can_table(), t.filter.is_some());
         let follow = t.following();
+        let (diff, blank, prose, speller) = (t.compare.is_some(), t.untouched(), t.prose() && matches!(t.mode(), Mode::Code | Mode::Split), !self.prefs.spell.is_empty());
         let (edit, some, disk) = (self.editable(), if mode == Mode::Table { t.table.rows() > 0 } else if t.in_reader && mode != Mode::Code { !t.reader.sel.is_empty() } else { t.seen().any_selected() }, t.path.is_some());
         let (fold, comment) = (t.view.can_fold() && mode != Mode::Read && !filtered, edit && t.lang.is_some_and(|l| !l.line.is_empty() || l.block.is_some()));
         let data = edit && t.lang.is_none_or(|l| matches!(l.id, "json" | "xml"));
@@ -1179,14 +1486,18 @@ impl App {
             }
         };
         ui.spacing_mut().item_spacing.x = 2.0;
+        let on = self.side.open.then_some(theme::palette(&ctx).primary);
+        let side = widgets::icon_button_sized(ui, icons::SIDEBAR_SIMPLE, "Pasta lateral (Ctrl+B)", 34.0, on).clicked();
         menu(ui, "Arquivo", |ui| {
             item(ui, icons::PLUS, "Novo", "Ctrl+N", true, Cmd::New);
             item(ui, icons::FOLDER_OPEN, "Abrir…", "Ctrl+O", true, Cmd::Open);
+            item(ui, icons::FOLDER, "Abrir pasta…", "", true, Cmd::OpenFolder);
             ui.separator();
             item(ui, icons::FLOPPY_DISK, "Salvar", "Ctrl+S", write, Cmd::Save);
             item(ui, icons::FILE_EXPORT, "Salvar como…", "Ctrl+Shift+S", write, Cmd::SaveAs);
             item(ui, icons::CHECKS, "Salvar tudo", "", true, Cmd::SaveAll);
-            item(ui, icons::ARROWS_CLOCKWISE, "Recarregar do disco", "", disk, Cmd::Reload);
+            item(ui, icons::ARROWS_CLOCKWISE, "Recarregar do disco", "", disk || diff, Cmd::Reload);
+            item(ui, icons::GIT_COMPARE, "Comparar com…", "", !diff && !blank, Cmd::Compare);
             ui.separator();
             if md {
                 item(ui, icons::FILE_PDF, "Exportar em PDF…", "", t.error.is_none(), Cmd::Export("pdf"));
@@ -1209,7 +1520,10 @@ impl App {
             item(ui, icons::SEARCH, "Localizar…", "Ctrl+F", true, Cmd::Find);
             item(ui, icons::FILTER, "Só as linhas com…", "Ctrl+L", matches!(mode, Mode::Code | Mode::Table), Cmd::Only);
             item(ui, icons::REPLACE, "Substituir…", "Ctrl+H", edit, Cmd::Replace);
+            item(ui, icons::LIST_SEARCH, "Buscar na pasta…", "Ctrl+Shift+F", true, Cmd::FindIn);
             item(ui, icons::LIST_NUMBERS, "Ir para a linha…", "Ctrl+G", true, Cmd::GoTo);
+            ui.separator();
+            item(ui, icons::CHECKS, if speller { "Próximo erro de ortografia" } else { "Ligar o corretor ortográfico" }, "F7", prose, Cmd::Spell);
         });
         menu(ui, "Código", |ui| {
             let none = "\u{2003}";
@@ -1236,6 +1550,7 @@ impl App {
             if table && !md {
                 item(ui, mark(mode == Mode::Table), "Tabela", "Ctrl+E", true, Cmd::Table);
             }
+            item(ui, mark(self.side.open), "Pasta lateral", "Ctrl+B", true, Cmd::Side);
             item(ui, mark(follow), "Acompanhar o arquivo", "", disk && t.error.is_none(), Cmd::Follow);
             ui.separator();
             item(ui, mark(self.prefs.wrap), "Quebrar linhas na janela", "", true, Cmd::Wrap);
@@ -1282,6 +1597,9 @@ impl App {
         if let Some(m) = go {
             self.set_mode(m);
         }
+        if side {
+            cmd = Some(Cmd::Side);
+        }
         if let Some(c) = cmd {
             self.run(&ctx, c);
         }
@@ -1297,8 +1615,19 @@ impl App {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.spacing_mut().interact_size.y = 24.0;
         let small = |s: String| RichText::new(s).font(font(12.5)).color(p.text_muted);
-        let (mut sep, mut head) = (None, None);
+        let (mut sep, mut head, mut own) = (None, None, false);
         let table = t.mode() == Mode::Table;
+        if let Some(c) = &t.compare {
+            ui.add_space(8.0);
+            let b = &c.sides[c.on].buf;
+            let l = c.row();
+            if let Some(n) = c.line(c.on, l) {
+                ui.label(small(format!("Linha {}, coluna {}", thousands(n as usize + 1), thousands(b.sel.head - b.text().line_to_char(l) + 1))));
+                ui.label(small("· Enter abre no arquivo".into()));
+            }
+            return;
+        }
+        let (mut spelling, words) = (None, t.prose() && ui.available_width() > 760.0);
         if table {
             ui.add_space(8.0);
             let g = &t.table;
@@ -1354,8 +1683,10 @@ impl App {
             ui.label(small("·".into()));
             let n: usize = t.buf.sels().iter().map(|s| s.range().len()).sum();
             ui.label(small(if t.buf.many() { plural(t.buf.others().len() + 1, "cursor", "cursores") } else if n > 0 { format!("{} de {}", plural(n, "selecionado", "selecionados"), thousands(r.len_chars())) } else { plural(r.len_chars(), "caractere", "caracteres") }));
-            ui.label(small("·".into()));
-            ui.label(small(plural(r.len_lines(), "linha", "linhas")));
+            if ui.available_width() > 420.0 {
+                ui.label(small("·".into()));
+                ui.label(small(plural(r.len_lines(), "linha", "linhas")));
+            }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(4.0);
@@ -1435,6 +1766,28 @@ impl App {
                     }
                 });
             });
+            if words {
+                let now = self.prefs.spell.as_str();
+                let name = spell::LANGS.iter().find(|l| l.0 == now).map_or("Ortografia", |l| l.1);
+                menu_small(ui, name, "Corretor ortográfico", |ui| {
+                    ui.label(RichText::new("Corretor ortográfico").font(font_semibold(12.5)).color(p.text_muted));
+                    if choice(ui, now.is_empty(), "Desligado", true) {
+                        spelling = Some("");
+                    }
+                    for (id, name, _) in spell::LANGS {
+                        if choice(ui, now == id, name, true) {
+                            spelling = Some(id);
+                        }
+                    }
+                    if spell::own_file().is_file() {
+                        ui.separator();
+                        if widgets::menu_item(ui, icons::FILE_TEXT, "Editar o meu dicionário").clicked() {
+                            own = true;
+                            ui.close();
+                        }
+                    }
+                });
+            }
             if self.prefs.size != SIZE {
                 ui.label(small(format!("{:.0}%", self.prefs.size / SIZE * 100.0)));
             }
@@ -1462,6 +1815,12 @@ impl App {
         if let Some(e) = reopen {
             t.reload(&ctx, e);
         }
+        if let Some(l) = spelling {
+            self.set_spell(&ctx, l);
+        }
+        if own {
+            self.open(&ctx, spell::own_file());
+        }
     }
 
     /// Avisos sobre o arquivo, acima do texto.
@@ -1472,7 +1831,7 @@ impl App {
         let (icon, text) = match (t.outside, t.recovered, t.lock) {
             (Some(o), ..) => (icons::WARNING, o),
             (_, true, _) => (icons::CLOCK_COUNTER_CLOCKWISE, "Texto recuperado: o FiTXT foi interrompido antes de salvar. Confira e salve."),
-            (.., Some(l)) if t.error.is_none() && !t.loading() => (icons::LOCK, l),
+            (.., Some(l)) if t.compare.is_none() && t.error.is_none() && !t.loading() => (icons::LOCK, l),
             _ => return,
         };
         let outside = t.outside.is_some();
@@ -1480,7 +1839,7 @@ impl App {
         let follow = t.following();
         // um arquivo que só cresce costuma ser um log
         let grown = outside && !gone && !t.dirty() && t.grown;
-        let (mut reload, mut keep, mut turn) = (false, false, false);
+        let (mut reload, mut keep, mut turn, mut see) = (false, false, false, false);
         egui::Frame::new().fill(p.secondary_container).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon).font(font(17.0)).color(p.on_secondary_container));
@@ -1493,6 +1852,7 @@ impl App {
                         }
                         keep = widgets::button_small(ui, BtnKind::Text, None, "Manter o meu").clicked();
                         reload = widgets::button_small(ui, BtnKind::Filled, None, "Recarregar").clicked();
+                        see = widgets::button_small(ui, BtnKind::Text, None, "Comparar").clicked();
                     } else if outside || t.recovered {
                         keep = widgets::button_small(ui, BtnKind::Text, None, "Entendi").clicked();
                     }
@@ -1517,6 +1877,10 @@ impl App {
         }
         if turn {
             self.run(&ctx, Cmd::Follow);
+        }
+        if see {
+            let id = self.tabs[self.cur].id;
+            self.compare_with(&ctx, id, Other::Disk);
         }
     }
 
@@ -1553,6 +1917,8 @@ impl App {
                 (_, Some(g)) => view::Nums::From(g.first(), g.index.lines().unwrap_or(0)),
                 _ => view::Nums::Own,
             },
+            marks: None,
+            spell: self.spell.clone().filter(|s| s.ready() && t.prose() && t.filter.is_none()).map(|s| (s, p.danger)),
         };
         let r = self.panes(ui, &p, &look, &hits);
         let t = &self.tabs[self.cur];
@@ -1566,6 +1932,12 @@ impl App {
                     l => l.unwrap_or_default(),
                 };
                 self.toasts.info(l);
+            }
+        }
+        if let (Some(w), Some(s)) = (&r.learn, &self.spell) {
+            match s.add(w) {
+                Ok(()) => self.toasts.success(format!("\"{w}\" está no seu dicionário.")),
+                Err(e) => self.toasts.error(format!("Não foi possível guardar a palavra: {}", io_text(&e))),
             }
         }
         if r.zoom > 0.0 {
@@ -1586,6 +1958,21 @@ impl App {
         let t = &mut self.tabs[self.cur];
         let mode = t.mode();
         let id = t.id;
+        if let Some(c) = &mut t.compare {
+            let (r, a) = ui.push_id(id, |ui| c.show(ui, p, look, hits)).inner;
+            if let Some(diff::Act::Open(k, line)) = a {
+                let (tab, path) = (c.sides[k].tab, c.sides[k].path.clone());
+                match (tab.and_then(|n| self.tabs.iter().position(|t| t.id == n)), path) {
+                    (Some(i), _) => self.cur = i,
+                    (_, Some(f)) => self.open(&ctx, f),
+                    _ => return r,
+                }
+                self.show_tab = true;
+                self.arrive(Jump::Line(line));
+                ctx.request_repaint();
+            }
+            return r;
+        }
         if mode == Mode::Table {
             t.table.sync(&ctx, t.buf.text(), t.buf.rev(), &t.name);
             let l = table::Look { p, sel: look.sel, hit: look.hit, muted: look.muted, size: look.size, active: look.active };
@@ -1749,26 +2136,33 @@ impl App {
         let Some(p) = read::local(dir.as_deref(), link) else {
             return fail(self, format!("Por segurança, este endereço não é aberto: {}", link.chars().take(120).collect::<String>()));
         };
+        if self.open_any(ctx, p) {
+            self.tabs[self.cur].anchor = link.split_once('#').and_then(|a| read::decode(a.1));
+        }
+    }
+
+    /// Texto abre aqui (`true`); o resto, no app do FiLume que cuida dele.
+    fn open_any(&mut self, ctx: &egui::Context, p: PathBuf) -> bool {
+        let r = self.try_open(ctx, p);
+        r.unwrap_or_else(|e| {
+            self.toasts.warning(e);
+            false
+        })
+    }
+
+    fn try_open(&mut self, ctx: &egui::Context, p: PathBuf) -> Result<bool, String> {
         let name = tab::file_name(&p);
         if !p.is_file() {
-            return fail(self, format!("Não foi encontrado: {}", p.display()));
+            return Err(format!("Não foi encontrado: {}", p.display()));
         }
-        let info = match core::detect(&p) {
-            Ok(i) => i,
-            Err(e) => return fail(self, format!("Não foi possível abrir {name}: {e}")),
-        };
+        let info = core::detect(&p).map_err(|e| format!("Não foi possível abrir {name}: {e}"))?;
         if info.kind == core::Kind::Text {
             self.open(ctx, p);
-            self.tabs[self.cur].anchor = link.split_once('#').and_then(|a| read::decode(a.1));
-            return;
+            return Ok(true);
         }
         match core::route(&info).target() {
-            Some(a) => {
-                if let Err(e) = core::launch_app(&a.id, &[p]) {
-                    fail(self, format!("Não foi possível abrir {name}: {e}"));
-                }
-            }
-            None => fail(self, format!("Nenhum app do FiLume abre {name}. O arquivo está em {}", p.parent().unwrap_or(&p).display())),
+            Some(a) => core::launch_app(&a.id, &[p]).map(|_| false).map_err(|e| format!("Não foi possível abrir {name}: {e}")),
+            None => Err(format!("Nenhum app do FiLume abre {name}. O arquivo está em {}", p.parent().unwrap_or(&p).display())),
         }
     }
 
@@ -1895,7 +2289,7 @@ impl App {
             }
             Dialog::GoTo(mut s) => {
                 let far = self.tabs[self.cur].big.as_ref().map(|g| g.index.lines());
-                let total = far.map_or(self.tabs[self.cur].buf.text().len_lines(), |n| n.unwrap_or(0) as usize);
+                let total = far.map_or(self.tabs[self.cur].compare.as_ref().map_or(self.tabs[self.cur].buf.text().len_lines(), |c| c.sides[c.on].text.len_lines()), |n| n.unwrap_or(0) as usize);
                 let hint = if total == 0 { "As linhas ainda estão sendo contadas".to_string() } else { format!("De 1 a {}", thousands(total)) };
                 let (mut go, mut close) = (false, false);
                 let m = modal(ctx, 340.0, |ui| {
@@ -1918,6 +2312,9 @@ impl App {
                         self.find.only = false;
                         let t = &mut self.tabs[self.cur];
                         t.filter = None;
+                        if let Some(c) = &mut t.compare {
+                            return c.go(n.max(1) as u64 - 1);
+                        }
                         if let Some(g) = &t.big {
                             let n = if total == 0 { n } else { n.min(total) };
                             match g.index.offset(&g.src, n.max(1) as u64 - 1) {
@@ -1967,6 +2364,41 @@ impl App {
                 Answer::Wait => self.dialog = Some(d),
                 _ => {}
             },
+            Dialog::Compare(id) => {
+                let Some(t) = self.tabs.iter().find(|t| t.id == id) else { return };
+                let p = theme::palette(ctx);
+                let (mut pick, mut close) = (None, false);
+                let out = modal(ctx, 460.0, |ui| {
+                    widgets::dialog_title(ui, &format!("Comparar \"{}\" com", t.name), Some("O texto escolhido fica à esquerda e este, à direita."));
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 260.0).max(120.0)).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let mut row = |ui: &mut Ui, icon: &str, label: &str, sub: &str, o: Other| {
+                            let mut job = egui::text::LayoutJob::simple_singleline(format!("{icon}   {label}"), font(14.0), p.text);
+                            job.append(sub, 10.0, egui::TextFormat { font_id: font(12.0), color: p.text_muted, ..Default::default() });
+                            job.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width() - 16.0);
+                            let w = ui.available_width();
+                            if ui.add(egui::Button::new(job).frame(false).min_size(vec2(w, 36.0))).clicked() {
+                                pick = Some(o);
+                            }
+                        };
+                        if t.dirty() && t.path.is_some() || t.outside.is_some() {
+                            row(ui, icons::FLOPPY_DISK, "O que está salvo no disco", "", Other::Disk);
+                        }
+                        for o in self.tabs.iter().filter(|o| o.id != id && o.compare.is_none() && o.error.is_none() && !o.untouched()) {
+                            let dir = o.path.as_ref().and_then(|p| p.parent()).map(|d| d.display().to_string()).unwrap_or_default();
+                            row(ui, icons::FILE_TEXT, &o.name, &dir, Other::Tab(o.id));
+                        }
+                        row(ui, icons::FOLDER_OPEN, "Escolher outro arquivo…", "", Other::Pick);
+                    });
+                    widgets::dialog_actions(ui, |ui| close = widgets::button(ui, BtnKind::Text, None, "Cancelar").clicked());
+                });
+                match pick {
+                    Some(o) => self.compare_with(ctx, id, o),
+                    None if out || close => {}
+                    None => self.dialog = Some(d),
+                }
+            }
             Dialog::Print(mut d) => {
                 if !self.print_dialog(ctx, &mut d) {
                     self.dialog = Some(Dialog::Print(d));
@@ -2142,6 +2574,7 @@ impl App {
         let mut md = self.prefs.md;
         let mut csv = self.prefs.table;
         let (mut set, mut settings) = (None, false);
+        let (speller, mut spelling) = (self.prefs.spell.clone(), None);
         options::show(ctx, &mut open, assoc::APP, |ui| {
             let head = |ui: &mut Ui, s: &str| {
                 ui.label(RichText::new(s).font(font_semibold(13.0)).color(p.primary));
@@ -2155,6 +2588,19 @@ impl App {
                 widgets::switch(ui, &mut numbers);
             });
             options::option_row(ui, "Tamanho da letra", "Também com Ctrl e a roda do mouse", |ui| stepper(ui, &mut size, 1.0, SIZES, ""));
+            let label = spell::LANGS.iter().find(|l| l.0 == speller).map_or("Desligado", |l| l.1);
+            options::option_row(ui, "Corretor ortográfico", "Em textos e Markdown. Tudo é conferido no seu computador", |ui| {
+                menu_small(ui, label, "Idioma do corretor", |ui| {
+                    if choice(ui, speller.is_empty(), "Desligado", true) {
+                        spelling = Some("");
+                    }
+                    for (id, name, _) in spell::LANGS {
+                        if choice(ui, speller == id, name, true) {
+                            spelling = Some(id);
+                        }
+                    }
+                });
+            });
             ui.add_space(10.0);
             head(ui, "Código");
             options::option_row(ui, "Cores por linguagem", "Reconhece pelo nome do arquivo; dá para trocar no rodapé", |ui| {
@@ -2234,6 +2680,9 @@ impl App {
             }
         }
         self.options_open = open;
+        if let Some(l) = spelling {
+            self.set_spell(ctx, l);
+        }
     }
 }
 
@@ -2471,6 +2920,10 @@ impl soft::SoftApp for App {
                 self.open(ctx, p);
             }
         }
+        self.side.poll();
+        self.tabs[self.cur].arrive();
+        self.sync_compare(ctx);
+        self.sync_spell(ctx);
         if self.dialog.is_none() && !self.options_open {
             let cmds: Vec<Cmd> = ctx.input_mut(|i| KEYS.iter().filter(|k| i.consume_shortcut(&KeyboardShortcut::new(k.0, k.1))).map(|k| k.2).collect());
             // Alt+Shift+F também chega como a letra "F"
@@ -2517,6 +2970,19 @@ impl soft::SoftApp for App {
             egui::TopBottomPanel::top("localizar").show_separator_line(false).frame(clear.inner_margin(m(12, 10, 2, 8))).show(ctx, |ui| self.find_bar(ui));
         }
         egui::TopBottomPanel::bottom("rodape").exact_height(32.0).show_separator_line(false).frame(clear.inner_margin(m(8, 8, 0, 4))).show(ctx, |ui| ui.horizontal_centered(|ui| self.status(ui)));
+        if self.side.open {
+            let most = (ctx.content_rect().width() * 0.5).max(200.0);
+            egui::SidePanel::left("pasta")
+                .resizable(true)
+                .default_width(270.0)
+                .width_range(200.0..=most)
+                .show_separator_line(false)
+                .frame(clear.inner_margin(m(10, 4, 0, 4)))
+                .show(ctx, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    self.side_panel(ui)
+                });
+        }
         egui::CentralPanel::default().frame(clear.inner_margin(m(10, 10, 0, 2))).show(ctx, |ui| {
             egui::Frame::new().fill(p.layer).corner_radius(CornerRadius::same(18)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
@@ -2534,7 +3000,8 @@ fn main() {
     clock::start();
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(|a| std::path::absolute(&a).unwrap_or_else(|_| a.into())).collect();
     // arquivos e fontes são lidos enquanto o sistema cria a janela
-    let loaders: Vec<_> = files.iter().cloned().map(|p| doc::Loader::start(p, None)).collect();
+    let folder = files.iter().find(|p| p.is_dir()).cloned();
+    let loaders: Vec<_> = files.iter().filter(|p| !p.is_dir()).cloned().map(|p| doc::Loader::start(p, None)).collect();
     let fonts = std::thread::spawn(fonts::current);
     let role = instance::elect("fitxt", &files);
     if matches!(role, instance::Role::Forwarded) {
@@ -2560,7 +3027,7 @@ fn main() {
         use raw_window_handle::HasWindowHandle;
         chrome::attach_window(ctx, window.window_handle().ok());
         instance::attach(ctx);
-        let app = App::new(loaders, primary);
+        let app = App::new(loaders, folder, primary);
         for t in &app.tabs {
             t.attach(ctx);
         }

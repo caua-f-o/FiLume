@@ -79,6 +79,8 @@ Instalados pela central (cartões em Apps):
                     de download, ~530 MB instalado): o FiTo oferece
                     baixar quando entra um documento do Word ou do
                     PowerPoint na fila.
+  engines\spell\    Dicionários do corretor ortográfico do FiTXT (português do
+                    Brasil e inglês). Opcional (~1,5 MB de download).
   fonts\           Fontes de métricas compatíveis do editor de texto do FiPDF.
   data\             Criada no primeiro uso: configurações, recentes e
                     downloads em andamento (modo portátil). Se a pasta não
@@ -676,6 +678,40 @@ FITXT (TEXTOS, CÓDIGO E DADOS)
   Arquivos acima de 1 GB: abrem na hora e são lidos do disco por partes, só
     para leitura. Rolar, ir para a linha, localizar, filtrar e acompanhar
     valem para o arquivo inteiro.
+  Pasta lateral: Ctrl+B, ou o primeiro botão do alto, mostra a pasta do
+    arquivo ao lado do texto. "Abrir pasta…", no menu Arquivo, escolhe outra;
+    também dá para soltar uma pasta na janela. O botão direito compara com o
+    arquivo aberto, busca só naquela pasta ou mostra no Explorador.
+  Buscar na pasta: Ctrl+Shift+F procura em todos os arquivos de texto da
+    pasta e das subpastas. Clique no resultado para abrir já no lugar.
+    * O que ainda não foi salvo nas abas entra na busca.
+    * Em "arquivos" dá para limitar: *.txt; *.md, ou !*.log para tirar.
+    * Ficam de fora: arquivos que não são texto, acima de 256 MB ou que só
+      existem na nuvem (OneDrive), e pastas internas de programas (.git,
+      node_modules). Os que ficaram de fora são contados na tela.
+    * Mostra até 2.000 resultados por arquivo e 50.000 no total.
+  Comparar: "Comparar com…", no menu Arquivo, põe dois textos lado a lado:
+    com outra aba, com outro arquivo ou com o que está salvo no disco.
+    * As linhas mudadas mostram quais palavras mudaram. Alt+seta para baixo e
+      Alt+seta para cima passam pelas diferenças; Enter abre a linha no
+      arquivo.
+    * "Só as diferenças" esconde o que é igual. Dá para ignorar espaços e
+      maiúsculas, e trocar os lados.
+    * Se você editar uma das abas, a comparação se atualiza.
+    * A comparação só mostra: nada é copiado de um lado para o outro. Até
+      64 MB por lado.
+  Ortografia: em Opções, no menu Exibir ou com F7. Português do Brasil,
+    inglês ou os dois juntos. As palavras que não estão no dicionário ficam
+    sublinhadas; o botão direito traz sugestões e "Adicionar ao meu
+    dicionário"; F7 vai para a próxima.
+    * Vale para texto e Markdown, sem marcar código, endereços e siglas.
+      Em código, CSV e .log não aparece.
+    * Começa desligada. Os dicionários vêm no pacote completo; se faltarem, o
+      FiTXT oferece baixar (cerca de 1,5 MB). O texto nunca sai do computador.
+    * O seu dicionário fica em data\fitxt-dicionario.txt, uma palavra por
+      linha.
+    * Confere palavra por palavra: não aponta erro de concordância, vírgula
+      ou crase.
   Codificação e fim de linha: aparecem no rodapé e são mantidos ao salvar
     (UTF-8, UTF-8 com BOM, UTF-16, ANSI; Windows, Unix ou Mac antigo).
     Clique neles para trocar. Se as letras aparecerem erradas, use "Reabrir
@@ -1375,9 +1411,13 @@ LICENÇAS DE TERCEIROS (pasta licenses\)
   lista completa em Rust-crates-LICENCAS.txt), entre eles os do
   FiTo: calamine, rust_xlsxwriter, quick-xml, pulldown-cmark,
   zip, sevenz-rust2, lzma-rust2, tar, flate2, bzip2/libbz2-rs-sys
-  e os do FiTXT: ropey, softbuffer, chardetng, encoding_rs, regex
+  e os do FiTXT: ropey, softbuffer, chardetng, encoding_rs, regex,
+  imara-diff e spellbook (MPL-2.0)
   · libwebp (BSD-3-Clause, embutido no FiTo;
   LICENCA-libwebp.txt)
+  Dicionários do FiTXT (pasta engines\spell): português do Brasil, VERO
+  (LGPL-3.0 ou MPL-2.0); inglês, SCOWL (MIT/BSD). Textos em
+  LICENCA-Dicionario-pt_BR.txt e LICENCA-Dicionario-en_US.txt.
   Motor de PDF: qpdf (Apache-2.0) · libjpeg-turbo (IJG/BSD-3-Clause)
   · zlib (zlib) · HarfBuzz (MIT), embutidos no FiPDF.
   Fontes do editor (pasta fonts\): Liberation, Carlito e Caladea (SIL OFL

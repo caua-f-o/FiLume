@@ -90,6 +90,11 @@ cp "$AI"/LICENCA-*.txt "$STAGE/licenses/"
 rm -rf "$STAGE/engines/office"
 cp -r "$ROOT/dist-extra/office/office" "$STAGE/engines/office"
 cp "$ROOT/dist-extra/office/LICENCA-LibreOffice.txt" "$STAGE/licenses/"
+# corretor ortográfico do FiTXT (tools/fetch_spell.sh): módulo opcional engine-spell
+[ -s "$ROOT/dist-extra/spell/pt_BR.dic" ] || bash "$ROOT/tools/fetch_spell.sh"
+mkdir -p "$STAGE/engines/spell"
+cp "$ROOT"/dist-extra/spell/*.aff "$ROOT"/dist-extra/spell/*.dic "$STAGE/engines/spell/"
+cp "$ROOT"/dist-extra/spell/LICENCA-*.txt "$STAGE/licenses/"
 cp -r "$NAPS2_DIR" "$STAGE/engines/naps2"
 # OCR em português já instalado (tools/fetch_ocr.sh): funciona sem internet
 OCR_ZIP="$ROOT/dist-extra/ocr/por.traineddata.zip"

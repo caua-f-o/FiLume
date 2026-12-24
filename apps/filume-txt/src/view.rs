@@ -6,13 +6,16 @@
 
 use crate::buffer::{Buffer, Sel};
 use crate::hl::{Folds, Highlighter};
+use crate::diff::{Kind, KINDS};
 use crate::lang::{Class, CLASSES};
+use crate::spell::Spell;
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, Event, EventFilter, FontId, ImeEvent, Key, Painter, Pos2, Rect, Sense, Ui, Vec2};
 use ropey::Rope;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 const TAB: usize = 4;
@@ -20,6 +23,20 @@ pub const BAR: f32 = 14.0;
 /// Linha maior que isto é tratada em trechos: uma célula por caractere.
 const GIANT: usize = 4096;
 
+/// "Sem número": linha que só existe do outro lado de uma comparação.
+pub const GAP: u64 = u64::MAX;
+
+/// Cores de fundo de uma comparação.
+#[derive(Clone)]
+pub struct Marks {
+    pub kinds: Arc<Vec<Kind>>,
+    /// Pedaços mudados dentro das linhas, em bytes.
+    pub words: Arc<Vec<Range<usize>>>,
+    pub fill: [Color32; KINDS],
+    pub word: Color32,
+}
+
+#[derive(Clone)]
 pub struct Look {
     pub text: Color32,
     pub muted: Color32,
@@ -38,6 +55,9 @@ pub struct Look {
     /// Sem diálogo por cima: pode receber o teclado.
     pub active: bool,
     pub nums: Nums,
+    pub marks: Option<Marks>,
+    /// Corretor ortográfico e a cor do sublinhado.
+    pub spell: Option<(Rc<Spell>, Color32)>,
 }
 
 /// De onde vêm os números das linhas.
@@ -48,7 +68,9 @@ pub enum Nums {
     /// Trecho de um arquivo grande: a primeira linha daqui, se já se sabe, e o total.
     From(Option<u64>, u64),
     /// Linhas escolhidas por um filtro.
-    List(std::sync::Arc<Vec<u64>>),
+    List(Arc<Vec<u64>>),
+    /// Lado de uma comparação: números (ou `GAP`) e o maior dos dois lados.
+    Pair(Arc<Vec<u64>>, u64),
 }
 
 impl Nums {
@@ -57,6 +79,7 @@ impl Nums {
             Nums::Own => Some(l as u64 + 1),
             Nums::From(a, _) => a.map(|a| a + l as u64 + 1),
             Nums::List(v) => v.get(l).map(|n| n + 1),
+            Nums::Pair(v, _) => v.get(l).filter(|n| **n != GAP).map(|n| n + 1),
         }
     }
     fn last(&self, lines: usize) -> u64 {
@@ -64,7 +87,26 @@ impl Nums {
             Nums::Own => lines as u64,
             Nums::From(a, n) => (*n).max(a.unwrap_or(0) + lines as u64),
             Nums::List(v) => v.last().map_or(1, |n| n + 1),
+            Nums::Pair(_, n) => *n,
         }
+    }
+    /// Dá para abrir o arquivo na linha do cursor.
+    fn enters(&self) -> bool {
+        matches!(self, Nums::List(_) | Nums::Pair(..))
+    }
+    /// Texto selecionado, sem as linhas que não são do arquivo.
+    pub fn copied(&self, buf: &Buffer) -> String {
+        let Nums::Pair(v, _) = self else { return buf.selected() };
+        let (t, r) = (buf.text(), buf.sel.range());
+        let mut s = String::new();
+        for l in t.char_to_line(r.start)..=t.char_to_line(r.end) {
+            if v.get(l).is_some_and(|n| *n != GAP) {
+                let a = t.line_to_char(l);
+                let b = a + t.line(l).len_chars();
+                s.extend(t.slice(r.start.max(a)..r.end.min(b).max(r.start.max(a))).chunks());
+            }
+        }
+        s
     }
 }
 
@@ -76,6 +118,8 @@ pub struct Reply {
     /// Nas linhas filtradas: abrir o arquivo nesta.
     pub enter: bool,
     pub ask: Ask,
+    /// Palavra para o dicionário da pessoa.
+    pub learn: Option<String>,
 }
 
 /// Pedido a quem cuida de um arquivo aberto por partes.
@@ -122,6 +166,8 @@ pub struct View {
     pressed: Option<(f64, Pos2)>,
     preedit: String,
     pub reveal: bool,
+    /// Junto com `reveal`: com folga em volta, e não rente à borda.
+    pub middle: bool,
     /// Medidas do último quadro: célula, faixa e margem dos números.
     cell_w: f32,
     line_h: f32,
@@ -147,6 +193,13 @@ pub struct View {
     put: Option<(usize, f64)>,
     /// Caractere em que começa a faixa do alto.
     top_char: usize,
+    /// Texto do outro lado da comparação: cada linha ocupa aqui tantas faixas
+    /// quantas a maior das duas.
+    pub beside: Option<Rope>,
+    /// Sem a barra vertical (a do outro lado vale pelos dois).
+    pub bare: bool,
+    /// Palavra errada em que o botão direito foi apertado, e a revisão.
+    wrong: Option<(u64, Range<usize>, String)>,
 }
 
 /// Largura de cada caractere, em células.
@@ -193,6 +246,8 @@ pub struct Line {
     pub len: usize,
     giant: bool,
     rows: Rows,
+    /// Faixas vazias depois do texto.
+    pad: usize,
 }
 
 enum Rows {
@@ -210,9 +265,12 @@ impl Line {
             Some(cols) if giant => Rows::Every(cols.max(1)),
             Some(cols) => Rows::List(break_line(&text.line(l).chars().take(len).collect::<Vec<_>>(), cols.max(1), w)),
         };
-        Line { start: text.line_to_char(l), len, giant, rows }
+        Line { start: text.line_to_char(l), len, giant, rows, pad: 0 }
     }
     pub fn count(&self) -> usize {
+        self.own() + self.pad
+    }
+    fn own(&self) -> usize {
         match &self.rows {
             Rows::List(v) => v.len(),
             Rows::Every(n) => self.len.div_ceil(*n).max(1),
@@ -220,6 +278,9 @@ impl Line {
     }
     /// Caracteres da faixa, contados do começo do texto.
     pub fn row(&self, r: usize) -> Range<usize> {
+        if r >= self.own() {
+            return self.start + self.len..self.start + self.len;
+        }
         let (a, b) = match &self.rows {
             Rows::List(v) => (v[r], v.get(r + 1).copied().unwrap_or(self.len)),
             Rows::Every(n) => (r * n, ((r + 1) * n).min(self.len)),
@@ -230,7 +291,7 @@ impl Line {
         let p = pos.saturating_sub(self.start).min(self.len);
         match &self.rows {
             Rows::List(v) => v.partition_point(|s| *s <= p) - 1,
-            Rows::Every(n) => (p / n).min(self.count() - 1),
+            Rows::Every(n) => (p / n).min(self.own() - 1),
         }
     }
     fn width(&self, c: char, x: usize, w: Width) -> usize {
@@ -265,7 +326,7 @@ impl Line {
             p += 1;
         }
         // numa faixa quebrada, o fim pertence à faixa seguinte
-        if p == row.end && r + 1 < self.count() { p - 1 } else { p }
+        if p == row.end && r + 1 < self.own() { p - 1 } else { p }
     }
 }
 
@@ -392,11 +453,16 @@ struct Grid<'a> {
     wrap: Option<usize>,
     w: Width<'a>,
     folds: Rc<RefCell<Folds>>,
+    beside: Option<Rope>,
 }
 
 impl Grid<'_> {
     fn line(&self, t: &Rope, l: usize) -> Line {
-        Line::new(t, l, self.wrap, self.w)
+        let mut x = Line::new(t, l, self.wrap, self.w);
+        if let Some(o) = self.beside.as_ref().filter(|o| self.wrap.is_some() && l < o.len_lines()) {
+            x.pad = Line::new(o, l, self.wrap, self.w).own().saturating_sub(x.own());
+        }
+        x
     }
     fn count(&self, t: &Rope, l: usize) -> usize {
         if self.wrap.is_none() { 1 } else { self.line(t, l).count() }
@@ -510,6 +576,38 @@ impl View {
         }
     }
 
+    /// Alto da tela e coluna, para dois lados andarem juntos.
+    pub fn place(&self) -> (usize, f64, f64) {
+        (self.top, self.sub, self.col)
+    }
+    pub fn set_place(&mut self, p: (usize, f64, f64)) {
+        (self.top, self.sub, self.col) = p;
+    }
+
+    /// Palavras erradas da linha `l`, em caracteres do texto.
+    fn misspelt(&self, s: &Spell, t: &Rope, l: usize) -> Vec<Range<usize>> {
+        let start = t.line_to_char(l);
+        let line = t.line(l);
+        if line.len_chars() > GIANT + 2 {
+            return vec![];
+        }
+        s.wrong(&line.to_string(), &|c| self.is_code(t, start + c)).into_iter().map(|r| start + r.start..start + r.end).collect()
+    }
+    /// Código e endereços dentro de um Markdown não passam pelo corretor.
+    pub fn is_code(&self, t: &Rope, c: usize) -> bool {
+        self.hl.as_ref().is_some_and(|h| matches!(h.class(t.char_to_byte(c)), Class::Text | Class::Attr))
+    }
+
+    /// Dá para dobrar a partir da linha `l`? Numa comparação, não: os lados
+    /// sairiam de alinhamento.
+    fn header(&self, l: usize) -> bool {
+        self.beside.is_none() && self.hl.as_ref().is_some_and(|h| h.header(l))
+    }
+    /// Dois lados rolam até a mesma coluna.
+    pub fn share_width(&mut self, o: &View) {
+        self.widest = self.widest.max(o.widest);
+    }
+
     pub fn can_fold(&self) -> bool {
         self.hl.is_some()
     }
@@ -581,7 +679,7 @@ impl View {
         let (rect, resp) = ui.allocate_exact_size(ui.available_size().max(vec2(40.0, 40.0)), Sense::click_and_drag());
         self.follow(buf);
         // coluna das setas de dobrar
-        let chev = if self.hl.is_some() { 1.7 * cw } else { 0.0 };
+        let chev = if self.hl.is_some() && self.beside.is_none() { 1.7 * cw } else { 0.0 };
         let gutter = chev + if look.numbers { (((look.nums.last(buf.text().len_lines()).max(1).ilog10() + 1).max(3)) as f32 + 2.5) * cw } else { 10.0 };
         (self.cell_w, self.line_h, self.margin) = (cw, row_h, gutter);
         let area = Rect::from_min_max(pos2(rect.left() + gutter, rect.top()), pos2(rect.right() - BAR, rect.bottom() - if look.wrap { 0.0 } else { BAR }));
@@ -590,7 +688,7 @@ impl View {
         // tira a tabela de larguras do `self` para poder mudar o resto
         let cells = std::mem::take(&mut self.cells);
         let w = |c: char| cells.of(&ctx, &font, c);
-        let grid = Grid { wrap: look.wrap.then_some(cols as usize), w: &w, folds: self.folds.clone() };
+        let grid = Grid { wrap: look.wrap.then_some(cols as usize), w: &w, folds: self.folds.clone(), beside: self.beside.clone() };
         let now = ctx.input(|i| i.time);
 
         // ---- foco e teclado
@@ -654,7 +752,7 @@ impl View {
             let pill = self.pills.iter().find(|x| in_text && x.0.contains(p)).map(|x| x.1);
             let fold = pill.or_else(|| {
                 let l = (in_gutter && p.x >= area.left() - chev - 2.0).then(|| spot(self, p)).filter(|s| s.1 == 0)?.0;
-                (self.folds.borrow().folded(l) || self.hl.as_ref()?.header(l)).then_some(l)
+                (self.folds.borrow().folded(l) || self.header(l)).then_some(l)
             });
             if fold.is_some() {
                 ctx.set_cursor_icon(CursorIcon::PointingHand);
@@ -692,6 +790,12 @@ impl View {
                 if !buf.sels().iter().any(|s| s.range().contains(&q)) {
                     buf.move_to(q, false);
                 }
+                self.wrong = look.spell.as_ref().and_then(|(s, _)| {
+                    let l = text.char_to_line(q);
+                    let r = self.misspelt(s, &text, l).into_iter().find(|r| r.start <= q && q <= r.end)?;
+                    let w = text.slice(r.clone()).to_string();
+                    Some((buf.rev(), r, w))
+                });
             }
             if resp.double_clicked() && in_text && !alt {
                 let r = buf.word_at(at(self, p, buf));
@@ -804,10 +908,11 @@ impl View {
         let cx = caret_line.cell(&text, cr, buf.sel.head, &w);
         if std::mem::take(&mut self.reveal) {
             let first = (self.top, self.sub.ceil() as usize);
-            let end = grid.step(&text, self.top, self.sub.floor() as usize, n - 1);
+            let middle = std::mem::take(&mut self.middle);
+            let end = grid.step(&text, self.top, self.sub.floor() as usize, if middle { n * 2 / 3 } else { n - 1 });
             if (cl, cr) < first || (cl, cr) > (end.0, end.1) {
                 let far = grid.folds.borrow().index(cl).abs_diff(grid.folds.borrow().index(self.top)) > 3 * n as usize;
-                let back = if far { n / 2 } else if (cl, cr) < first { 0 } else { n - 1 };
+                let back = if middle { n / 3 } else if far { n / 2 } else if (cl, cr) < first { 0 } else { n - 1 };
                 let t = grid.step(&text, cl, cr, -back);
                 (self.top, self.sub) = (t.0, t.1 as f64 + if back == n - 1 && t.2 == 0 { 1.0 - rows.fract() } else { 0.0 });
                 self.scroll(&grid, &text, 0.0);
@@ -851,7 +956,7 @@ impl View {
             } else if a > 3 && now - (a as f64) < (b - a) as f64 / 8.0 || b < size && b as f64 - now - view < (b - a) as f64 / 8.0 {
                 reply.ask = Ask::Slide;
             }
-        } else if let Some(v) = bar(ui, &mut self.grab, true, rect, part((self.top, self.sub)), max_v, seen as f64 - max_v, end, tint) {
+        } else if let Some(v) = (!self.bare).then(|| bar(ui, &mut self.grab, true, rect, part((self.top, self.sub)), max_v, seen as f64 - max_v, end, tint)).flatten() {
             self.top = grid.folds.borrow().line(v.floor() as usize).min(end_line);
             self.sub = v.fract() * grid.count(&text, self.top) as f64;
         }
@@ -908,10 +1013,23 @@ impl View {
         let (mut caret, mut more) = (None, Vec::new());
         while l < lines && y < area.bottom() {
             let line = grid.line(&text, l);
+            let kind = look.marks.as_ref().and_then(|m| Some((m, *m.kinds.get(l)?)));
+            let wrong = look.spell.as_ref().filter(|_| line.len <= GIANT).map(|(s, c)| (self.misspelt(s, &text, l), *c));
             while r < line.count() && y < area.bottom() {
                 let row = line.row(r);
                 let last = r + 1 == line.count();
-                if l == cl && buf.sel.is_empty() && !buf.many() {
+                if let Some((m, k)) = kind.filter(|k| k.1 != Kind::Same) {
+                    p.rect_filled(Rect::from_min_max(pos2(rect.left(), y), pos2(area.right(), y + row_h)), 0.0, m.fill[k as usize]);
+                    if k == Kind::Changed && !row.is_empty() {
+                        let (a, b) = (text.char_to_byte(row.start), text.char_to_byte(row.end));
+                        let i = m.words.partition_point(|h| h.end <= a);
+                        for h in m.words[i..].iter().take_while(|h| h.start < b) {
+                            let (a, b) = (line.cell(&text, r, text.byte_to_char(h.start.max(a)), &w), line.cell(&text, r, text.byte_to_char(h.end.min(b)), &w));
+                            tp.rect_filled(Rect::from_min_max(pos2(x_of(a), y + 1.0), pos2(x_of(b), y + row_h - 1.0)), 3.0, m.word);
+                        }
+                    }
+                }
+                if l == cl && buf.sel.is_empty() && !buf.many() && kind.is_none_or(|k| k.1 == Kind::Same) {
                     p.rect_filled(Rect::from_min_max(pos2(rect.left(), y), pos2(area.right(), y + row_h)), 0.0, look.current);
                 }
                 if look.numbers && r == 0 {
@@ -921,7 +1039,7 @@ impl View {
                     }
                 }
                 let folded = self.folds.borrow().folded(l);
-                if r == 0 && (folded || self.hl.as_ref().is_some_and(|h| h.header(l))) {
+                if r == 0 && (folded || self.header(l)) {
                     let c = pos2(area.left() - 0.5 * chev - 3.0, y + row_h / 2.0);
                     let hover = pointer.is_some_and(|q| q.x < area.left() - 4.0 && q.y >= y && q.y < y + row_h);
                     let icon = if folded { filume_ui::icons::CARET_RIGHT } else { filume_ui::icons::CARET_DOWN };
@@ -965,9 +1083,24 @@ impl View {
                 };
                 let ink = |i: usize| match (&look.code, kinds.get(i)) {
                     (Some(c), Some(k)) => c[*k as usize],
+                    _ if kind.is_some_and(|k| k.1 == Kind::Skip) => look.muted,
                     _ => look.text,
                 };
                 paint_colors(&tp, &text, &line, r, from, cols as usize + 2, pos2(x_of(from), y), cw, row_h, &font, &ink, &w);
+                for e in wrong.iter().flat_map(|x| &x.0).filter(|e| e.start < row.end && e.end > row.start) {
+                    // a palavra que está sendo escrita ainda não conta
+                    if focus && !look.read_only && buf.sel == Sel::at(e.end) {
+                        continue;
+                    }
+                    let (a, b) = (x_of(line.cell(&text, r, e.start.max(row.start), &w)), x_of(line.cell(&text, r, e.end.min(row.end), &w)));
+                    if b <= area.left() || a >= area.right() {
+                        continue;
+                    }
+                    let base = y + row_h - 2.5;
+                    let n = ((b - a) / 2.5).ceil().max(2.0) as usize;
+                    let v = (0..=n).map(|i| pos2((a + i as f32 * 2.5).min(b), base + if i % 2 == 0 { 1.2 } else { -1.2 })).collect();
+                    tp.add(egui::Shape::line(v, egui::Stroke::new(1.2_f32, wrong.as_ref().unwrap().1)));
+                }
                 if folded && last {
                     let x = x_of(line.cell(&text, r, row.end, &w)) + cw;
                     let pill = Rect::from_min_size(pos2(x, y + row_h * 0.2), vec2(2.6 * cw, row_h * 0.62));
@@ -1036,7 +1169,33 @@ impl View {
         resp.context_menu(|ui| {
             use filume_ui::{icons, widgets::menu_item_enabled as item};
             let (some, edit) = (buf.any_selected(), !look.read_only);
-            if matches!(look.nums, Nums::List(_)) && item(ui, icons::ARROW_RIGHT, "Ver no arquivo (Enter)", true).clicked() {
+            if let (Some((s, _)), Some((rev, r, word))) = (&look.spell, &self.wrong) {
+                if *rev == buf.rev() && !s.right(word) {
+                    match s.ideas(ui.ctx(), word) {
+                        None => {
+                            item(ui, "\u{2003}", "Procurando sugestões…", false);
+                        }
+                        Some(v) if v.is_empty() => {
+                            item(ui, "\u{2003}", "Sem sugestões", false);
+                        }
+                        Some(v) => {
+                            for x in v {
+                                if item(ui, "\u{2003}", &x, edit).clicked() {
+                                    buf.replace(r.clone(), &x, crate::buffer::Kind::Other);
+                                    self.reveal = true;
+                                    ui.close();
+                                }
+                            }
+                        }
+                    }
+                    if item(ui, icons::PLUS, "Adicionar ao meu dicionário", true).clicked() {
+                        reply.learn = Some(word.clone());
+                        ui.close();
+                    }
+                    ui.separator();
+                }
+            }
+            if look.nums.enters() && item(ui, icons::ARROW_RIGHT, "Ver no arquivo (Enter)", true).clicked() {
                 reply.enter = true;
                 ui.close();
             }
@@ -1046,7 +1205,7 @@ impl View {
                 ui.close();
             }
             if item(ui, icons::COPY, "Copiar", some).clicked() {
-                ui.ctx().copy_text(buf.selected());
+                ui.ctx().copy_text(look.nums.copied(buf));
                 ui.close();
             }
             if item(ui, icons::CLIPBOARD_TEXT, "Colar", edit).clicked() {
@@ -1075,7 +1234,7 @@ impl View {
         let goal = std::mem::take(&mut self.goal);
         match e {
             Event::Copy | Event::Cut if buf.any_selected() => {
-                ctx.copy_text(buf.selected());
+                ctx.copy_text(look.nums.copied(buf));
                 if e == Event::Cut {
                     if edit { buf.cut() } else { reply.denied = true }
                 }
@@ -1111,7 +1270,7 @@ impl View {
                     if next < b.text().len_lines() { b.text().line_to_char(next) } else { to }
                 };
                 match key {
-                    Key::Enter if matches!(look.nums, Nums::List(_)) => reply.enter = true,
+                    Key::Enter if look.nums.enters() => reply.enter = true,
                     Key::Home | Key::End if cmd && self.outer.is_some() => reply.ask = if key == Key::Home { Ask::Home } else { Ask::End },
                     Key::Enter | Key::Tab | Key::Backspace | Key::Delete if !edit => reply.denied = !cmd,
                     Key::Enter if !cmd => buf.new_line(),
@@ -1283,7 +1442,7 @@ mod tests {
     #[test]
     fn stepping_matches_flat_list() {
         let t = Rope::from_str(&(0..40).map(|i| "palavra ".repeat(i % 7) + "\n").collect::<String>());
-        let g = Grid { wrap: Some(20), w: &w, folds: Default::default() };
+        let g = Grid { wrap: Some(20), w: &w, folds: Default::default(), beside: None };
         let flat: Vec<(usize, usize)> = (0..t.len_lines()).flat_map(|l| (0..g.count(&t, l)).map(move |r| (l, r))).collect();
         for (i, a) in flat.iter().enumerate() {
             for d in [-200i64, -9, -1, 0, 1, 5, 200] {
@@ -1323,7 +1482,7 @@ mod tests {
     impl Rig {
         fn new(s: &str) -> Rig {
             let c = Color32::GRAY;
-            let look = Look { text: c, muted: c, thumb: c, sel: c, hit: c, current: c, caret: c, pair: c, code: None, size: 14.0, nums: Nums::Own, wrap: true, numbers: true, read_only: false, active: true };
+            let look = Look { text: c, muted: c, thumb: c, sel: c, hit: c, current: c, caret: c, pair: c, code: None, size: 14.0, nums: Nums::Own, wrap: true, numbers: true, read_only: false, active: true, marks: None, spell: None };
             let mut r = Rig { ctx: egui::Context::default(), view: View::default(), buf: Buffer::new(Rope::from_str(s)), look, time: 0.0, alt: false };
             r.run(vec![]);
             r.run(vec![]);

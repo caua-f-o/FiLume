@@ -2,6 +2,7 @@
 
 use crate::big::{Big, Pos, Then};
 use crate::buffer::{Buffer, Sel};
+use crate::diff::Compare;
 use crate::doc::{self, Loader};
 use crate::draft::Draft;
 use crate::filter::{self, Filter};
@@ -26,6 +27,16 @@ pub enum Mode {
     Read,
     /// CSV em colunas.
     Table,
+    /// Dois textos lado a lado.
+    Compare,
+}
+
+/// Lugar a mostrar quando o arquivo terminar de abrir.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Jump {
+    /// Trecho, em bytes.
+    Bytes(std::ops::Range<usize>),
+    Line(u64),
 }
 
 pub struct Saving {
@@ -87,6 +98,8 @@ pub struct Tab {
     pub table: Table,
     /// Seção a abrir assim que a leitura estiver pronta.
     pub anchor: Option<String>,
+    pub jump: Option<Jump>,
+    pub compare: Option<Box<Compare>>,
 }
 
 pub const FOLLOWING: &str = "Acompanhando o arquivo: o que for acrescentado aparece aqui. Enquanto isso, só leitura";
@@ -141,7 +154,42 @@ impl Tab {
             filter: None,
             table: Table::default(),
             anchor: None,
+            jump: None,
+            compare: None,
         }
+    }
+
+    pub fn compare(id: u64, c: Compare) -> Tab {
+        let mut t = Tab::blank(id, c.title());
+        t.lock = Some("A comparação é só para leitura. Enter abre a linha no arquivo");
+        t.compare = Some(Box::new(c));
+        t
+    }
+
+    /// Vai para o lugar pedido, se o texto já está aqui.
+    pub fn arrive(&mut self) {
+        if self.loading() || self.error.is_some() {
+            return;
+        }
+        let Some(j) = self.jump.take() else { return };
+        if self.mode() == Mode::Read {
+            self.set_mode(Mode::Code);
+        }
+        let r = match j {
+            Jump::Bytes(r) => r,
+            Jump::Line(l) => {
+                let t = self.buf.text();
+                let b = t.line_to_byte((l as usize).min(t.len_lines() - 1));
+                b..b
+            }
+        };
+        self.table.reveal(r.start);
+        self.show_bytes(r);
+    }
+
+    /// Texto corrido, que faz sentido passar pelo corretor.
+    pub fn prose(&self) -> bool {
+        self.lock.is_none() && self.error.is_none() && (self.is_md() || self.lang.is_none() && !self.is_csv() && !self.name.to_lowercase().ends_with(".log"))
     }
 
     pub fn load(id: u64, l: Loader) -> Tab {
@@ -174,9 +222,15 @@ impl Tab {
 
     /// O texto que está na tela: o do arquivo ou o das linhas filtradas.
     pub fn seen(&self) -> &Buffer {
+        if let Some(c) = &self.compare {
+            return &c.sides[c.on].buf;
+        }
         self.filter.as_ref().map_or(&self.buf, |f| &f.buf)
     }
     pub fn shown(&mut self) -> &mut Buffer {
+        if let Some(c) = &mut self.compare {
+            return &mut c.sides[c.on].buf;
+        }
         self.filter.as_mut().map_or(&mut self.buf, |f| &mut f.buf)
     }
 
@@ -185,10 +239,13 @@ impl Tab {
     }
     /// Texto comum pode virar tabela; código e arquivo por partes, não.
     pub fn can_table(&self) -> bool {
-        self.lang.is_none() && self.error.is_none() && self.big.is_none()
+        self.lang.is_none() && self.error.is_none() && self.big.is_none() && self.compare.is_none()
     }
 
     pub fn mode(&self) -> Mode {
+        if self.compare.is_some() {
+            return Mode::Compare;
+        }
         if self.mode == Some(Mode::Table) {
             return if self.can_table() { Mode::Table } else { Mode::Code };
         }
@@ -592,7 +649,7 @@ impl Tab {
 
     /// Aba nova em que nada foi feito.
     pub fn untouched(&self) -> bool {
-        self.path.is_none() && !self.recovered && self.buf.text().len_chars() == 0
+        self.path.is_none() && !self.recovered && self.compare.is_none() && self.buf.text().len_chars() == 0
     }
 
     pub fn save_to(&mut self, ctx: &egui::Context, path: PathBuf) {

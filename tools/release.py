@@ -72,6 +72,8 @@ MODULES = [
      ["engines/ai/faces/", "licenses/LICENCA-GFPGAN.txt", "licenses/LICENCA-facexlib.txt"]),
     ("engine-office", "Documentos do Office", "engine", "LibreOffice (sem macros e sem internet): converte documentos do Word, apresentações do PowerPoint e planilhas no FiTo (opcional).", [], "", [],
      ["engines/office/", "licenses/LICENCA-LibreOffice"]),
+    ("engine-spell", "Corretor ortográfico", "engine", "Dicionários de português do Brasil e de inglês para o corretor do FiTXT (opcional).", [], "", [],
+     ["engines/spell/", "licenses/LICENCA-Dicionario"]),
 ]
 
 # app dividido: quem tem o módulo da direita numa compilação anterior à da

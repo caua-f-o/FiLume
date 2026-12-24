@@ -107,6 +107,39 @@ fn utf8_ok(b: &[u8]) -> bool {
     }
 }
 
+/// O arquivo inteiro para a busca na pasta: texto UTF-8 pronto, ou os bytes
+/// que ainda precisam de `decode`. `None` se não parece texto.
+#[allow(clippy::type_complexity)]
+pub fn read_text(path: &Path) -> std::io::Result<Option<Result<String, Vec<u8>>>> {
+    let mut f = File::open(path)?;
+    let mut b = vec![0u8; FIRST];
+    let n = read_up_to(&mut f, &mut b)?;
+    b.truncate(n);
+    let (enc, bom, binary) = sniff(&b);
+    if binary {
+        return Ok(None);
+    }
+    if n == FIRST {
+        f.read_to_end(&mut b)?;
+    }
+    if enc != UTF_8 || bom > 0 {
+        return Ok(Some(Err(b)));
+    }
+    Ok(Some(String::from_utf8(b).map_err(|e| e.into_bytes())))
+}
+
+/// Mesma dedução de codificação da abertura.
+pub fn decode(b: &[u8]) -> String {
+    let (mut enc, bom, _) = sniff(&b[..b.len().min(FIRST)]);
+    if enc == UTF_8 && bom == 0 {
+        if let Err(e) = std::str::from_utf8(b) {
+            let at = e.valid_up_to();
+            enc = guess(if at < FIRST { &b[..b.len().min(FIRST)] } else { let a = at / BLOCK * BLOCK; &b[a..b.len().min(a + BLOCK)] });
+        }
+    }
+    enc.decode_without_bom_handling(&b[bom..]).0.into_owned()
+}
+
 pub fn load(path: &Path, force: Option<&'static Encoding>, publish: &mut dyn FnMut(Doc)) {
     if let Err(e) = try_load(path, force, publish) {
         publish(Doc { error: Some(e.to_string()), complete: true, ..Default::default() });

@@ -107,7 +107,7 @@ import json, os, sys
 m = {x["id"]: x for x in json.load(open(sys.argv[1]))["modules"]}
 root = sys.argv[2]
 dirs = {"engine-naps2": "naps2", "engine-heif": "heif", "engine-mpv": "mpv", "engine-whisper": "whisper", "engine-ffmpeg": "ffmpeg",
-        "engine-ai": "ai", "engine-upscale": "ai/upscale", "engine-matte": "ai/matte", "engine-faces": "ai/faces", "engine-office": "office"}
+        "engine-ai": "ai", "engine-upscale": "ai/upscale", "engine-matte": "ai/matte", "engine-faces": "ai/faces", "engine-office": "office", "engine-spell": "spell"}
 def present(i):
     if i == "fimotion": return os.path.exists(os.path.join(root, "FiVideo.exe"))
     if i == "ficonv": return os.path.exists(os.path.join(root, "FiConverter.exe"))
