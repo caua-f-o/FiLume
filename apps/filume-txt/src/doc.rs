@@ -2,6 +2,7 @@
 //! (para a primeira tela sair logo) e o resto é decodificado em blocos direto
 //! para a estrutura de edição (ropey), sem guardar uma segunda cópia inteira.
 
+use crate::big::{self, Big};
 use crate::save::{self, Format, Stamp};
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
 use ropey::{Rope, RopeBuilder};
@@ -12,9 +13,14 @@ use std::sync::{Arc, Mutex};
 
 const FIRST: usize = 64 << 10;
 const BLOCK: usize = 1 << 20;
-/// Acima disto só o começo é mostrado (o modo por partes vem na T4).
-pub const MAX_FULL: u64 = 1 << 30;
-const PARTIAL: u64 = 64 << 20;
+/// Acima disto o arquivo é lido por partes (`big`).
+const MAX_FULL: u64 = 1 << 30;
+
+/// `FITXT_GRANDE` muda o limite nos testes.
+pub fn limit() -> u64 {
+    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("FITXT_GRANDE").ok().and_then(|s| s.parse().ok()).unwrap_or(MAX_FULL))
+}
 
 #[derive(Clone, Default)]
 pub struct Doc {
@@ -26,8 +32,10 @@ pub struct Doc {
     pub lossy: bool,
     /// Já está tudo na memória (ou o pedaço permitido).
     pub complete: bool,
-    /// Arquivo maior que `MAX_FULL`: só o começo foi lido.
-    pub truncated: bool,
+    /// Bytes lidos do disco.
+    pub bytes: u64,
+    /// Arquivo grande demais: aqui vem a primeira janela dele.
+    pub big: Option<Arc<Mutex<Option<Big>>>>,
     pub binary: bool,
     pub error: Option<String>,
 }
@@ -85,7 +93,7 @@ fn sniff(head: &[u8]) -> (&'static Encoding, usize, bool) {
     (UTF_8, 0, probe.contains(&0))
 }
 
-fn guess(sample: &[u8]) -> &'static Encoding {
+pub fn guess(sample: &[u8]) -> &'static Encoding {
     let mut d = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
     d.feed(sample, true);
     d.guess(None, chardetng::Utf8Detection::Deny)
@@ -125,8 +133,6 @@ fn try_load(path: &Path, force: Option<&'static Encoding>, publish: &mut dyn FnM
     }
     let stamp = save::stamp(path).ok();
     let bytes = f.metadata()?.len();
-    let truncated = bytes > MAX_FULL;
-    let limit = if truncated { PARTIAL } else { u64::MAX };
 
     let mut head = vec![0u8; FIRST];
     let n = read_up_to(&mut f, &mut head)?;
@@ -147,28 +153,36 @@ fn try_load(path: &Path, force: Option<&'static Encoding>, publish: &mut dyn FnM
         lossy |= bad && small;
         Rope::from_str(&s)
     };
-    let base = Doc { text: first, format: Format { enc, bom: bom > 0 }, stamp, lossy, complete: small, truncated, binary, error: None };
+    let base = Doc { text: first, format: Format { enc, bom: bom > 0 }, stamp, lossy, complete: small, bytes: n as u64, big: None, binary, error: None };
     publish(base.clone());
     if small {
         return Ok(());
     }
 
+    if bytes > limit() {
+        let src = big::Src { path: path.into(), enc, bom: bom as u64, forced: force.is_some(), win: big::window_for(limit()) };
+        let (part, size) = big::load(&src, 0)?;
+        let text = part.text.clone();
+        publish(Doc { text, complete: true, bytes: size, big: Some(Arc::new(Mutex::new(Some(Big::new(src, part, size))))), ..base });
+        return Ok(());
+    }
+
     let mut buf = vec![0u8; BLOCK];
     // se o UTF-8 falhar no meio, recomeça uma vez com a codificação deduzida ali
+    let mut total;
     let text = loop {
+        total = bom as u64;
         f.seek(SeekFrom::Start(bom as u64))?;
         let strict = enc == UTF_8 && bom == 0 && !binary && force.is_none();
         lossy = false;
         let mut dec = enc.new_decoder_without_bom_handling();
         let mut b = RopeBuilder::new();
         let mut s = String::new();
-        let mut done = 0u64;
         let mut retry = None;
         loop {
-            let want = (limit - done).min(BLOCK as u64) as usize;
-            let k = read_up_to(&mut f, &mut buf[..want])?;
-            done += k as u64;
-            let last = k < want || done >= limit;
+            let k = read_up_to(&mut f, &mut buf)?;
+            total += k as u64;
+            let last = k < BLOCK;
             s.clear();
             s.reserve(dec.max_utf8_buffer_length(k).unwrap_or(k * 3 + 16));
             let (_, _, bad) = dec.decode_to_string(&buf[..k], &mut s, last);
@@ -187,7 +201,7 @@ fn try_load(path: &Path, force: Option<&'static Encoding>, publish: &mut dyn FnM
             None => break b.finish(),
         }
     };
-    publish(Doc { text, format: Format { enc, bom: bom > 0 }, lossy, complete: true, ..base });
+    publish(Doc { text, format: Format { enc, bom: bom > 0 }, lossy, complete: true, bytes: total, ..base });
     Ok(())
 }
 

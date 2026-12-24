@@ -37,6 +37,35 @@ pub struct Look {
     pub read_only: bool,
     /// Sem diálogo por cima: pode receber o teclado.
     pub active: bool,
+    pub nums: Nums,
+}
+
+/// De onde vêm os números das linhas.
+#[derive(Clone, Default)]
+pub enum Nums {
+    #[default]
+    Own,
+    /// Trecho de um arquivo grande: a primeira linha daqui, se já se sabe, e o total.
+    From(Option<u64>, u64),
+    /// Linhas escolhidas por um filtro.
+    List(std::sync::Arc<Vec<u64>>),
+}
+
+impl Nums {
+    fn of(&self, l: usize) -> Option<u64> {
+        match self {
+            Nums::Own => Some(l as u64 + 1),
+            Nums::From(a, _) => a.map(|a| a + l as u64 + 1),
+            Nums::List(v) => v.get(l).map(|n| n + 1),
+        }
+    }
+    fn last(&self, lines: usize) -> u64 {
+        match self {
+            Nums::Own => lines as u64,
+            Nums::From(a, n) => (*n).max(a.unwrap_or(0) + lines as u64),
+            Nums::List(v) => v.last().map_or(1, |n| n + 1),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -44,6 +73,22 @@ pub struct Reply {
     /// Tentou mudar um texto só de leitura.
     pub denied: bool,
     pub zoom: f32,
+    /// Nas linhas filtradas: abrir o arquivo nesta.
+    pub enter: bool,
+    pub ask: Ask,
+}
+
+/// Pedido a quem cuida de um arquivo aberto por partes.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub enum Ask {
+    #[default]
+    None,
+    /// A tela chegou perto da ponta do trecho.
+    Slide,
+    /// Mostrar este byte do arquivo.
+    Byte(u64),
+    Home,
+    End,
 }
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -94,6 +139,14 @@ pub struct View {
     at_end: bool,
     go: Option<f64>,
     checked: u64,
+    /// Cabe tudo na tela.
+    fits: bool,
+    /// O texto é só o trecho `a..b` de um arquivo deste tamanho (bytes).
+    pub outer: Option<(u64, u64, u64)>,
+    /// Pôr a faixa deste caractere no alto, com esta fração já passada.
+    put: Option<(usize, f64)>,
+    /// Caractere em que começa a faixa do alto.
+    top_char: usize,
 }
 
 /// Largura de cada caractere, em células.
@@ -440,6 +493,23 @@ impl View {
         (self.top, self.go) = (usize::MAX / 2, None);
     }
 
+    /// O fim do texto está à vista.
+    pub fn tail(&self) -> bool {
+        self.at_end || self.fits
+    }
+    /// Caractere do alto da tela e a fração da faixa que já passou.
+    pub fn top_at(&self) -> (usize, f64) {
+        (self.top_char, self.sub.fract())
+    }
+    pub fn put_top(&mut self, c: usize, frac: f64) {
+        self.put = Some((c, frac));
+        self.go = None;
+        // um arraste em andamento segue pela seleção, que já está no trecho novo
+        if self.drag != Drag::None {
+            self.drag = Drag::Char;
+        }
+    }
+
     pub fn can_fold(&self) -> bool {
         self.hl.is_some()
     }
@@ -512,7 +582,7 @@ impl View {
         self.follow(buf);
         // coluna das setas de dobrar
         let chev = if self.hl.is_some() { 1.7 * cw } else { 0.0 };
-        let gutter = chev + if look.numbers { (((buf.text().len_lines().ilog10() + 1).max(3)) as f32 + 2.5) * cw } else { 10.0 };
+        let gutter = chev + if look.numbers { (((look.nums.last(buf.text().len_lines()).max(1).ilog10() + 1).max(3)) as f32 + 2.5) * cw } else { 10.0 };
         (self.cell_w, self.line_h, self.margin) = (cw, row_h, gutter);
         let area = Rect::from_min_max(pos2(rect.left() + gutter, rect.top()), pos2(rect.right() - BAR, rect.bottom() - if look.wrap { 0.0 } else { BAR }));
         let rows = (area.height() / row_h).max(1.0) as f64;
@@ -713,6 +783,10 @@ impl View {
             self.folds.borrow_mut().show(text.char_to_line(buf.sel.head));
         }
         let (seen, end_line) = grid.visible(&text);
+        if let Some((c, f)) = self.put.take() {
+            let (l, r, _) = grid.place(&text, c.min(text.len_chars()));
+            (self.top, self.sub) = (l, r as f64 + f);
+        }
         if let Some(f) = self.go.take().filter(|_| self.top <= end_line) {
             self.sub = f * grid.count(&text, self.top) as f64;
         }
@@ -753,7 +827,31 @@ impl View {
         let part = |(l, s): (usize, f64)| if l >= lines { seen as f64 } else { grid.folds.borrow().index(l) as f64 + s / grid.count(&text, l) as f64 };
         let max_v = part(max);
         let (end, tint) = (if look.wrap { 0.0 } else { BAR }, (look.muted, look.thumb));
-        if let Some(v) = bar(ui, &mut self.grab, true, rect, part((self.top, self.sub)), max_v, seen as f64 - max_v, end, tint) {
+        self.fits = max_v <= 0.0;
+        if let Some((a, b, size)) = self.outer {
+            // a barra é do arquivo inteiro, em bytes
+            let bytes = text.len_bytes().max(1) as f64;
+            let k = (b - a) as f64 / bytes;
+            let pos = |(l, s): (usize, f64)| {
+                let (x, y) = (text.line_to_byte(l.min(lines)), text.line_to_byte((l + 1).min(lines)));
+                a as f64 + (x as f64 + (y - x) as f64 * s / grid.count(&text, l.min(lines - 1)) as f64) * k
+            };
+            let now = pos((self.top, self.sub));
+            let bottom = grid.step(&text, self.top, self.sub as usize, n + 1);
+            let view = (pos((bottom.0, bottom.1 as f64)) - now).max(1.0);
+            let max_b = if b >= size { pos(max) } else { size as f64 - view };
+            if let Some(v) = bar(ui, &mut self.grab, true, rect, now, max_b, view, end, tint) {
+                if v >= a as f64 && v <= if b >= size { max_b } else { b as f64 - 2.0 * view } {
+                    let at = ((v - a as f64) / k).min(bytes) as usize;
+                    let (l, r, _) = grid.place(&text, text.byte_to_char(at));
+                    (self.top, self.sub) = (l, r as f64);
+                } else {
+                    reply.ask = Ask::Byte(v as u64);
+                }
+            } else if a > 3 && now - (a as f64) < (b - a) as f64 / 8.0 || b < size && b as f64 - now - view < (b - a) as f64 / 8.0 {
+                reply.ask = Ask::Slide;
+            }
+        } else if let Some(v) = bar(ui, &mut self.grab, true, rect, part((self.top, self.sub)), max_v, seen as f64 - max_v, end, tint) {
             self.top = grid.folds.borrow().line(v.floor() as usize).min(end_line);
             self.sub = v.fract() * grid.count(&text, self.top) as f64;
         }
@@ -763,6 +861,10 @@ impl View {
         }
         self.at_end = (self.top, self.sub) >= max && max_v > 0.0;
         self.top_rows = grid.count(&text, self.top);
+        {
+            let line = grid.line(&text, self.top);
+            self.top_char = line.row((self.sub as usize).min(line.count() - 1)).start;
+        }
         let max_col = if look.wrap { 0.0 } else { (self.widest as f64 + 4.0 - cols).max(0.0) };
         if let Some(v) = bar(ui, &mut self.grab, false, rect, self.col, max_col, cols, end, tint) {
             self.col = v;
@@ -814,7 +916,9 @@ impl View {
                 }
                 if look.numbers && r == 0 {
                     let c = if l == cl { look.text } else { look.muted };
-                    p.text(pos2(area.left() - chev - 1.5 * cw + if chev > 0.0 { 0.7 * cw } else { 0.0 }, y + row_h / 2.0), Align2::RIGHT_CENTER, l + 1, font.clone(), c);
+                    if let Some(n) = look.nums.of(l) {
+                        p.text(pos2(area.left() - chev - 1.5 * cw + if chev > 0.0 { 0.7 * cw } else { 0.0 }, y + row_h / 2.0), Align2::RIGHT_CENTER, n, font.clone(), c);
+                    }
                 }
                 let folded = self.folds.borrow().folded(l);
                 if r == 0 && (folded || self.hl.as_ref().is_some_and(|h| h.header(l))) {
@@ -923,15 +1027,19 @@ impl View {
             let line: String = text.line(cl).chars().take(1000).filter(|c| !matches!(c, '\n' | '\r')).collect();
             egui::WidgetInfo { label: Some(format!("Texto, linha {}", cl + 1)), current_text_value: Some(line), ..egui::WidgetInfo::new(egui::WidgetType::TextEdit) }
         });
-        self.menu(&resp, buf, look);
+        self.menu(&resp, buf, look, &mut reply);
         self.cells = cells;
         reply
     }
 
-    fn menu(&mut self, resp: &egui::Response, buf: &mut Buffer, look: &Look) {
+    fn menu(&mut self, resp: &egui::Response, buf: &mut Buffer, look: &Look, reply: &mut Reply) {
         resp.context_menu(|ui| {
             use filume_ui::{icons, widgets::menu_item_enabled as item};
             let (some, edit) = (buf.any_selected(), !look.read_only);
+            if matches!(look.nums, Nums::List(_)) && item(ui, icons::ARROW_RIGHT, "Ver no arquivo (Enter)", true).clicked() {
+                reply.enter = true;
+                ui.close();
+            }
             if item(ui, icons::CUT, "Recortar", some && edit).clicked() {
                 ui.ctx().copy_text(buf.selected());
                 buf.cut();
@@ -1003,6 +1111,8 @@ impl View {
                     if next < b.text().len_lines() { b.text().line_to_char(next) } else { to }
                 };
                 match key {
+                    Key::Enter if matches!(look.nums, Nums::List(_)) => reply.enter = true,
+                    Key::Home | Key::End if cmd && self.outer.is_some() => reply.ask = if key == Key::Home { Ask::Home } else { Ask::End },
                     Key::Enter | Key::Tab | Key::Backspace | Key::Delete if !edit => reply.denied = !cmd,
                     Key::Enter if !cmd => buf.new_line(),
                     Key::Tab if !cmd => buf.indent(ext),
@@ -1213,7 +1323,7 @@ mod tests {
     impl Rig {
         fn new(s: &str) -> Rig {
             let c = Color32::GRAY;
-            let look = Look { text: c, muted: c, thumb: c, sel: c, hit: c, current: c, caret: c, pair: c, code: None, size: 14.0, wrap: true, numbers: true, read_only: false, active: true };
+            let look = Look { text: c, muted: c, thumb: c, sel: c, hit: c, current: c, caret: c, pair: c, code: None, size: 14.0, nums: Nums::Own, wrap: true, numbers: true, read_only: false, active: true };
             let mut r = Rig { ctx: egui::Context::default(), view: View::default(), buf: Buffer::new(Rope::from_str(s)), look, time: 0.0, alt: false };
             r.run(vec![]);
             r.run(vec![]);

@@ -37,8 +37,12 @@ impl Query {
 
 /// Pedaços do texto (posição em bytes, conteúdo), cortados em fim de linha.
 fn blocks(t: &Rope) -> impl Iterator<Item = (usize, String)> + '_ {
+    blocks_from(t, 0)
+}
+
+pub fn blocks_from(t: &Rope, from: usize) -> impl Iterator<Item = (usize, String)> + '_ {
     let size = if t.len_bytes() <= WHOLE { usize::MAX } else { BLOCK };
-    let mut at = 0;
+    let mut at = from;
     std::iter::from_fn(move || {
         let max = t.len_bytes();
         if at >= max {
@@ -126,13 +130,16 @@ pub struct Finder {
     pub error: Option<String>,
     pub busy: bool,
     key: Option<(u64, u64, Query)>,
+    /// Tamanho do texto da última busca.
+    len: usize,
     slot: Arc<Mutex<Option<(u64, Vec<Range<usize>>)>>>,
     serial: u64,
     cancel: Arc<AtomicBool>,
 }
 
 impl Finder {
-    pub fn update(&mut self, ctx: &egui::Context, tab: u64, rev: u64, text: &Rope, q: &Query) {
+    /// `grew`: desde essa revisão o texto só ganhou coisas no fim.
+    pub fn update(&mut self, ctx: &egui::Context, tab: u64, rev: u64, text: &Rope, q: &Query, grew: impl Fn(u64) -> bool) {
         if let Some((n, v)) = self.slot.lock().unwrap().take() {
             if n == self.serial {
                 self.hits = Arc::new(v);
@@ -143,7 +150,27 @@ impl Finder {
         if self.key.as_ref() == Some(&key) {
             return;
         }
+        if let Some((t, r, old)) = &self.key {
+            if *t == tab && old == q && *r != rev && self.error.is_none() && !q.text.is_empty() && grew(*r) {
+                if self.busy {
+                    return; // termina a busca em andamento e então continua dela
+                }
+                // a última linha podia estar pela metade
+                let from = text.line_to_byte(text.byte_to_line(self.len.min(text.len_bytes())));
+                if let (true, Ok(re)) = (text.len_bytes() - from <= 16 * INSTANT, q.compile()) {
+                    let v = Arc::make_mut(&mut self.hits);
+                    v.truncate(v.partition_point(|h| h.start < from));
+                    if v.len() < MAX_HITS {
+                        v.extend(re.find_iter(&text.byte_slice(from..).to_string()).filter(|m| !m.is_empty()).map(|m| from + m.start()..from + m.end()));
+                    }
+                    self.key = Some(key);
+                    self.len = text.len_bytes();
+                    return;
+                }
+            }
+        }
         self.key = Some(key);
+        self.len = text.len_bytes();
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::default();
         self.serial += 1;

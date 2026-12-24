@@ -199,6 +199,8 @@ pub struct Buffer {
     undo: Vec<State>,
     redo: Vec<State>,
     group: Option<Group>,
+    /// Da primeira à segunda revisão, o texto só ganhou coisas no fim.
+    grew: (u64, u64),
 }
 
 impl Default for Buffer {
@@ -226,7 +228,10 @@ fn class(c: char) -> Class {
 
 impl Buffer {
     pub fn new(text: Rope) -> Buffer {
-        Buffer { eol: Eol::detect(&text), text, sel: Sel::default(), more: vec![], style: Style::default(), id: 0, next_id: 1, saved: 0, undo: vec![], redo: vec![], group: None }
+        // revisões nunca se repetem, nem entre textos diferentes da mesma aba
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 32;
+        Buffer { eol: Eol::detect(&text), text, sel: Sel::default(), more: vec![], style: Style::default(), id, next_id: id + 1, saved: id, undo: vec![], redo: vec![], group: None, grew: (id, id) }
     }
 
     pub fn text(&self) -> &Rope {
@@ -449,6 +454,29 @@ impl Buffer {
         self.touched();
         let at = self.sels().iter().map(|s| s.head).collect();
         self.group = (kind != Kind::Other).then(|| Group { kind, at, when: Instant::now(), space });
+    }
+
+    /// Texto que chegou de fora (arquivo acompanhado): não entra no desfazer
+    /// nem conta como alteração.
+    pub fn append(&mut self, s: &str) {
+        if s.is_empty() {
+            return;
+        }
+        let (old, empty, clean) = (self.id, self.text.len_bytes() == 0, !self.modified());
+        self.text.insert(self.text.len_chars(), s);
+        self.touched();
+        self.group = None;
+        if clean {
+            self.saved = self.id;
+        }
+        self.grew = (if self.grew.1 == old { self.grew.0 } else { old }, self.id);
+        if empty && s.contains(['\n', '\r']) {
+            self.eol = Eol::detect(&self.text);
+        }
+    }
+    /// Desde `rev` o texto só cresceu.
+    pub fn grew_since(&self, rev: u64) -> bool {
+        self.grew.1 == self.id && (self.grew.0..=self.id).contains(&rev)
     }
 
     /// Texto inteiro novo num passo só (substituir tudo, recarregar).

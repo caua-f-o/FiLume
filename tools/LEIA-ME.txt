@@ -652,6 +652,30 @@ FITXT (TEXTOS, CÓDIGO E DADOS)
       Páginas abrem no navegador quando você clica; arquivos abrem só no app
       do FiLume que cuida deles, e programas nunca são executados. Endereços
       de rede (\\servidor) são recusados.
+  CSV e TSV: abrem em tabela, só para leitura. Ctrl+E alterna com o texto e
+    volta sempre à mesma célula; em Opções dá para abrir direto no texto.
+    * O separador é descoberto sozinho; clique nele no rodapé para trocar e
+      para dizer se a primeira linha é o título.
+    * Clique na seta do título (ou no botão direito) para ordenar. Números e
+      datas brasileiras são ordenados pelo valor, não pelas letras. A ordem
+      vale só na tela: o arquivo nunca muda.
+    * Selecione células para ver quantidade, soma e média no rodapé. Ctrl+C
+      copia pronto para colar numa planilha.
+    * Para corrigir uma célula, dê dois cliques nela (ou F2): o texto abre
+      com ela selecionada.
+  Filtrar linhas: Ctrl+L, ou "Só estas" na barra de localizar, deixa na tela
+    só as linhas que têm o que você procura; "Menos estas" mostra as outras.
+    Os números continuam sendo os do arquivo. Enter vai para a linha no
+    arquivo. Na tabela, filtra registros.
+  Acompanhar: mostra na hora o que outro programa acrescenta ao arquivo
+    (registros .log, por exemplo). O botão aparece no alto em arquivos .log;
+    nos outros, fica no menu Exibir. Se você está no fim, a tela desce
+    junto; se rolou para cima, fica parada. Funciona com o filtro ligado.
+    Se o arquivo recomeçar ou for trocado, é lido de novo. Enquanto
+    acompanha, não dá para editar.
+  Arquivos acima de 1 GB: abrem na hora e são lidos do disco por partes, só
+    para leitura. Rolar, ir para a linha, localizar, filtrar e acompanhar
+    valem para o arquivo inteiro.
   Codificação e fim de linha: aparecem no rodapé e são mantidos ao salvar
     (UTF-8, UTF-8 com BOM, UTF-16, ANSI; Windows, Unix ou Mac antigo).
     Clique neles para trocar. Se as letras aparecerem erradas, use "Reabrir
@@ -675,14 +699,16 @@ FITXT (TEXTOS, CÓDIGO E DADOS)
     PS1, REG, VBS, HTML, SVG, CSV e legendas nunca ficam associados ao
     FiTXT: só ganham "Editar com o FiTXT" no menu do botão direito.
   Limites desta versão:
-    * Acima de 1 GB aparecem só os primeiros 64 MB, para leitura.
+    * Acima de 1 GB: sem edição, cores nem tabela, e uma seleção alcança no
+      máximo o trecho carregado (cerca de 16 MB).
+    * O filtro mostra até 256 MB de linhas, sem cores.
+    * Imprimir um CSV imprime o texto, não a tabela.
     * Árabe, hebraico e outras escritas complexas aparecem sem ligar as
       letras nem inverter a direção; emoji aparece sem cor. O arquivo é
       salvo intacto.
     * CSS dentro de uma página HTML aparece sem cor.
     * Markdown: leitura até 16 MB; fórmulas ($x$) e diagramas aparecem como
       código; imagens em PNG, JPEG, GIF (parado), WebP e BMP.
-    * Tabela para CSV ainda virá.
   O FiTXT não usa a placa de vídeo, para abrir mais rápido. Por isso o fundo
   da janela é sempre sólido, sem Mica nem Acrílico.
 

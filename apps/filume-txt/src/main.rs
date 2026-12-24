@@ -6,11 +6,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod assoc;
+mod big;
 mod buffer;
 mod clock;
 mod doc;
 mod draft;
 mod export;
+mod filter;
 mod fonts;
 mod format;
 mod hl;
@@ -23,6 +25,8 @@ mod save;
 mod search;
 mod soft;
 mod tab;
+mod table;
+mod tail;
 mod view;
 
 use buffer::{Eol, Sel};
@@ -98,6 +102,10 @@ enum Cmd {
     Split,
     Toc,
     Export(&'static str),
+    Table,
+    Follow,
+    /// Só as linhas (ou os registros) que contêm a busca.
+    Only,
 }
 
 const CTRL: Modifiers = Modifiers::COMMAND;
@@ -118,6 +126,7 @@ const KEYS: &[(Modifiers, Key, Cmd)] = &[
     (ALT_SHIFT, Key::F, Cmd::Format),
     (CTRL_SHIFT, Key::E, Cmd::Split),
     (CTRL, Key::E, Cmd::Read),
+    (CTRL, Key::L, Cmd::Only),
     (CTRL, Key::D, Cmd::AddNext),
     (CTRL, Key::Semicolon, Cmd::Comment),
     (CTRL, Key::Slash, Cmd::Comment),
@@ -177,6 +186,13 @@ struct Find {
     /// Ir até a primeira ocorrência a partir daqui quando a busca terminar.
     jump: Option<usize>,
     origin: usize,
+    /// Mostrar só o que contém a busca, ou só o que não contém.
+    only: bool,
+    not: bool,
+    /// Busca no arquivo inteiro, quando ele está aberto por partes, e o
+    /// salto que espera por ela: de onde e para que lado.
+    hunt: Option<big::Hunt>,
+    wait: Option<(big::Pos, bool)>,
 }
 
 struct Prefs {
@@ -187,6 +203,8 @@ struct Prefs {
     pairs: bool,
     /// Como abrir um Markdown, se o sumário aparece e a fatia do editor.
     md: Mode,
+    /// CSV abre em tabela.
+    table: bool,
     toc: bool,
     split: f32,
 }
@@ -241,6 +259,7 @@ impl App {
                     Some("lado") => Mode::Split,
                     _ => Mode::Read,
                 },
+                table: core::settings::get_bool("txt.csv.table", true),
                 toc: core::settings::get_bool("txt.md.toc", true),
                 split: 0.5,
             },
@@ -422,8 +441,20 @@ impl App {
         self.tabs[self.cur].mode() == Mode::Read
     }
 
+    /// O texto que está à vista é o do arquivo e pode ser mudado.
+    fn editable(&self) -> bool {
+        let t = &self.tabs[self.cur];
+        t.lock.is_none() && t.filter.is_none() && matches!(t.mode(), Mode::Code | Mode::Split)
+    }
+
     fn set_mode(&mut self, m: Mode) {
         let t = &mut self.tabs[self.cur];
+        if m == Mode::Table || t.mode() == Mode::Table {
+            if !t.can_table() {
+                return self.toasts.info(if t.big.is_some() { "Este arquivo é grande demais para a tabela (mais de 1 GB)." } else { "A tabela é para CSV, TSV e texto comum. Escolha \"Texto\" na linguagem, no rodapé." });
+            }
+            return t.set_mode(m);
+        }
         if !t.is_md() {
             return self.toasts.info("A leitura é para Markdown. Escolha a linguagem no rodapé.");
         }
@@ -436,7 +467,8 @@ impl App {
     fn run(&mut self, ctx: &egui::Context, c: Cmd) {
         let i = self.cur;
         let read = self.reading();
-        let editable = self.tabs[i].lock.is_none() && !read;
+        let table = self.tabs[i].mode() == Mode::Table;
+        let editable = self.editable();
         match c {
             Cmd::New => self.blank(),
             Cmd::Open => self.pick_open(ctx),
@@ -456,7 +488,33 @@ impl App {
             }
             Cmd::Print => self.open_print(),
             Cmd::Close => self.close(ctx, i),
-            Cmd::Undo | Cmd::Redo if self.tabs[i].lock.is_none() => {
+            Cmd::Table => self.set_mode(if table { Mode::Code } else { Mode::Table }),
+            Cmd::Read if table || !self.tabs[i].is_md() && self.tabs[i].can_table() => self.set_mode(if table { Mode::Code } else { Mode::Table }),
+            Cmd::Follow => {
+                let t = &mut self.tabs[i];
+                if t.following() {
+                    t.follow(ctx, false);
+                } else if t.dirty() || t.saving.is_some() {
+                    self.toasts.info("Salve antes de acompanhar o arquivo.");
+                } else if t.path.is_some() {
+                    t.follow(ctx, true);
+                }
+            }
+            Cmd::Only if matches!(self.tabs[i].mode(), Mode::Code | Mode::Table) => {
+                let on = !(self.find.open && self.find.only);
+                if on && !self.find.open {
+                    self.run(ctx, Cmd::Find);
+                }
+                self.find.only = on;
+                self.find.focus = on;
+            }
+            Cmd::Only => self.toasts.info("O filtro funciona no texto e na tabela."),
+            Cmd::Copy if table => {
+                ctx.copy_text(self.tabs[i].table.copy());
+                self.told_copy(1);
+            }
+            Cmd::SelectAll if table => self.tabs[i].table.select_all(),
+            Cmd::Undo | Cmd::Redo if self.tabs[i].lock.is_none() && self.tabs[i].filter.is_none() => {
                 let t = &mut self.tabs[i];
                 if c == Cmd::Undo { t.buf.undo() } else { t.buf.redo() };
                 t.view.reveal = true;
@@ -471,7 +529,7 @@ impl App {
             }
             Cmd::Export(f) => self.export(ctx, f),
             Cmd::Copy | Cmd::Cut => {
-                let b = &mut self.tabs[i].buf;
+                let b = self.tabs[i].shown();
                 if b.any_selected() {
                     ctx.copy_text(b.selected());
                     if c == Cmd::Cut && editable {
@@ -481,8 +539,11 @@ impl App {
             }
             Cmd::Paste => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
             Cmd::SelectAll => {
-                let b = &mut self.tabs[i].buf;
+                let b = self.tabs[i].shown();
                 b.select(Sel { anchor: 0, head: b.text().len_chars() });
+                if self.tabs[i].big.is_some() && self.tabs[i].filter.is_none() {
+                    self.toasts.info("Num arquivo aberto por partes, a seleção vai só até onde o texto está carregado (16 MB).");
+                }
             }
             Cmd::Find | Cmd::Replace => {
                 let (r, t) = (self.found(), self.hay().1);
@@ -525,7 +586,7 @@ impl App {
                 }
             }
             Cmd::Format | Cmd::Compact if editable => self.format(c == Cmd::Compact),
-            Cmd::Fold | Cmd::Unfold | Cmd::FoldAll | Cmd::UnfoldAll | Cmd::AddNext | Cmd::AddAll if read => {}
+            Cmd::Fold | Cmd::Unfold | Cmd::FoldAll | Cmd::UnfoldAll | Cmd::AddNext | Cmd::AddAll if read || table || self.tabs[i].filter.is_some() => {}
             Cmd::Fold | Cmd::Unfold => {
                 let t = &mut self.tabs[i];
                 t.view.fold_here(&mut t.buf, c == Cmd::Fold);
@@ -599,24 +660,58 @@ impl App {
         let _ = core::settings::set("txt.size", &format!("{:.1}", self.prefs.size));
     }
 
+    fn told_copy(&mut self, n: usize) {
+        if n > 1 {
+            self.toasts.success(format!("{} copiadas. Dá para colar numa planilha.", plural(n, "célula", "células")));
+        }
+    }
+
     // -------------------------------------------------------- localizar
 
     /// Texto em que se procura: o arquivo ou, na leitura, o que ela mostra.
     fn hay(&self) -> (u64, &ropey::Rope) {
         let t = &self.tabs[self.cur];
-        if self.reading() { (t.reader.rev() | 1 << 63, &t.reader.page().plain) } else { (t.buf.rev(), t.buf.text()) }
+        if self.reading() { (t.reader.rev() | 1 << 63, &t.reader.page().plain) } else { (t.seen().rev(), t.seen().text()) }
+    }
+
+    /// A busca vale para um arquivo que não está todo na memória.
+    fn far(&self) -> bool {
+        let t = &self.tabs[self.cur];
+        t.big.is_some() && t.filter.is_none()
     }
 
     fn found(&self) -> std::ops::Range<usize> {
         let t = &self.tabs[self.cur];
-        if self.reading() { t.reader.sel.clone() } else { t.buf.sel.range() }
+        if self.reading() { t.reader.sel.clone() } else { t.seen().sel.range() }
     }
 
     fn refind(&mut self, ctx: &egui::Context) {
         let t = &self.tabs[self.cur];
         // emprestado aqui, e não por `hay`, para poder mexer no buscador
-        let (rev, text) = if self.reading() { (t.reader.rev() | 1 << 63, &t.reader.page().plain) } else { (t.buf.rev(), t.buf.text()) };
-        self.find.finder.update(ctx, t.id, rev, text, &self.find.q);
+        let (rev, text) = if self.reading() { (t.reader.rev() | 1 << 63, &t.reader.page().plain) } else { (t.seen().rev(), t.seen().text()) };
+        let read = self.reading();
+        self.find.finder.update(ctx, t.id, rev, text, &self.find.q, |r| !read && t.seen().grew_since(r));
+        let Some(g) = t.big.as_ref().filter(|_| t.filter.is_none()) else {
+            (self.find.hunt, self.find.wait) = (None, None);
+            return;
+        };
+        let q = &self.find.q;
+        if self.find.hunt.as_ref().is_none_or(|h| h.tab != t.id || h.q != *q) {
+            self.find.hunt = if q.text.is_empty() { None } else { q.compile().ok().map(|re| big::Hunt::start(ctx, t.id, &g.src, 0, g.size, q, re)) };
+        }
+        if let Some(h) = &mut self.find.hunt {
+            h.poll();
+            h.grow(ctx, &g.src, g.size);
+            if let Some((p, back)) = self.find.wait {
+                if let Some(n) = h.next(p, back) {
+                    self.find.wait = None;
+                    let h = h.hits[n];
+                    self.tabs[self.cur].go_file(ctx, h.pos, h.len);
+                } else if h.done {
+                    self.find.wait = None;
+                }
+            }
+        }
     }
 
     fn select_hit(&mut self, n: usize) {
@@ -628,8 +723,12 @@ impl App {
         if read {
             return t.reader.reveal(a..b);
         }
-        t.buf.select(Sel { anchor: a, head: b });
-        t.view.reveal = true;
+        t.table.reveal(h.start);
+        t.shown().select(Sel { anchor: a, head: b });
+        match &mut t.filter {
+            Some(f) => f.view.reveal = true,
+            None => t.view.reveal = true,
+        }
     }
 
     fn step(&mut self, ctx: &egui::Context, back: bool) {
@@ -637,6 +736,13 @@ impl App {
             return self.run(ctx, Cmd::Find);
         }
         self.refind(ctx);
+        if self.far() {
+            let t = &self.tabs[self.cur];
+            let (s, part) = (t.buf.sel.range(), &t.big.as_ref().unwrap().part);
+            // uma ocorrência selecionada não conta de novo
+            self.find.wait = Some((part.pos(if back || s.is_empty() { s.start } else { s.start + 1 }), back));
+            return self.refind(ctx);
+        }
         let hits = self.find.finder.hits.clone();
         if hits.is_empty() {
             return;
@@ -658,6 +764,10 @@ impl App {
         let (s, t) = (self.found(), self.hay().1);
         if s.is_empty() {
             return None;
+        }
+        if let (true, Some(h)) = (self.far(), &self.find.hunt) {
+            let p = self.tabs[self.cur].big.as_ref()?.part.pos(s.start);
+            return h.at(p, t.char_to_byte(s.end) - t.char_to_byte(s.start));
         }
         let a = t.char_to_byte(s.start);
         let n = self.find.finder.hits.partition_point(|h| h.start < a);
@@ -695,10 +805,11 @@ impl App {
         let p = theme::palette(&ctx);
         let (mut step, mut close, mut one, mut all) = (None, false, false, false);
         let before = self.find.q.clone();
-        let editable = self.tabs[self.cur].lock.is_none() && !self.reading();
+        let editable = self.editable();
+        let (mode, lines) = (self.tabs[self.cur].mode(), self.tabs[self.cur].filter.as_ref().map(|f| (f.nums.len(), f.busy(), f.cut)));
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         ui.horizontal(|ui| {
-            let r = panel::field(ui, &p, &mut self.find.q.text, "localizar", "Localizar", 280.0);
+            let r = panel::field(ui, &p, &mut self.find.q.text, "localizar", "Localizar", if ui.available_width() < 760.0 { 180.0 } else { 280.0 });
             if std::mem::take(&mut self.find.focus) {
                 r.request_focus();
                 if let Some(mut s) = egui::TextEdit::load_state(&ctx, r.id) {
@@ -725,6 +836,15 @@ impl App {
                     *on = !*on;
                 }
             }
+            if matches!(mode, Mode::Code | Mode::Table) {
+                let (all, not) = if mode == Mode::Table { ("Só estas", "Mostrar só os registros que contêm a busca (Ctrl+L)") } else { ("Só estas", "Mostrar só as linhas que contêm a busca (Ctrl+L)") };
+                if toggle(ui, self.find.only, all).on_hover_text(not).clicked() {
+                    self.find.only = !self.find.only;
+                }
+                if self.find.only && toggle(ui, self.find.not, "Menos estas").on_hover_text("Ao contrário: mostrar só o que não contém a busca").clicked() {
+                    self.find.not = !self.find.not;
+                }
+            }
             if widgets::icon_button_sized(ui, icons::ARROW_UP, "Anterior (Shift+F3)", 34.0, None).clicked() {
                 step = Some(true);
             }
@@ -735,6 +855,23 @@ impl App {
             let (text, bad) = match &self.find.finder.error {
                 Some(e) => (e.clone(), true),
                 None if self.find.q.text.is_empty() => (String::new(), false),
+                None if self.find.only && lines.is_some() => {
+                    let (n, busy, cut) = lines.unwrap_or_default();
+                    (format!("{}{}", plural(n, "linha", "linhas"), if cut { " (há mais)" } else if busy { "…" } else { "" }), n == 0 && !busy)
+                }
+                None if self.find.only && mode == Mode::Table => {
+                    let t = &self.tabs[self.cur].table;
+                    (format!("{}{}", plural(t.rows(), "registro", "registros"), if t.busy() { "…" } else { "" }), t.rows() == 0 && !t.busy())
+                }
+                None if self.find.hunt.is_some() => {
+                    let h = self.find.hunt.as_ref().unwrap();
+                    let total = format!("{}{}", thousands(h.hits.len()), if h.done { "" } else { " até agora…" });
+                    match self.current_hit() {
+                        _ if h.hits.is_empty() => (if h.done { "Nada encontrado".into() } else { "Procurando…".into() }, h.done),
+                        Some(i) => (format!("{} de {total}", thousands(i + 1)), false),
+                        None => (total, false),
+                    }
+                }
                 None if self.find.finder.busy => ("Procurando…".into(), false),
                 None if n == 0 => ("Nada encontrado".into(), true),
                 None => {
@@ -769,7 +906,12 @@ impl App {
             });
         }
         if before != self.find.q {
-            self.find.jump = Some(self.find.origin);
+            if self.far() {
+                let t = &self.tabs[self.cur];
+                self.find.wait = Some((t.big.as_ref().unwrap().part.pos(t.buf.sel.range().start), false));
+            } else {
+                self.find.jump = Some(self.find.origin);
+            }
             self.refind(&ctx);
         }
         if let Some(back) = step {
@@ -788,6 +930,7 @@ impl App {
 
     fn close_find(&mut self, ctx: &egui::Context) {
         self.find.open = false;
+        (self.find.hunt, self.find.wait) = (None, None);
         ctx.memory_mut(|m| {
             if let Some(f) = m.focused() {
                 m.surrender_focus(f);
@@ -817,8 +960,17 @@ impl App {
             self.open(ctx, p);
         }
         for i in (0..self.tabs.len()).rev() {
-            if self.tabs[i].poll_load() {
+            if let Some(m) = self.tabs[i].poll_tail(ctx) {
+                self.toasts.info(format!("{}: {m}", self.tabs[i].name));
+            }
+            if let Some(e) = self.tabs[i].poll_big(ctx) {
+                self.toasts.error(format!("Não foi possível ler {}: {e}", self.tabs[i].name));
+            }
+            if self.tabs[i].poll_load(ctx) {
                 let t = &mut self.tabs[i];
+                if t.mode.is_none() && t.is_csv() && t.can_table() && self.prefs.table && t.buf.text().len_chars() > 0 {
+                    t.mode = Some(Mode::Table);
+                }
                 if t.mode.is_none() && t.is_md() && t.buf.text().len_chars() > 0 {
                     t.set_mode(self.prefs.md);
                 }
@@ -1012,10 +1164,13 @@ impl App {
         let t = &self.tabs[self.cur];
         let (mode, md) = (t.mode(), t.is_md());
         let write = t.lock.is_none();
-        let (edit, some, disk) = (write && mode != Mode::Read, if t.in_reader && mode != Mode::Code { !t.reader.sel.is_empty() } else { t.buf.any_selected() }, t.path.is_some());
-        let (fold, comment) = (t.view.can_fold() && mode != Mode::Read, edit && t.lang.is_some_and(|l| !l.line.is_empty() || l.block.is_some()));
+        let (csv, table, filtered) = (t.is_csv(), t.can_table(), t.filter.is_some());
+        let follow = t.following();
+        let (edit, some, disk) = (self.editable(), if mode == Mode::Table { t.table.rows() > 0 } else if t.in_reader && mode != Mode::Code { !t.reader.sel.is_empty() } else { t.seen().any_selected() }, t.path.is_some());
+        let (fold, comment) = (t.view.can_fold() && mode != Mode::Read && !filtered, edit && t.lang.is_some_and(|l| !l.line.is_empty() || l.block.is_some()));
         let data = edit && t.lang.is_none_or(|l| matches!(l.id, "json" | "xml"));
-        let (undo, redo) = (write && t.buf.can_undo(), write && t.buf.can_redo());
+        let (undo, redo) = (write && !filtered && t.buf.can_undo(), write && !filtered && t.buf.can_redo());
+        let one = matches!(mode, Mode::Code | Mode::Split) && !filtered;
         let mut item = |ui: &mut Ui, icon: &str, label: &str, key: &str, on: bool, c: Cmd| {
             let b = egui::Button::new(RichText::new(format!("{icon}   {label}"))).shortcut_text(RichText::new(key).font(font(12.0))).frame(false).min_size(vec2(270.0, 32.0));
             if ui.add_enabled(on, b).clicked() {
@@ -1052,6 +1207,7 @@ impl App {
             item(ui, icons::SELECT_ALL, "Selecionar tudo", "Ctrl+A", true, Cmd::SelectAll);
             ui.separator();
             item(ui, icons::SEARCH, "Localizar…", "Ctrl+F", true, Cmd::Find);
+            item(ui, icons::FILTER, "Só as linhas com…", "Ctrl+L", matches!(mode, Mode::Code | Mode::Table), Cmd::Only);
             item(ui, icons::REPLACE, "Substituir…", "Ctrl+H", edit, Cmd::Replace);
             item(ui, icons::LIST_NUMBERS, "Ir para a linha…", "Ctrl+G", true, Cmd::GoTo);
         });
@@ -1061,8 +1217,8 @@ impl App {
             item(ui, none, "Formatar JSON ou XML", "Alt+Shift+F", data, Cmd::Format);
             item(ui, none, "Compactar JSON ou XML", "", data, Cmd::Compact);
             ui.separator();
-            item(ui, none, "Selecionar próxima igual", "Ctrl+D", mode != Mode::Read, Cmd::AddNext);
-            item(ui, none, "Selecionar todas iguais", "Ctrl+Shift+L", mode != Mode::Read, Cmd::AddAll);
+            item(ui, none, "Selecionar próxima igual", "Ctrl+D", one, Cmd::AddNext);
+            item(ui, none, "Selecionar todas iguais", "Ctrl+Shift+L", one, Cmd::AddAll);
             ui.separator();
             item(ui, icons::CARET_RIGHT, "Dobrar bloco", "Ctrl+Shift+[", fold, Cmd::Fold);
             item(ui, icons::CARET_DOWN, "Abrir bloco", "Ctrl+Shift+]", fold, Cmd::Unfold);
@@ -1077,6 +1233,11 @@ impl App {
                 item(ui, mark(self.prefs.toc), "Sumário", "", mode != Mode::Code, Cmd::Toc);
                 ui.separator();
             }
+            if table && !md {
+                item(ui, mark(mode == Mode::Table), "Tabela", "Ctrl+E", true, Cmd::Table);
+            }
+            item(ui, mark(follow), "Acompanhar o arquivo", "", disk && t.error.is_none(), Cmd::Follow);
+            ui.separator();
             item(ui, mark(self.prefs.wrap), "Quebrar linhas na janela", "", true, Cmd::Wrap);
             item(ui, mark(self.prefs.numbers), "Números de linha", "", true, Cmd::Numbers);
             ui.separator();
@@ -1088,6 +1249,21 @@ impl App {
             for (icon, tip, c) in [(icons::GEAR_SIX, "Opções", Cmd::Options), (icons::SEARCH, "Localizar (Ctrl+F)", Cmd::Find), (icons::FLOPPY_DISK, "Salvar (Ctrl+S)", Cmd::Save)] {
                 if widgets::icon_button_sized(ui, icon, tip, 34.0, None).clicked() {
                     cmd = Some(c);
+                }
+            }
+            if disk && (follow || t.name.to_lowercase().ends_with(".log")) {
+                ui.add_space(6.0);
+                if toggle(ui, follow, "Acompanhar").on_hover_text("Mostrar o que for acrescentado ao arquivo").clicked() {
+                    cmd = Some(Cmd::Follow);
+                }
+            }
+            if !md && table && (csv || mode == Mode::Table) {
+                ui.add_space(6.0);
+                let mut m = mode;
+                let v = vec![(Mode::Code, Some(icons::FILE_CODE), "", "Texto (Ctrl+E)"), (Mode::Table, Some(icons::TABLE), "", "Tabela (Ctrl+E)")];
+                ui.scope(|ui| widgets::segmented_ex(ui, &mut m, v, 32.0, true));
+                if m != mode {
+                    go = Some(m);
                 }
             }
             if md {
@@ -1115,12 +1291,54 @@ impl App {
         let ctx = ui.ctx().clone();
         let p = theme::palette(&ctx);
         let (mut eol, mut format, mut reopen, mut lang, mut unit) = (None, None, None, None, None);
+        let first = self.tabs[self.cur].big.as_mut().and_then(|g| g.first());
         let t = &self.tabs[self.cur];
         let edit = t.lock.is_none();
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.spacing_mut().interact_size.y = 24.0;
         let small = |s: String| RichText::new(s).font(font(12.5)).color(p.text_muted);
-        if t.mode() == Mode::Read {
+        let (mut sep, mut head) = (None, None);
+        let table = t.mode() == Mode::Table;
+        if table {
+            ui.add_space(8.0);
+            let g = &t.table;
+            let n = g.total();
+            ui.label(small(if g.only.is_some() { format!("{} de {}", thousands(g.rows()), plural(n, "registro", "registros")) } else { plural(n, "registro", "registros") }));
+            ui.label(small(format!("· {}", plural(g.cols(), "coluna", "colunas"))));
+            if g.busy() {
+                ui.label(small("· montando…".into()));
+            } else if let Some(s) = g.sums() {
+                ui.label(small(format!("· {}", plural(s.filled, "célula preenchida", "células preenchidas"))));
+                if s.numbers > 0 {
+                    ui.label(small(format!("· soma {} · média {}", table::br(s.sum), table::br(s.sum / s.numbers as f64))));
+                }
+            } else if g.many() {
+                ui.label(small("· somando…".into()));
+            }
+        } else if let Some(f) = &t.filter {
+            ui.add_space(8.0);
+            let r = f.buf.text();
+            let l = r.char_to_line(f.buf.sel.head);
+            if let Some(n) = f.nums.get(l) {
+                ui.label(small(format!("Linha {}, coluna {}", thousands(*n as usize + 1), thousands(f.buf.sel.head - r.line_to_char(l) + 1))));
+                ui.label(small("· Enter abre no arquivo".into()));
+            }
+        } else if let Some(g) = &t.big {
+            ui.add_space(8.0);
+            let r = t.buf.text();
+            let l = r.char_to_line(t.buf.sel.head);
+            let cut = g.part.a > 0;
+            let line = first.map_or("Contando linhas…".into(), |f| {
+                // linha maior que o trecho: o começo dela não está carregado
+                let col = if l == 0 && cut { String::new() } else { format!(", coluna {}", thousands(t.buf.sel.head - r.line_to_char(l) + 1)) };
+                format!("Linha {}{col}", thousands(f as usize + l + 1))
+            });
+            ui.label(small(line));
+            if let Some(n) = g.index.lines() {
+                ui.label(small(format!("· {}", plural(n as usize, "linha", "linhas"))));
+            }
+            ui.label(small(format!("· {}", size_text(g.size))));
+        } else if t.mode() == Mode::Read {
             ui.add_space(8.0);
             let g = t.reader.page();
             ui.label(small(if t.reader.sel.is_empty() { plural(g.words, "palavra", "palavras") } else { plural(t.reader.sel.len(), "caractere selecionado", "caracteres selecionados") }));
@@ -1165,6 +1383,27 @@ impl App {
                     ui.label(small("Salve antes de reabrir.".into()));
                 }
             });
+            if table {
+                let now = t.table.separator();
+                let name = table::SEPS.iter().find(|s| s.0 == now).map_or_else(|| format!("Separador {}", now as char), |s| s.1.to_string());
+                menu_small(ui, &name, "Separador das colunas", |ui| {
+                    if choice(ui, t.table.sep.is_none(), "Descobrir sozinho", true) {
+                        sep = Some(None);
+                    }
+                    for (b, n) in table::SEPS {
+                        if choice(ui, t.table.sep == Some(b), n, true) {
+                            sep = Some(Some(b));
+                        }
+                    }
+                    ui.separator();
+                    let h = t.table.has_head();
+                    if widgets::menu_item_enabled(ui, if h { icons::CHECK } else { "\u{2003}" }, "A primeira linha é o título", true).clicked() {
+                        head = Some(!h);
+                        ui.close();
+                    }
+                });
+                return;
+            }
             menu_small(ui, t.buf.eol.name(), "Fim de linha", |ui| {
                 for e in [Eol::Crlf, Eol::Lf, Eol::Cr] {
                     if choice(ui, t.buf.eol == e, e.name(), edit) {
@@ -1201,6 +1440,12 @@ impl App {
             }
         });
         let t = &mut self.tabs[self.cur];
+        if let Some(s) = sep {
+            t.table.sep = s;
+        }
+        if let Some(h) = head {
+            t.table.head = Some(h);
+        }
         if let Some(e) = eol {
             t.buf.set_eol(e);
             t.view.reveal = true;
@@ -1232,12 +1477,20 @@ impl App {
         };
         let outside = t.outside.is_some();
         let gone = outside && t.path.as_ref().is_some_and(|p| !p.exists());
-        let (mut reload, mut keep) = (false, false);
+        let follow = t.following();
+        // um arquivo que só cresce costuma ser um log
+        let grown = outside && !gone && !t.dirty() && t.grown;
+        let (mut reload, mut keep, mut turn) = (false, false, false);
         egui::Frame::new().fill(p.secondary_container).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon).font(font(17.0)).color(p.on_secondary_container));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if outside && !gone {
+                    if follow {
+                        turn = widgets::button_small(ui, BtnKind::Text, None, "Parar").clicked();
+                    } else if outside && !gone {
+                        if grown {
+                            turn = widgets::button_small(ui, BtnKind::Text, None, "Acompanhar").clicked();
+                        }
                         keep = widgets::button_small(ui, BtnKind::Text, None, "Manter o meu").clicked();
                         reload = widgets::button_small(ui, BtnKind::Filled, None, "Recarregar").clicked();
                     } else if outside || t.recovered {
@@ -1261,6 +1514,9 @@ impl App {
         }
         if reload {
             self.run(&ctx, Cmd::Reload);
+        }
+        if turn {
+            self.run(&ctx, Cmd::Follow);
         }
     }
 
@@ -1290,8 +1546,13 @@ impl App {
             size: self.prefs.size,
             wrap: self.prefs.wrap,
             numbers: self.prefs.numbers,
-            read_only: t.lock.is_some(),
+            read_only: t.lock.is_some() || t.filter.is_some(),
             active: idle,
+            nums: match (&t.filter, &mut t.big) {
+                (Some(f), _) => view::Nums::List(f.nums.clone()),
+                (_, Some(g)) => view::Nums::From(g.first(), g.index.lines().unwrap_or(0)),
+                _ => view::Nums::Own,
+            },
         };
         let r = self.panes(ui, &p, &look, &hits);
         let t = &self.tabs[self.cur];
@@ -1299,7 +1560,11 @@ impl App {
             let now = ctx.input(|i| i.time);
             if now - self.denied_at > 4.0 {
                 self.denied_at = now;
-                let l = t.lock.unwrap_or_default();
+                let l = match t.lock {
+                    _ if t.mode() == Mode::Table => "A tabela é só para leitura. Dê dois cliques na célula para mudar no texto.",
+                    None if t.filter.is_some() => "Com o filtro ligado, só leitura. Enter abre a linha no arquivo.",
+                    l => l.unwrap_or_default(),
+                };
                 self.toasts.info(l);
             }
         }
@@ -1321,6 +1586,34 @@ impl App {
         let t = &mut self.tabs[self.cur];
         let mode = t.mode();
         let id = t.id;
+        if mode == Mode::Table {
+            t.table.sync(&ctx, t.buf.text(), t.buf.rev(), &t.name);
+            let l = table::Look { p, sel: look.sel, hit: look.hit, muted: look.muted, size: look.size, active: look.active };
+            let r = ui.push_id(id, |ui| t.table.show(ui, hits, &l)).inner;
+            if let Some(o) = r.open {
+                t.mode = Some(Mode::Code);
+                t.show_bytes(o);
+                ctx.request_repaint();
+            }
+            if r.copied > 0 {
+                self.told_copy(r.copied);
+            }
+            return view::Reply { zoom: r.zoom, denied: r.denied, ..Default::default() };
+        }
+        if let (Mode::Code, Some(f)) = (mode, &mut t.filter) {
+            let r = ui.push_id((id, "filtro"), |ui| f.view.show(ui, &mut f.buf, hits, look)).inner;
+            if r.enter {
+                self.find.only = false;
+                f.chosen();
+                ctx.request_repaint();
+            }
+            return r;
+        }
+        if mode == Mode::Code && t.big.is_some() {
+            let r = ui.push_id(id, |ui| t.view.show(ui, &mut t.buf, hits, look)).inner;
+            t.ask(&ctx, r.ask);
+            return r;
+        }
         if mode == Mode::Code {
             return ui.push_id(id, |ui| t.view.show(ui, &mut t.buf, hits, look)).inner;
         }
@@ -1601,10 +1894,12 @@ impl App {
                 }
             }
             Dialog::GoTo(mut s) => {
-                let total = self.tabs[self.cur].buf.text().len_lines();
+                let far = self.tabs[self.cur].big.as_ref().map(|g| g.index.lines());
+                let total = far.map_or(self.tabs[self.cur].buf.text().len_lines(), |n| n.unwrap_or(0) as usize);
+                let hint = if total == 0 { "As linhas ainda estão sendo contadas".to_string() } else { format!("De 1 a {}", thousands(total)) };
                 let (mut go, mut close) = (false, false);
                 let m = modal(ctx, 340.0, |ui| {
-                    widgets::dialog_title(ui, "Ir para a linha", Some(&format!("De 1 a {}", thousands(total))));
+                    widgets::dialog_title(ui, "Ir para a linha", Some(&hint));
                     ui.add_space(14.0);
                     let w = ui.available_width();
                     let r = widgets::text_field(ui, &mut s, "Número da linha", w);
@@ -1620,7 +1915,21 @@ impl App {
                 let n = s.trim().replace('.', "").parse::<usize>().ok();
                 match n {
                     Some(n) if go => {
+                        self.find.only = false;
                         let t = &mut self.tabs[self.cur];
+                        t.filter = None;
+                        if let Some(g) = &t.big {
+                            let n = if total == 0 { n } else { n.min(total) };
+                            match g.index.offset(&g.src, n.max(1) as u64 - 1) {
+                                Some(off) => t.go_file(ctx, big::Pos { off, col: 0 }, 0),
+                                None => self.toasts.info("Ainda contando as linhas. Tente de novo em instantes."),
+                            }
+                            return;
+                        }
+                        if t.mode() == Mode::Table {
+                            let b = t.buf.text().line_to_byte(n.clamp(1, total) - 1);
+                            return t.table.reveal(b);
+                        }
                         let at = t.buf.text().line_to_char(n.clamp(1, total) - 1);
                         t.buf.move_to(at, false);
                         t.view.reveal = true;
@@ -1671,8 +1980,11 @@ impl App {
         if t.error.is_some() || t.loading() {
             return;
         }
+        if t.big.is_some() && t.filter.is_none() {
+            return self.toasts.info("Um arquivo deste tamanho não dá para imprimir inteiro. Filtre as linhas que interessam e imprima só elas.");
+        }
         // na leitura sai o que está na tela; nos outros modos, o texto do arquivo
-        let paper = if t.mode() == Mode::Read && t.reader.ready() { print::Paper::Page(t.reader.page().clone(), t.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf)) } else { print::Paper::Text(t.buf.text().clone()) };
+        let paper = if t.mode() == Mode::Read && t.reader.ready() { print::Paper::Page(t.reader.page().clone(), t.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf)) } else { print::Paper::Text(t.seen().text().clone()) };
         let printers = core::print::printers();
         let num = |k: &str| core::settings::get(k).and_then(|s| s.parse::<f32>().ok());
         let o = print::Opts {
@@ -1828,6 +2140,7 @@ impl App {
         let (mut wrap, mut numbers, mut size) = (self.prefs.wrap, self.prefs.numbers, self.prefs.size);
         let (mut colors, mut pairs) = (self.prefs.colors, self.prefs.pairs);
         let mut md = self.prefs.md;
+        let mut csv = self.prefs.table;
         let (mut set, mut settings) = (None, false);
         options::show(ctx, &mut open, assoc::APP, |ui| {
             let head = |ui: &mut Ui, s: &str| {
@@ -1854,6 +2167,11 @@ impl App {
             head(ui, "Markdown");
             options::option_row(ui, "Abrir em", "Ctrl+E alterna entre código e leitura", |ui| {
                 widgets::segmented_ex(ui, &mut md, vec![(Mode::Code, None, "Código", ""), (Mode::Split, None, "Lado a lado", ""), (Mode::Read, None, "Leitura", "")], 34.0, true);
+            });
+            ui.add_space(10.0);
+            head(ui, "CSV e TSV");
+            options::option_row(ui, "Abrir em tabela", "Só para leitura; Ctrl+E mostra o texto", |ui| {
+                widgets::switch(ui, &mut csv);
             });
             ui.add_space(10.0);
             head(ui, "Arquivos de texto");
@@ -1893,6 +2211,10 @@ impl App {
             self.prefs.md = md;
             let _ = core::settings::set("txt.md", ["codigo", "lado", "leitura"][md as usize]);
         }
+        if csv != self.prefs.table {
+            self.prefs.table = csv;
+            let _ = core::settings::set_bool("txt.csv.table", csv);
+        }
         if size != self.prefs.size {
             self.zoom(size);
         }
@@ -1917,6 +2239,11 @@ impl App {
 
 fn t_loading(t: &Tab) -> bool {
     t.loading() && t.buf.text().len_chars() == 0
+}
+
+fn size_text(n: u64) -> String {
+    let g = n as f64 / (1u64 << 30) as f64;
+    if g >= 1.0 { format!("{g:.1} GB") } else { format!("{:.1} MB", n as f64 / (1 << 20) as f64) }.replace('.', ",")
 }
 
 fn io_text(e: &std::io::Error) -> String {
@@ -2153,6 +2480,11 @@ impl soft::SoftApp for App {
             for c in cmds {
                 self.run(ctx, c);
             }
+        }
+        {
+            let f = &self.find;
+            let want = (f.open && f.only && !f.q.text.is_empty()).then(|| (f.q.clone(), f.not));
+            self.tabs[self.cur].sync_filter(ctx, want.as_ref().map(|(q, n)| (q, *n)));
         }
         if self.find.open {
             self.refind(ctx);

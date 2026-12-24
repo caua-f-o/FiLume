@@ -111,7 +111,7 @@ Cada fase termina com testes, LEIA-ME e pacote. T0 e T1 já formam um app utiliz
 
 - Executável próprio, sem `filume-core` nem `filume-ui`: 9,8 MB no Windows (os outros têm de 22 a 36 MB). Para a T1, o tema e a moldura precisam sair do `filume-ui` para uma parte leve, sem puxar o núcleo.
 - Só leitura: começo do arquivo primeiro, resto em segundo plano; UTF-8, UTF-16 (com e sem BOM) e Windows-1252; linhas e colunas virtualizadas; rolagem em f64.
-- Acima de 1 GB mostra só os primeiros 64 MB (o modo por partes é da T4).
+- Acima de 1 GB: só leitura, por partes (feito na T4).
 - "Medir abertura" compara OpenGL, DirectX 12 e uma janela pura do Windows (GDI), que mostra o mínimo possível.
 
 Medido no Linux com placa simulada (não vale como número do Windows):
@@ -182,3 +182,15 @@ Feita. `md.rs` transforma o texto (pulldown-cmark 0.13, a mesma do FiTo) numa li
 - Bug da T2 achado aqui: um clique muito rápido no número da linha era ignorado (aperto e soltura no mesmo quadro). Corrigido, com teste.
 - Medido no Linux: abre em cerca de 25 ms, igual à T2 (o de 10 MB, em 46 ms, com a leitura montada logo depois); 30 a 85 ms de processador por tecla no lado a lado, incluindo o redesenho. No Windows ainda não foi medida.
 - Limites: fórmulas e diagramas aparecem como código; SVG aparece só com o nome.
+
+## T4: arquivos grandes e dados
+
+Feita.
+
+- `big.rs`: acima de 1 GB o arquivo é lido por uma janela de 16 MB que anda pelo disco. As linhas são contadas em segundo plano, com uma marca a cada 256 KB; a barra de rolagem mede bytes do arquivo inteiro. `FITXT_GRANDE=<bytes>` muda o limite nos testes.
+- `tail.rs`: olha o arquivo a cada 300 ms e lê só o que foi acrescentado; compara os últimos 256 bytes para perceber arquivo recomeçado ou trocado. O arquivo não fica aberto entre uma leitura e outra, então não atrapalha quem grava.
+- `filter.rs`: as linhas escolhidas formam um segundo texto, com os números originais. Com o acompanhamento ligado, só o trecho novo é filtrado. Teto de 256 MB.
+- `table.rs`: guarda só onde começa cada registro; as células são separadas ao desenhar. Ordenar, filtrar e somar rodam em segundo plano. Aspas, separador e quebra de linha dentro da célula são aceitos.
+- Conferido na tela: tabela ordenada por número e por data e copiada igual ao leitor de CSV do Python (5.000 registros); acompanhar com acréscimo, recomeço e troca de arquivo; por partes, com limite reduzido, linha a linha contra o original.
+- Medido no Linux: 1,1 GB (16 milhões de linhas) na tela em 42 ms, com 68 MB de memória; filtrar esse arquivo leva cerca de 5 s (1,7 milhão de linhas, 302 MB de memória) e localizar, cerca de 2 s; CSV de um milhão de registros em 43 ms. No Windows ainda não foi medida.
+- Limites: sem edição, cores nem tabela acima de 1 GB; seleção até a janela carregada; imprimir um CSV imprime o texto.
